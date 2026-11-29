@@ -108,7 +108,7 @@ jobs:
           import json,sys
           try: j=json.load(sys.stdin)
           except Exception: print('A függvény nem adott JSON-választ.'); sys.exit(1)
-          keys=('devices','received','written','log_events','log_errors','alerts','pushed','push_errors','tuya_calls')
+          keys=('devices','received','written','log_checked','log_events','log_errors','alerts','pushed','push_errors','tuya_calls')
           print('Próbakör:', 'OK' if j.get('ok') else 'HIBA ' + str(j.get('error',''))[:40], {k: j.get(k) for k in keys if k in j})
           sys.exit(0 if j.get('ok') else 1)"
       - name: 5. Időzítő (5 percenként)

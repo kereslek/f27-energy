@@ -7,7 +7,7 @@ Deno.test("run: eszközlista -> device_status, ablaknapló, élő riasztás push
   const now = Date.now(), old = new Date(now - 20 * 60000).toISOString();
   const db: Record<string, any[]> = {
     devices: [{ pink: "9", role: "contact", tuya_device_id: "d9", meta: null }, { pink: "X5", role: "breaker", tuya_device_id: "d5", meta: { cur_power: { scale: 1 } } }],
-    device_latest: [{ pink: "9", ts: old, online: true, status: { doorcontact_state: false, battery_percentage: 80, _upd: Math.floor((now - 30 * 60000) / 1000) } },
+    device_latest: [{ pink: "9", ts: old, online: true, status: { doorcontact_state: false, battery_percentage: 80, _upd: Math.floor((now - 3600000) / 1000) } },
       { pink: "X5", ts: old, online: true, status: { switch: true, cur_power: 30000 } }],
     alert_state: [{ rule_key: "open_heat:9", active: false, since: new Date(now - 15 * 60000).toISOString(), last_sent: null, last_text: null }],
     alert_settings: [{ config: {} }], edge_state: [], device_status: [], alert_log: [],
@@ -20,7 +20,7 @@ Deno.test("run: eszközlista -> device_status, ablaknapló, élő riasztás push
     if (url.host.startsWith("openapi")) {
       if (url.pathname === "/v1.0/token") return ok({ success: true, result: { access_token: "tok", expire_time: 7200 } });
       if (url.pathname.endsWith("/devices")) return ok({ success: true, result: { has_more: false, devices: [
-        { id: "d9", online: true, update_time: now - 60000, status: [{ code: "doorcontact_state", value: true }, { code: "battery_percentage", value: 80 }] },
+        { id: "d9", online: true, update_time: now - 3600000, status: [{ code: "doorcontact_state", value: true }, { code: "battery_percentage", value: 80 }] },
         { id: "d5", online: true, update_time: now - 60000, status: [{ code: "switch", value: true }, { code: "cur_power", value: 30480 }] }] } });
       if (url.pathname.endsWith("/logs")) return ok({ success: true, result: { has_next: false, logs: [{ event_time: now - 12 * 60000, code: "doorcontact_state", value: "true" }] } });
       throw new Error("ismeretlen Tuya " + url.pathname);
@@ -41,7 +41,8 @@ Deno.test("run: eszközlista -> device_status, ablaknapló, élő riasztás push
   const j = await res.json();
   assertEquals(res.status, 200, JSON.stringify(j));
   assertEquals(j.received, 2);
-  assertEquals(j.log_events, 1);
+  assertEquals(j.log_events, 1);                     // az update_time nem nőtt, az állapot igen
+  assert(j.log_checked >= 1);
   assert(db.device_status.some((r) => r.pink === "9" && r.status._src === "log"));
   assert(db.device_status.some((r) => r.pink === "9" && r.status.doorcontact_state === true && !r.status._src));
   assertEquals(pushes.length, 1);

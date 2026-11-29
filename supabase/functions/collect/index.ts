@@ -281,7 +281,7 @@ async function fetchLogs(id: string, start: number, end: number): Promise<any[]>
 // ---- egy kör ---------------------------------------------------------------------------------------
 async function run() {
   const now = Date.now(), nowIso = new Date(now).toISOString();
-  const stats = { devices: 0, received: 0, written: 0, log_events: 0, log_errors: 0, alerts: 0, pushed: 0, push_errors: 0, tuya_calls: 0 };
+  const stats = { devices: 0, received: 0, written: 0, log_checked: 0, log_events: 0, log_errors: 0, alerts: 0, pushed: 0, push_errors: 0, tuya_calls: 0 };
   const devs: Dev[] = ((await rest("GET", "devices?select=pink,role,tuya_device_id,meta")) || []).filter((d: Dev) => d.tuya_device_id);
   stats.devices = devs.length;
   const latest: Record<string, Row> = {};
@@ -303,12 +303,18 @@ async function run() {
     cur[d.pink] = row;
     if (needsWrite(latest[d.pink], st, row.online, now, d.meta)) rows.push(row);
   }
-  // nyitás- és mozgásérzékelők: ha jelentettek az előző állapot óta, a pontos események a naplóból
-  for (const d of devs) {
-    const c = cur[d.pink];
-    if (!c || ![...CONTACT_CODES, ...PIR_CODES].some((k) => k in c.status)) continue;
-    const prevUpd = Number(latest[d.pink]?.status?._upd || 0), upd = Number(c.status._upd || 0);
-    if (!upd || upd <= prevUpd) continue;
+  // nyitás- és mozgásérzékelők: a pontos események a naplóból. Az eszközlista update_time-ja a Zigbee-
+  // érzékelőknél nyitáskor nem mindig nő (2026.11.29, első éles kör), ezért lekérjük, ha (a) nőtt, (b) az
+  // állapot változott, vagy (c) körbejáró sorrendben ő jön (körönként egy érzékelő: mind legalább félóránként)
+  const sensors = devs.filter((d) => cur[d.pink] && [...CONTACT_CODES, ...PIR_CODES].some((k) => k in cur[d.pink].status))
+    .sort((a, b) => a.pink.localeCompare(b.pink));
+  const turn = sensors.length ? sensors[Math.floor(now / 300000) % sensors.length].pink : "";
+  for (const d of sensors) {
+    const c = cur[d.pink], prev = latest[d.pink]?.status || {};
+    const prevUpd = Number(prev._upd || 0), upd = Number(c.status._upd || 0);
+    const changed = [...CONTACT_CODES, ...PIR_CODES].some((k) => k in c.status && c.status[k] !== prev[k]);
+    if (!(upd > prevUpd || changed || d.pink === turn)) continue;
+    stats.log_checked++;
     try {
       const hw = await rest("GET", `device_status?select=ts&pink=eq.${encodeURIComponent(d.pink)}&status->>_src=eq.log&order=ts.desc&limit=1`);
       const after = Math.max(hw?.[0]?.ts ? Date.parse(hw[0].ts) : 0, now - LOG_BACKFILL_MS);
