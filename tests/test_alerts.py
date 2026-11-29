@@ -182,6 +182,35 @@ class TestRules(Base):
         r = self.run_at(T0 + timedelta(minutes=24), **dict(o, **{"8": {"doorcontact_state": False}}))
         self.assertEqual(self.texts(r)[0].splitlines()[0], "F27: megszűnt: Kis szoba ablak becsukva.")
 
+    def test_open_heat_left_to_edge_collector_when_fresh(self):
+        # ha az 5 percenkénti Supabase-függvény (collect) él, az Actions-os kör nem riaszt nyitott ablakra,
+        # és a függvény open_heat állapotát sem zárja le (különben dupla push vagy újrainduló számláló)
+        o = {"8": {"doorcontact_state": True}, "P": {"switch_1": True}, "X5": {"cur_power": 9950}}
+        since = (T0 - timedelta(minutes=30)).isoformat()
+        self.sb.db["alert_state"]["open_heat:8"] = {"rule_key": "open_heat:8", "active": True, "since": since,
+                                                    "last_sent": since, "last_text": "x"}
+        orig = A.edge_fresh
+        A.edge_fresh = lambda sb, now: True
+        try:
+            r = self.run_at(T0, **o)
+            r = self.run_at(T0 + timedelta(minutes=90), **o)
+        finally:
+            A.edge_fresh = orig
+        self.assertTrue(r.get("edge"))
+        self.assertEqual(self.texts(r), [])
+        self.assertTrue(self.sb.db["alert_state"]["open_heat:8"]["active"])
+        self.assertEqual(self.sb.db["alert_state"]["open_heat:8"]["since"], since)
+
+    def test_edge_fresh_reads_heartbeat(self):
+        class SB:
+            def __init__(self, rows): self.rows = rows
+            def select(self, *a, **k): return self.rows
+        ok = [{"value": {"ts": (T0 - timedelta(minutes=6)).isoformat()}}]
+        old = [{"value": {"ts": (T0 - timedelta(minutes=25)).isoformat()}}]
+        self.assertTrue(A.edge_fresh(SB(ok), T0))
+        self.assertFalse(A.edge_fresh(SB(old), T0))
+        self.assertFalse(A.edge_fresh(SB([]), T0))
+
     def test_open_heat_stove_decided_by_measurement(self):
         # a kapcsoló BE, de a kályha 0 W-ot vesz fel (feltöltött): nem fűt, nincs riasztás
         o = {"8": {"doorcontact_state": True}, "P": {"switch_1": True, "switch_2": True}, "X5": {"cur_power": 0}}

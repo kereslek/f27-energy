@@ -1,0 +1,137 @@
+name: Gyors adatgyűjtés telepítése (Supabase)
+
+# Kézzel indítható TELEPÍTÉS (CLAUDE.md 20. fejezet: az Actions csak építésre, tesztre, telepítésre).
+# Az 5 percenkénti adatgyűjtés a Supabase-ben fut, nem itt:
+#   1. adatbázis: supabase/migrations/020_edge_collect.sql (edge_state tábla, csak titkos kulccsal),
+#   2. a "collect" Supabase-függvény titkai a GitHub Secretsből (Tuya-kulcs, a projekt titkos kulcsa, ntfy),
+#   3. a függvény telepítése (supabase/functions/collect),
+#   4. 5 percenkénti időzítő (pg_cron + pg_net) a Supabase-ben,
+#   5. egy próbakör: a függvény válaszából csak darabszámok kerülnek a logba.
+# Leállítás: ugyanez a workflow "leallit" módban (a pg_cron feladat törlése).
+# A log publikus: kulcs, érték, mérés nem kerül bele.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Melyik lakás (f27 vagy o2b)"
+        required: true
+        default: f27
+        type: choice
+        options: [f27, o2b]
+      mode:
+        description: "telepit = telepítés és indítás; leallit = az 5 perces időzítő törlése"
+        required: true
+        default: telepit
+        type: choice
+        options: [telepit, leallit]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collect-edge-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      O2B_SUPABASE_URL: ${{ vars.O2B_SUPABASE_URL || secrets.O2B_SUPABASE_URL }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Projekt azonosító
+        run: |
+          if [ "$TARGET" = "o2b" ]; then URL="$O2B_SUPABASE_URL"; CFG=sites/o2b/site.json; else URL="$SUPABASE_URL"; CFG=config/site.json; fi
+          REF=$(echo "$URL" | sed -E 's#^https://([a-z0-9]{20})\.supabase\.co/?$#\1#')
+          [ ${#REF} -eq 20 ] || { echo "::error::A Supabase URL nem https://<ref>.supabase.co alakú"; exit 1; }
+          echo "REF=$REF" >> "$GITHUB_ENV"; echo "CFG=$CFG" >> "$GITHUB_ENV"
+      - name: Leállítás (csak leallit módban)
+        if: inputs.mode == 'leallit'
+        run: |
+          F=supabase/_cron_tmp.sql
+          echo "select cron.unschedule(jobid) from cron.job where jobname = '${TARGET}-collect-tick';" > "$F"
+          SQL_FILE="$F" python -m f27.migrate
+          rm -f "$F"; echo "Az 5 perces gyűjtés leállítva (${TARGET})."
+      - name: 1. Adatbázis (020_edge_collect.sql)
+        if: inputs.mode == 'telepit'
+        env:
+          SQL_FILE: supabase/migrations/020_edge_collect.sql
+        run: python -m f27.migrate
+      - name: 2. Titkok a függvénynek
+        if: inputs.mode == 'telepit'
+        env:
+          TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}
+          TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
+          TUYA_ENDPOINT: ${{ secrets.TUYA_ENDPOINT }}
+          TUYA_UID: ${{ secrets.TUYA_UID }}
+          F27_SECRET: ${{ secrets.SUPABASE_SECRET_KEY }}
+          O2B_SECRET: ${{ secrets.O2B_SUPABASE_SECRET_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+        run: |
+          KEY=$(openssl rand -hex 24); echo "::add-mask::$KEY"; echo "CRON_KEY=$KEY" >> "$GITHUB_ENV"
+          if [ "$TARGET" = "o2b" ]; then SECRET="$O2B_SECRET"; OPEN_HEAT=0; else SECRET="$F27_SECRET"; OPEN_HEAT=1; fi
+          [ -n "$SECRET" ] || { echo "::error::Hiányzik a projekt titkos kulcsa (Secrets)."; exit 1; }
+          TAG=$(python -c "import json;print(json.load(open('$CFG',encoding='utf-8'))['tag'])")
+          MAP=$(python -c "import json;print(json.load(open('$CFG',encoding='utf-8'))['map_url'])")
+          F=$(mktemp)
+          {
+            echo "TUYA_ACCESS_ID=$TUYA_ACCESS_ID"; echo "TUYA_ACCESS_SECRET=$TUYA_ACCESS_SECRET"
+            echo "TUYA_ENDPOINT=${TUYA_ENDPOINT:-https://openapi.tuyaeu.com}"; echo "TUYA_UID=$TUYA_UID"
+            echo "SITE_SECRET=$SECRET"; echo "COLLECT_CRON_KEY=$KEY"
+            echo "NTFY_TOPIC=$NTFY_TOPIC"; echo "NTFY_URL=$NTFY_URL"
+            echo "SITE_TAG=$TAG"; echo "MAP_URL=$MAP"; echo "OPEN_HEAT=$OPEN_HEAT"
+          } > "$F"
+          supabase secrets set --project-ref "$REF" --env-file "$F" --yes > /dev/null
+          rm -f "$F"; echo "Titkok beállítva."
+      - name: 3. Függvény telepítése
+        if: inputs.mode == 'telepit'
+        run: supabase functions deploy collect --project-ref "$REF" --no-verify-jwt --use-api --yes
+      - name: 4. Próbakör (közvetlen hívás)
+        if: inputs.mode == 'telepit'
+        run: |
+          sleep 5
+          R=$(curl -sS -X POST "https://${REF}.supabase.co/functions/v1/collect" -H "Content-Type: application/json" \
+              -H "x-cron-key: ${CRON_KEY}" -d '{}' || true)
+          echo "$R" | python -c "
+          import json,sys
+          try: j=json.load(sys.stdin)
+          except Exception: print('A függvény nem adott JSON-választ.'); sys.exit(1)
+          keys=('devices','received','written','log_events','log_errors','alerts','pushed','push_errors','tuya_calls')
+          print('Próbakör:', 'OK' if j.get('ok') else 'HIBA ' + str(j.get('error',''))[:40], {k: j.get(k) for k in keys if k in j})
+          sys.exit(0 if j.get('ok') else 1)"
+      - name: 5. Időzítő (5 percenként)
+        if: inputs.mode == 'telepit'
+        run: |
+          F=supabase/_cron_tmp.sql
+          cat > "$F" <<SQL
+          create extension if not exists pg_cron;
+          create extension if not exists pg_net with schema extensions;
+          select cron.schedule('${TARGET}-collect-tick', '*/5 * * * *', \$cron\$
+            select net.http_post(
+              url := 'https://${REF}.supabase.co/functions/v1/collect',
+              headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-key', '${CRON_KEY}'),
+              body := '{}'::jsonb,
+              timeout_milliseconds := 60000)
+          \$cron\$);
+          SQL
+          SQL_FILE="$F" python -m f27.migrate
+          rm -f "$F"
+          python - <<'PY'
+          import os
+          from f27.migrate import run_sql
+          j = run_sql(os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"],
+                      f"select count(*) as n from cron.job where jobname = '{os.environ['TARGET']}-collect-tick'")
+          print("Időzítő:", "megvan, 5 percenként" if j and j[0]["n"] else "HIÁNYZIK")
+          PY

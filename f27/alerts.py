@@ -594,6 +594,19 @@ def dispatch(msg: dict, channels: list[str], environ, senders: dict, errs: list)
 
 # ----------------------------------------------------------------------------- futtatás
 
+EDGE_FRESH = timedelta(minutes=20)
+
+
+def edge_fresh(sb, now: datetime) -> bool:
+    """Fut-e a Supabase-es gyors gyűjtő (020_edge_collect.sql): az életjele 20 percnél frissebb."""
+    try:
+        rows = sb.select("edge_state", "value", key="eq.collect")
+    except SupabaseError:
+        return False
+    t = parse_ts(((rows or [{}])[0].get("value") or {}).get("ts")) if rows else None
+    return t is not None and -timedelta(minutes=1) < now - t < EDGE_FRESH
+
+
 def _missing(res: dict) -> dict:
     res["note"] = f"Riasztások: kihagyva, hiányzik az alert_settings tábla (futtasd a {MIGRATION}-t)."
     return res
@@ -615,6 +628,13 @@ def run_alerts(sb: SupabaseRest, now: datetime | None = None, environ=None, send
         res["note"], res["error"] = f"Riasztások: HIBA ({e}).", True
         return res
     cfg = merge_config(srow[0].get("config") if srow else None)
+    if edge_fresh(sb, now):
+        # a "nyitott ablak fűtés közben" szabályt az 5 percenkénti Supabase-függvény (collect) viszi:
+        # itt kihagyjuk, és az állapotát sem bántjuk (különben dupla push, vagy csendben lezárnánk)
+        cfg = copy.deepcopy(cfg)
+        cfg["openHeat"]["on"] = False
+        state = {k: v for k, v in state.items() if not k.startswith("open_heat:")}
+        res["edge"] = True
     try:
         try:
             devs = sb.select("devices", "pink,meta")

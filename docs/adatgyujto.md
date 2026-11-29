@@ -115,3 +115,14 @@ Actions > **Adatgyűjtés** > jobb fent **„...”** > **Disable workflow**. Vi
 - Az `add_ele` kódot is kumulatív számlálónak vesszük; ha valamelyik kör csak ezt küldi és a napi kWh furcsa, szólj.
 - Az IR klímától (11) nem jön állapot; az eszközlistában szerepel, de csak az online jelzője változhat.
 - Az Airbnb exportjában a foglalás SUMMARY-ja "Reserved", a lezárt napoké "Airbnb (Not available)". Ha az Airbnb ezt megváltoztatja, az ismeretlen szöveg óvatosan "foglalt vagy lezárt" lesz (nem vész el, csak nem rózsaszín).
+
+## Gyors adatgyűjtés a Supabase-ben (5 percenként, 2026.11.29)
+
+A GitHub az ütemezett futást órákra is visszafogja (2026.11.29-én 9 órás szünetek voltak), ezért a gyors rész a Supabase-ben fut:
+a `collect` Supabase-függvény (`supabase/functions/collect/index.ts`), amelyet a Supabase saját ütemezője (pg_cron) hív 5 percenként.
+
+- **Mit csinál:** Tuya eszközlista (1 hívás körönként, a token a `edge_state` táblában marad, kb. 2 óránként egy tokenkérés) -> `device_status` (csak változáskor vagy óránként, ugyanaz a szabály, mint az `f27/collect.py`-ban); ha egy nyitás- vagy mozgásérzékelő jelentett, a Tuya-naplójából a pontos nyitás- és csukásidők; az F27-nél az élő „nyitott ablak fűtés közben” riasztás pushsal (ntfy), ugyanazzal az állapotgéppel (`alert_state`, `alert_log`). Életjel: `edge_state` „collect” sora.
+- **Mit nem:** a kismegszakítók és hőmérők naplója, órás és napi összesítő, időjárás, foglalások, elemek, esti levél, robotok: ezek maradnak az Adatgyűjtés workflow-ban. Ha a függvény életjele 20 percnél frissebb, az Actions-os kör a nyitott ablakos szabályt kihagyja (nincs dupla push).
+- **Telepítés / leállítás:** Actions > „Gyors adatgyűjtés telepítése (Supabase)”, cél: f27 vagy o2b, mód: telepit vagy leallit. A titkokat a GitHub Secretsből adja a függvénynek; a log csak darabszámot mutat.
+- **Keret:** 5 percenként kb. 8 700 függvényhívás/hó (az ingyenes Supabase-keret 500 000), Tuya kb. 9 000-10 000 hívás/hó (kevesebb, mint a régi 10 perces Actions-gyűjtőé volt).
+- **Tesztek:** `COLLECT_TEST=1 deno test --allow-env tests/edge/`.

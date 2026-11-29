@@ -1,0 +1,85 @@
+// COLLECT_TEST=1 deno test --allow-env tests/edge/collect_test.ts  (a "collect" Supabase-függvény tiszta részei)
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import { needsWrite, logRows, openHeatStep, mergeCfg, compose, updTime } from "../../supabase/functions/collect/index.ts";
+
+const T = Date.parse("2026-11-29T19:00:00Z");
+const iso = (m: number) => new Date(T + m * 60000).toISOString();
+
+Deno.test("needsWrite: változás, teljesítmény-küszöb, óránkénti életjel", () => {
+  const prev = { pink: "X5", ts: iso(-10), online: true, status: { switch: true, cur_power: 10000, add_ele: 5, _upd: 1 } };
+  assert(!needsWrite(prev, { switch: true, cur_power: 10200, add_ele: 9, _upd: 2 }, true, T, null));   // 20 W
+  assert(needsWrite(prev, { switch: true, cur_power: 10300 }, true, T, null));                          // 30 W
+  assert(needsWrite(prev, { switch: false, cur_power: 10000 }, true, T, null));
+  assert(needsWrite(prev, { switch: true, cur_power: 10000 }, false, T, null));
+  assert(needsWrite({ ...prev, ts: iso(-61) }, { switch: true, cur_power: 10000 }, true, T, null));
+  assert(needsWrite(undefined, {}, true, T, null));
+});
+
+Deno.test("updTime: ms és mp", () => {
+  assertEquals(updTime({ update_time: 1764442800000 }), 1764442800);
+  assertEquals(updTime({ active_time: 1764442800 }), 1764442800);
+  assertEquals(updTime({}), null);
+});
+
+Deno.test("logRows: csak az újak, időrendben, _src = log", () => {
+  const logs = [{ event_time: T - 60000, code: "doorcontact_state", value: "false" },
+    { event_time: T - 120000, code: "doorcontact_state", value: "true" },
+    { event_time: T - 999999, code: "doorcontact_state", value: "true" },
+    { event_time: T - 30000, code: "battery_percentage", value: 80 }];
+  const r = logRows("9", { doorcontact_state: false, battery_percentage: 90, _upd: 5 }, logs, T - 500000, T);
+  assertEquals(r.length, 2);
+  assertEquals(r[0].status.doorcontact_state, true);
+  assertEquals(r[1].status.doorcontact_state, false);
+  assertEquals(r[1].status._src, "log");
+  assertEquals(r[1].status.battery_percentage, 90);
+});
+
+function snap(open9: boolean, w5: number, upd = T / 1000) {
+  return {
+    "9": { online: true, ts: iso(0), status: { doorcontact_state: open9, battery_percentage: 80, _upd: upd } },
+    "X5": { online: true, ts: iso(0), status: { switch: true, cur_power: w5 } },
+    "P": { online: true, ts: iso(0), status: { switch_1: true, switch_2: true, switch_3: true } },
+    "X9": { online: true, ts: iso(0), status: { switch: false, cur_power: 0 } },
+  } as any;
+}
+
+Deno.test("open_heat: 10 perc után riaszt egyszer, csukáskor megszűnt", () => {
+  const cfg = mergeCfg({});
+  let state: any = {};
+  let r = openHeatStep(cfg, snap(true, 30000), state, T);
+  assertEquals(r.events.length, 0);
+  state = { ...state, ...r.changed };
+  assert(state["open_heat:9"].since);
+  r = openHeatStep(cfg, snap(true, 30000), state, T + 11 * 60000);
+  assertEquals(r.events.length, 1);
+  assertEquals(r.events[0].kind, "fired");
+  assert(/ablak nyitva fűtés közben: Nagy szoba bal ablak 11 perce, közben a kályha fűt \(3,0 kW\)/.test(r.events[0].text));
+  state = { ...state, ...r.changed };
+  state["open_heat:9"].last_sent = new Date(T + 11 * 60000).toISOString();
+  r = openHeatStep(cfg, snap(true, 30000), state, T + 16 * 60000);
+  assertEquals(r.events.length, 0);                          // türelmi idő, már ment
+  r = openHeatStep(cfg, snap(false, 30000), state, T + 20 * 60000);
+  assertEquals(r.events.map((e) => e.kind), ["resolved"]);
+  assert(/becsukva/.test(r.events[0].text));
+  assertEquals(r.changed["open_heat:9"].active, false);
+});
+
+Deno.test("open_heat: feltöltött kályha (nem vesz fel áramot) nem riaszt; konyhaablak alapból nem", () => {
+  const cfg = mergeCfg({ openHeat: { on: true, minutes: 0 } });
+  assertEquals(openHeatStep(cfg, snap(true, 70), {}, T).events.length, 0);
+  const s = snap(false, 30000);
+  s["7"] = { online: true, ts: iso(0), status: { doorcontact_state: true, _upd: T / 1000 } };
+  assertEquals(openHeatStep(cfg, s, {}, T).events.length, 0);
+  assertEquals(openHeatStep(mergeCfg({ watchKitchen: true, openHeat: { minutes: 0 } }), s, {}, T).events.length, 1);
+});
+
+Deno.test("open_heat: régi jelzésű (24 óránál régebbi) érzékelő nem számít", () => {
+  const cfg = mergeCfg({ openHeat: { minutes: 0 } });
+  assertEquals(openHeatStep(cfg, snap(true, 30000, T / 1000 - 25 * 3600), {}, T).events.length, 0);
+});
+
+Deno.test("compose: egy esemény címe", () => {
+  const m = compose([{ key: "k", kind: "fired", title: "F27: ablak nyitva fűtés közben", short: "x", text: "t", send: true }]);
+  assertEquals(m.title, "F27: ablak nyitva fűtés közben");
+  assertEquals(m.priority, "high");
+});

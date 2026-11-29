@@ -1,0 +1,384 @@
+// "collect": a gyors adatgyűjtés a Supabase-ben (a tulaj kérése, 2026.11.29; CLAUDE.md 20. fejezet).
+//
+// Miért: a GitHub az ütemezett Actions-futást órákra is visszafogja (2026.11.29: 9 órás szünetek), ezért a
+// dashboard régi állapotot mutatott, és a "nyitott ablak fűtés közben" riasztás nem szólt időben. Ez a függvény
+// 5 percenként fut (pg_cron + pg_net, x-cron-key fejléccel), és csak a gyors, könnyű részt végzi:
+//   1. Tuya eszközlista (1 hívás; a token a táblában marad, kb. 2 óránként 1 hívás) -> device_status,
+//      ugyanazzal a szabállyal, mint az f27/collect.py: csak változáskor vagy óránként új sor;
+//   2. a nyitás- és mozgásérzékelők Tuya-naplója, ha jelentettek (pontos nyitás- és csukásidő, _src = "log");
+//   3. (csak ha OPEN_HEAT=1, az F27-nél) az élő "nyitott ablak fűtés közben" szabály, pushsal (ntfy),
+//      az f27/alerts.py állapotgépével azonos módon (alert_state, alert_log);
+//   4. életjel: edge_state "collect" sora; ha friss, az Actions-os riasztás ezt a szabályt kihagyja.
+// A nehéz munka (kismegszakító- és hőmérőnapló, órás és napi összesítő, időjárás, foglalások, elemek, esti levél,
+// robotok) marad az Adatgyűjtés workflow-ban. Csak olvas a Tuyából, semmit nem kapcsol.
+// Titkok (a "Gyors adatgyűjtés telepítése" workflow állítja be): TUYA_ACCESS_ID, TUYA_ACCESS_SECRET,
+// TUYA_ENDPOINT, TUYA_UID (nem kötelező), SITE_SECRET (a projekt titkos kulcsa), COLLECT_CRON_KEY,
+// NTFY_TOPIC, NTFY_URL, SITE_TAG, MAP_URL, OPEN_HEAT. Válaszban és naplóban kulcs, érték nem szerepel.
+
+const env = (k: string, d = "") => (globalThis as any).Deno?.env.get(k) ?? d;
+const SB_URL = env("SUPABASE_URL");
+const SB_KEY = env("SITE_SECRET") || env("SUPABASE_SERVICE_ROLE_KEY");
+const TUYA_ID = env("TUYA_ACCESS_ID");
+const TUYA_SECRET = env("TUYA_ACCESS_SECRET");
+const TUYA_EP = (env("TUYA_ENDPOINT") || "https://openapi.tuyaeu.com").replace(/\/$/, "");
+const TUYA_UID = env("TUYA_UID");
+const CRON_KEY = env("COLLECT_CRON_KEY");
+const TAG = env("SITE_TAG") || "F27";
+const MAP_URL = env("MAP_URL");
+const OPEN_HEAT = env("OPEN_HEAT") === "1";
+
+export const HEARTBEAT_MS = 60 * 60000;
+export const POWER_DELTA_W = 25;
+const SIG_IGNORE = new Set(["cur_voltage", "cur_current", "phase_a", "phase_b", "phase_c", "total_forward_energy",
+  "forward_energy_total", "add_ele", "reverse_energy_total", "cur_power"]);
+const DEFAULT_SCALE: Record<string, number> = { cur_power: 1 };
+const CONTACT_CODES = ["doorcontact_state", "contact_state"];
+const PIR_CODES = ["pir"];
+const LOG_BACKFILL_MS = 24 * 3600000;
+const LOG_MAX_PAGES = 3;
+
+type Row = { pink: string; ts: string; online: boolean | null; status: Record<string, unknown> };
+type Dev = { pink: string; role?: string; tuya_device_id: string; meta?: Record<string, any> | null };
+
+// ---- tiszta segédek (tesztelhetők) ----------------------------------------------------------------
+export function scaleOf(meta: any, code: string): number {
+  const s = meta?.[code]?.scale;
+  const n = Number(s);
+  return s != null && Number.isFinite(n) ? n : (DEFAULT_SCALE[code] ?? 0);
+}
+export function signature(st: Record<string, unknown>): string {
+  const keys = Object.keys(st || {}).filter((k) => !SIG_IGNORE.has(k) && !k.startsWith("_")).sort();
+  return JSON.stringify(keys.map((k) => [k, st[k]]));
+}
+export function wattsOf(st: Record<string, unknown>, meta: any): number | null {
+  const v = st?.cur_power;
+  return typeof v === "number" ? v / 10 ** scaleOf(meta, "cur_power") : null;
+}
+export function needsWrite(prev: Row | undefined, st: Record<string, unknown>, online: boolean | null, now: number, meta: any): boolean {
+  if (!prev) return true;
+  if (prev.online !== online) return true;
+  const old = prev.status || {};
+  if (signature(old) !== signature(st)) return true;
+  const a = wattsOf(old, meta), b = wattsOf(st, meta);
+  if ((a == null) !== (b == null)) return true;
+  if (a != null && b != null && Math.abs(a - b) >= POWER_DELTA_W) return true;
+  const t = Date.parse(prev.ts);
+  return !Number.isFinite(t) || now - t >= HEARTBEAT_MS;
+}
+export function updTime(t: any): number | null {
+  for (const k of ["update_time", "active_time"]) {
+    const v = t?.[k];
+    if (typeof v === "number" && v > 0) return v > 1e11 ? Math.floor(v / 1000) : Math.floor(v);
+  }
+  return null;
+}
+function toBool(v: unknown): boolean | null {
+  if (typeof v === "boolean") return v;
+  if (typeof v === "string" && /^(true|false)$/i.test(v.trim())) return v.trim().toLowerCase() === "true";
+  if (typeof v === "number") return v !== 0;
+  return null;
+}
+/** A Tuya-napló eseményeiből device_status sorok (a mostani állapot, az érintett kóddal felülírva). */
+export function logRows(pink: string, base: Record<string, unknown>, logs: any[], afterMs: number, nowMs: number): Row[] {
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(base || {})) if (!k.startsWith("_")) clean[k] = v;
+  const out: Row[] = [];
+  for (const e of [...logs].sort((a, b) => Number(a.event_time) - Number(b.event_time))) {
+    const t = Number(e.event_time || 0), code = String(e.code || "");
+    let v: unknown = null;
+    if (PIR_CODES.includes(code)) v = e.value === "pir" || e.value === "none" ? e.value : null;
+    else if (CONTACT_CODES.includes(code)) v = toBool(e.value);
+    if (v == null || t <= afterMs || t > nowMs) continue;
+    out.push({ pink, online: true, ts: new Date(t).toISOString(), status: { ...clean, [code]: v, _upd: Math.floor(t / 1000), _src: "log" } });
+  }
+  return out;
+}
+
+// ---- a "nyitott ablak fűtés közben" szabály (az f27/alerts.py open_heat + step megfelelője) -------------
+export const OPENINGS: Record<string, string> = { "5": "Bejárati ajtó", "7": "Konyha ablak", "8": "Kis szoba ablak",
+  "9": "Nagy szoba bal ablak", "10": "Nagy szoba jobb ablak" };
+const STOVE_ON_W = 300, AC_ON_W = 100, DEAD_BATTERY = 10, CONTACT_STALE_MS = 24 * 3600000;
+type Snap = Record<string, { online: boolean | null; status: Record<string, any>; ts: string; meta?: any }>;
+export type Cfg = { on: boolean; minutes: number; cooldownMin: number; resolvedMsg: boolean; push: boolean;
+  skipDead: boolean; watchKitchen: boolean };
+export function mergeCfg(c: any): Cfg {
+  const num = (v: any, lo: number, hi: number, d: number) => (typeof v === "number" && v >= lo && v <= hi ? v : d);
+  const bool = (v: any, d: boolean) => (typeof v === "boolean" ? v : d);
+  return { on: bool(c?.openHeat?.on, true), minutes: num(c?.openHeat?.minutes, 0, 240, 10),
+    cooldownMin: num(c?.cooldownMin, 5, 1440, 60), resolvedMsg: bool(c?.resolvedMsg, true),
+    push: bool(c?.channels?.push, true), skipDead: bool(c?.skipDeadContacts, true), watchKitchen: bool(c?.watchKitchen, false) };
+}
+const fmtW = (w: number) => (w >= 1000 ? `${(w / 1000).toFixed(1).replace(".", ",")} kW` : `${Math.round(w)} W`);
+function battery(st: Record<string, any>): number | null {
+  for (const c of ["battery_percentage", "va_battery", "battery_value"]) if (typeof st[c] === "number") return st[c];
+  return ({ low: 12, middle: 55, high: 90 } as Record<string, number>)[st.battery_state] ?? null;
+}
+function lastReport(d: { status: Record<string, any>; ts: string }): number | null {
+  const u = d.status?._upd;
+  if (typeof u === "number" && u > 0) return u * 1000;
+  const t = Date.parse(d.ts);
+  return Number.isFinite(t) ? t : null;
+}
+export function contactOpen(snap: Snap, pink: string, now: number, skipDead: boolean): boolean | null {
+  const d = snap[pink];
+  if (!d) return null;
+  if (skipDead) {
+    if (d.online === false) return null;
+    const b = battery(d.status);
+    if (b != null && b < DEAD_BATTERY) return null;
+    const t = lastReport(d);
+    if (t == null || now - t > CONTACT_STALE_MS) return null;
+  }
+  const v = d.status?.doorcontact_state ?? d.status?.contact_state;
+  return v == null ? null : !!v;
+}
+export function heatSources(snap: Snap): { descs: string[]; stove: boolean } | null {
+  const p = snap["P"], x5 = snap["X5"], x9 = snap["X9"];
+  const sw = (s: any) => ["switch_1", "switch_2", "switch_3"].filter((c) => c in (s || {}));
+  const stage = p && p.online !== false && sw(p.status).length ? sw(p.status).filter((c) => p.status[c] === true).length : null;
+  const w5 = x5 && x5.online !== false ? (x5.status.switch === false ? 0 : wattsOf(x5.status, x5.meta)) : null;
+  const w9 = x9 && x9.online !== false ? (x9.status.switch === false ? 0 : wattsOf(x9.status, x9.meta)) : null;
+  if (stage == null && w5 == null && w9 == null) return null;
+  const descs: string[] = [];
+  const heating = w5 != null ? w5 > STOVE_ON_W : (stage ?? 0) > 0;
+  if (heating) descs.push(w5 != null ? `a kályha fűt (${fmtW(w5)})` : `a kályhakapcsoló ${stage}/3 fokozaton (a kör most nem mér)`);
+  if (w9 != null && w9 > AC_ON_W) descs.push(`a klíma megy (${fmtW(w9)})`);
+  return { descs, stove: heating };
+}
+type St = { rule_key: string; active: boolean; since: string | null; last_sent: string | null; last_text: string | null };
+export type Ev = { key: string; kind: "fired" | "reminder" | "resolved"; title: string; short: string; text: string; send: boolean };
+export function openHeatStep(cfg: Cfg, snap: Snap, state: Record<string, St>, now: number): { changed: Record<string, St>; events: Ev[] } {
+  const changed: Record<string, St> = {}, events: Ev[] = [];
+  const iso = (t: number) => new Date(t).toISOString();
+  const hs = heatSources(snap);
+  for (const [pink, name] of Object.entries(OPENINGS)) {
+    const key = `open_heat:${pink}`;
+    const old: St = state[key] || { rule_key: key, active: false, since: null, last_sent: null, last_text: null };
+    const row: St = { ...old };
+    const enabled = cfg.on && (cfg.watchKitchen || pink !== "7");
+    const o = contactOpen(snap, pink, now, cfg.skipDead);
+    if (enabled && (hs == null || (o == null && hs.stove))) continue;    // nem tudni: az állapot marad
+    const on = enabled && !!o && hs != null && hs.descs.length > 0;
+    const what = pink === "5" ? "ajtó" : "ablak", verb = hs?.stove ? "fűtés" : "klímázás";
+    const rtext = !enabled ? `${TAG}: megszűnt: a szabály ki van kapcsolva.`
+      : o ? `${TAG}: megszűnt: a fűtés és a klíma leállt (${name} még nyitva).`
+      : o == null ? `${TAG}: megszűnt: a fűtés és a klíma leállt.` : `${TAG}: megszűnt: ${name} becsukva.`;
+    let since = row.since ? Date.parse(row.since) : null;
+    const last = row.last_sent ? Date.parse(row.last_sent) : null;
+    if (on) {
+      if (since == null) since = now;
+      row.since = iso(since);
+      const ageMin = Math.floor((now - since) / 60000);
+      if (ageMin >= cfg.minutes) {
+        const first = !row.active;
+        row.active = true;
+        let text = `${TAG}: ${what} nyitva ${verb} közben: ${name} ${ageMin} perce, közben ${hs!.descs.join(" és ")}.`;
+        row.last_text = text;
+        const notified = last != null && last >= since;
+        const kind = notified ? "reminder" : "fired";
+        if (notified) text = text.replace(`${TAG}:`, `${TAG} (még fennáll):`);
+        const send = !(last != null && now - last < cfg.cooldownMin * 60000);
+        if (send || (first && kind === "fired"))
+          events.push({ key, kind, title: `${TAG}: ${what} nyitva ${verb} közben`, short: `${name} nyitva`, text, send });
+      }
+    } else if (since != null || row.active) {
+      const notified = row.active && last != null && since != null && last >= since;
+      if (notified && cfg.resolvedMsg && enabled)
+        events.push({ key, kind: "resolved", title: `${TAG}: megszűnt`, short: `${name} nyitva`, text: rtext, send: true });
+      row.active = false; row.since = null; row.last_text = rtext;
+    }
+    if (JSON.stringify(row) !== JSON.stringify(old)) changed[key] = row;
+  }
+  return { changed, events };
+}
+function hdr(v: string) {
+  return /^[\x20-\x7e]*$/.test(v) ? v : "=?UTF-8?B?" + btoa(String.fromCharCode(...new TextEncoder().encode(v))) + "?=";
+}
+export function compose(events: Ev[]) {
+  const fired = events.some((e) => e.kind !== "resolved");
+  const title = events.length === 1 ? (events[0].kind !== "resolved" ? events[0].title : `${TAG}: megszűnt: ${events[0].short}`)
+    : `${TAG} riasztás: ${events.length} esemény`;
+  return { title, body: events.map((e) => e.text).join("\n") + (MAP_URL ? "\n\nTérkép: " + MAP_URL : ""),
+    priority: fired ? "high" : "default", tags: fired ? "rotating_light" : "white_check_mark" };
+}
+
+// ---- Supabase REST ---------------------------------------------------------------------------------
+async function rest(method: string, path: string, body?: unknown, prefer = "") {
+  const h: Record<string, string> = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, Accept: "application/json" };
+  if (body !== undefined) h["Content-Type"] = "application/json";
+  if (prefer) h["Prefer"] = prefer;
+  const r = await fetch(`${SB_URL}/rest/v1/${path}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`adatbázis ${r.status}`);
+  return t ? JSON.parse(t) : null;
+}
+const getState = async (key: string) => (await rest("GET", `edge_state?select=value&key=eq.${key}`))?.[0]?.value ?? null;
+const setState = (key: string, value: unknown) =>
+  rest("POST", "edge_state?on_conflict=key", [{ key, value, updated_at: new Date().toISOString() }], "resolution=merge-duplicates,return=minimal");
+
+// ---- Tuya ------------------------------------------------------------------------------------------
+const enc = new TextEncoder();
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+async function hmac(s: string) {
+  const k = await crypto.subtle.importKey("raw", enc.encode(TUYA_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", k, enc.encode(s))).toUpperCase();
+}
+let token = "", tokenExp = 0, calls = 0;
+async function tuya(path: string, params: Record<string, string | number> = {}, withToken = true) {
+  const q = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join("&");
+  const url = q ? `${path}?${q}` : path;
+  const t = String(Date.now()), nonce = crypto.randomUUID().replace(/-/g, "");
+  const sts = ["GET", await sha256(""), "", url].join("\n");
+  const sign = await hmac(TUYA_ID + (withToken ? token : "") + t + nonce + sts);
+  const h: Record<string, string> = { client_id: TUYA_ID, t, nonce, sign_method: "HMAC-SHA256", sign };
+  if (withToken) h.access_token = token;
+  calls++;
+  const r = await fetch(TUYA_EP + url, { headers: h });
+  const p = await r.json();
+  if (!p.success) throw new Error(`Tuya ${p.code ?? r.status}`);
+  return p.result;
+}
+async function ensureToken() {
+  if (!token) {
+    const s = await getState("tuya_token").catch(() => null);
+    if (s?.token && Number(s.exp) > Date.now() + 120000) { token = s.token; tokenExp = Number(s.exp); }
+  }
+  if (token && Date.now() < tokenExp - 120000) return;
+  token = "";
+  const res = await tuya("/v1.0/token", { grant_type: 1 }, false);
+  token = res.access_token; tokenExp = Date.now() + Number(res.expire_time || 7200) * 1000;
+  await setState("tuya_token", { token, exp: tokenExp });
+}
+async function listDevices(): Promise<any[]> {
+  if (TUYA_UID) return (await tuya(`/v1.0/users/${TUYA_UID}/devices`)) || [];
+  const out: any[] = [];
+  let key = "";
+  for (let i = 0; i < 20; i++) {
+    const res = await tuya("/v1.0/iot-01/associated-users/devices", key ? { size: 100, last_row_key: key } : { size: 100 });
+    out.push(...(res?.devices || []));
+    if (!res?.has_more) break;
+    key = res.last_row_key;
+  }
+  return out;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function fetchLogs(id: string, start: number, end: number): Promise<any[]> {
+  const logs: any[] = [];
+  let key = "";
+  for (let p = 0; p < LOG_MAX_PAGES; p++) {
+    const params: Record<string, string | number> = { type: "7", start_time: start, end_time: end, size: 100, query_type: 1 };
+    if (key) params.start_row_key = key;
+    const res = (await tuya(`/v1.0/devices/${id}/logs`, params)) || {};
+    logs.push(...(res.logs || []));
+    await sleep(400);                                   // a Tuya: "The log query is too frequent"
+    if (!res.has_next || !res.next_row_key || res.next_row_key === key) break;
+    key = res.next_row_key;
+  }
+  return logs;
+}
+
+// ---- egy kör ---------------------------------------------------------------------------------------
+async function run() {
+  const now = Date.now(), nowIso = new Date(now).toISOString();
+  const stats = { devices: 0, received: 0, written: 0, log_events: 0, log_errors: 0, alerts: 0, pushed: 0, push_errors: 0, tuya_calls: 0 };
+  const devs: Dev[] = ((await rest("GET", "devices?select=pink,role,tuya_device_id,meta")) || []).filter((d: Dev) => d.tuya_device_id);
+  stats.devices = devs.length;
+  const latest: Record<string, Row> = {};
+  for (const r of (await rest("GET", "device_latest?select=pink,ts,online,status")) || []) latest[r.pink] = r;
+  await ensureToken();
+  const byId: Record<string, any> = {};
+  for (const d of await listDevices()) byId[d.id] = d;
+  const rows: Row[] = [];
+  const cur: Record<string, Row> = {};
+  for (const d of devs) {
+    const t = byId[d.tuya_device_id];
+    if (!t) continue;                                   // a hiányzót az Actions-os gyűjtő pótolja (status_batch)
+    stats.received++;
+    const st: Record<string, unknown> = {};
+    for (const s of t.status || []) if (s && "code" in s) st[s.code] = s.value;
+    const upd = updTime(t);
+    if (upd != null) st._upd = upd;
+    const row: Row = { pink: d.pink, online: t.online ?? null, status: st, ts: nowIso };
+    cur[d.pink] = row;
+    if (needsWrite(latest[d.pink], st, row.online, now, d.meta)) rows.push(row);
+  }
+  // nyitás- és mozgásérzékelők: ha jelentettek az előző állapot óta, a pontos események a naplóból
+  for (const d of devs) {
+    const c = cur[d.pink];
+    if (!c || ![...CONTACT_CODES, ...PIR_CODES].some((k) => k in c.status)) continue;
+    const prevUpd = Number(latest[d.pink]?.status?._upd || 0), upd = Number(c.status._upd || 0);
+    if (!upd || upd <= prevUpd) continue;
+    try {
+      const hw = await rest("GET", `device_status?select=ts&pink=eq.${encodeURIComponent(d.pink)}&status->>_src=eq.log&order=ts.desc&limit=1`);
+      const after = Math.max(hw?.[0]?.ts ? Date.parse(hw[0].ts) : 0, now - LOG_BACKFILL_MS);
+      const ev = logRows(d.pink, c.status, await fetchLogs(d.tuya_device_id, after + 1, now), after, now);
+      rows.push(...ev);
+      stats.log_events += ev.length;
+    } catch (_) { stats.log_errors++; }
+  }
+  rows.sort((a, b) => a.ts.localeCompare(b.ts));
+  if (rows.length) await rest("POST", "device_status", rows, "return=minimal");
+  stats.written = rows.length;
+
+  if (OPEN_HEAT) {
+    const meta: Record<string, any> = {};
+    for (const d of devs) meta[d.pink] = d.meta;
+    const snap: Snap = {};
+    for (const [p, r] of Object.entries(latest)) snap[p] = { ...r, meta: meta[p] };
+    for (const r of rows) if (!snap[r.pink] || r.ts >= snap[r.pink].ts) snap[r.pink] = { ...r, meta: meta[r.pink] };
+    const srow = await rest("GET", "alert_settings?select=config&id=eq.1").catch(() => null);
+    const cfg = mergeCfg(srow?.[0]?.config);
+    const state: Record<string, St> = {};
+    for (const s of (await rest("GET", "alert_state?select=rule_key,active,since,last_sent,last_text&rule_key=like.open_heat:*")) || [])
+      state[s.rule_key] = s;
+    const { changed, events } = openHeatStep(cfg, snap, state, now);
+    const toSend = events.filter((e) => e.send);
+    let label = "";
+    const topic = env("NTFY_TOPIC").trim();
+    if (toSend.length) {
+      if (cfg.push && topic) {
+        const m = compose(toSend);
+        try {
+          const r = await fetch((env("NTFY_URL").trim() || "https://ntfy.sh").replace(/\/$/, "") + "/" + encodeURIComponent(topic), {
+            method: "POST", body: m.body,
+            headers: { Title: hdr(m.title), Priority: m.priority, Tags: m.tags, ...(MAP_URL ? { Click: MAP_URL } : {}), "Content-Type": "text/plain; charset=utf-8" },
+          });
+          await r.text();
+          label = r.ok ? "push" : "hiba";
+        } catch (_) { label = "hiba"; }
+      } else label = "nincs beállított csatorna";
+      if (label !== "hiba") for (const e of toSend) (changed[e.key] ||= { ...(state[e.key] as St) }).last_sent = nowIso;
+      stats.pushed = label === "push" ? 1 : 0;
+      if (label === "hiba") stats.push_errors = 1;
+    }
+    // teljes küldési hibánál nem naplózunk (a következő kör újra próbál, a napló ne teljen meg 5 percenként)
+    const logs = (label === "hiba" ? [] : events).map((e) => ({
+      rule_key: e.key, kind: e.kind === "resolved" ? "resolved" : "fired", text: e.text.slice(0, 1000),
+      channels: (e.send ? label : "visszatartva: türelmi idő").slice(0, 200), ts: nowIso }));
+    const ch = Object.values(changed).map((r) => ({ rule_key: r.rule_key, active: !!r.active, since: r.since,
+      last_sent: r.last_sent, last_text: r.last_text ? r.last_text.slice(0, 500) : null }));
+    if (ch.length) await rest("POST", "alert_state?on_conflict=rule_key", ch, "resolution=merge-duplicates,return=minimal");
+    if (logs.length) await rest("POST", "alert_log", logs, "return=minimal");
+    stats.alerts = toSend.length;
+  }
+  stats.tuya_calls = calls;
+  await setState("collect", { ts: nowIso, ...stats });
+  return stats;
+}
+
+const handler = async (req: Request) => {
+  if (req.method !== "POST" || !CRON_KEY || req.headers.get("x-cron-key") !== CRON_KEY)
+    return new Response(JSON.stringify({ ok: false }), { status: 401, headers: { "Content-Type": "application/json" } });
+  try {
+    const s = await run();
+    return new Response(JSON.stringify({ ok: true, ...s }), { headers: { "Content-Type": "application/json" } });
+  } catch (e) {
+    // csak a hiba rövid szövege (pl. "Tuya 1010", "adatbázis 404"), kulcs vagy érték nélkül
+    const msg = String((e as Error)?.message || e).slice(0, 80);
+    await setState("collect_error", { ts: new Date().toISOString(), msg }).catch(() => {});
+    return new Response(JSON.stringify({ ok: false, error: msg }), { status: 500, headers: { "Content-Type": "application/json" } });
+  }
+};
+if ((globalThis as any).Deno?.serve && env("COLLECT_TEST") !== "1") (globalThis as any).Deno.serve(handler);
+export { handler, run };
