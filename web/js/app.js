@@ -432,6 +432,68 @@
     return rows;
   }
 
+  // ---- Nyitott ablak fűtés közben (a tulaj kérése, 2026.11.29) ------------------------------------
+  // Ugyanaz a számolás, mint az f27/openheat.py-ban: az ablakok device_status sorai (a Tuya-naplóból,
+  // percre pontosan) és a kályha (X5) meg a klíma (X9) tuya_log cur_power jelentései. Egy eset addig
+  // tart, amíg legalább egy figyelt ablak nyitva van ÉS legalább egy hőforrás megy. Csak jelez.
+  var OH_HEAT = { X5: { name: 'kályha', w: 200, ft: 60.9 }, X9: { name: 'klíma', w: 100, ft: 70.1 } };
+  var OH_WIN = { '8': 'Kis szoba ablak', '9': 'Nagy szoba bal ablak', '10': 'Nagy szoba jobb ablak' };
+  function ohSteps(pts) {
+    var out = [];
+    pts.slice().sort(function (a, b) { return a[0] - b[0]; }).forEach(function (q) { if (!out.length || out[out.length - 1][1] !== q[1]) out.push(q); });
+    return out;
+  }
+  function ohAt(st, t) { var v = null; for (var i = 0; i < st.length && st[i][0] <= t; i++) v = st[i][1]; return v; }
+  function openHeatEpisodes(contactRows, powerRows, a, b, wins) {
+    wins = wins || OH_WIN;
+    var cs = {}, ps = {};
+    Object.keys(wins).forEach(function (p) { cs[p] = []; });
+    (contactRows || []).forEach(function (r) {
+      if (!cs[r.pink]) return;
+      var t = Date.parse(r.ts), o = liveOpen(r.status || {});
+      if (isFinite(t) && o != null && t <= b) cs[r.pink].push([t, o]);
+    });
+    Object.keys(OH_HEAT).forEach(function (k) { ps[k] = []; });
+    (powerRows || []).forEach(function (r) {
+      if (!ps[r.pink]) return;
+      var t = Date.parse(r.ts), v = Number(r.value);
+      if (!isFinite(t) || !isFinite(v) || t > b) return;
+      if (r.code === 'switch') { if (v === 0) ps[r.pink].push([t, 0]); return; }
+      ps[r.pink].push([t, v / Math.pow(10, r.scale == null ? 1 : r.scale)]);
+    });
+    Object.keys(cs).forEach(function (p) { cs[p] = ohSteps(cs[p]); });
+    Object.keys(ps).forEach(function (k) { ps[k] = ohSteps(ps[k]); });
+    var cuts = [a, b];
+    Object.keys(cs).forEach(function (p) { cs[p].forEach(function (q) { if (q[0] > a && q[0] < b) cuts.push(q[0]); }); });
+    Object.keys(ps).forEach(function (k) { ps[k].forEach(function (q) { if (q[0] > a && q[0] < b) cuts.push(q[0]); }); });
+    cuts.sort(function (x, y) { return x - y; });
+    var out = [];
+    for (var i = 0; i + 1 < cuts.length; i++) {
+      var t0 = cuts[i], t1 = cuts[i + 1];
+      if (t1 <= t0) continue;
+      var opened = Object.keys(cs).filter(function (p) { return ohAt(cs[p], t0) === true; });
+      var run = {};
+      Object.keys(ps).forEach(function (k) { var w = ohAt(ps[k], t0); if (typeof w === 'number' && w >= OH_HEAT[k].w) run[k] = w; });
+      if (!opened.length || !Object.keys(run).length) continue;
+      var sec = (t1 - t0) / 1000, e = out[out.length - 1];
+      if (!e || (t0 - e.end) / 1000 > 120) { e = { start: t0, end: t0, pinks: {}, kw: {}, kwh: {}, sec: 0 }; out.push(e); }
+      e.end = t1; e.sec += sec;
+      opened.forEach(function (p) { e.pinks[p] = 1; });
+      Object.keys(run).forEach(function (k) { e.kw[k] = Math.max(e.kw[k] || 0, run[k] / 1000); e.kwh[k] = (e.kwh[k] || 0) + run[k] / 1000 * sec / 3600; });
+    }
+    return out.filter(function (e) { return e.sec >= 60; }).map(function (e) {
+      var pk = Object.keys(e.pinks).sort(function (x, y) { return x - y; });
+      var ongoing = e.end >= b && pk.some(function (p) { return ohAt(cs[p], b) === true; });
+      var kwh = 0, ft = 0;
+      Object.keys(e.kwh).forEach(function (k) { kwh += e.kwh[k]; ft += e.kwh[k] * OH_HEAT[k].ft; });
+      return { start: e.start, end: ongoing ? null : e.end, minutes: Math.round(e.sec / 60), pinks: pk,
+        windows: pk.map(function (p) { return wins[p]; }),
+        sources: Object.keys(OH_HEAT).filter(function (k) { return e.kw[k] != null; }).map(function (k) { return OH_HEAT[k].name + ' (max ' + fmtNum(e.kw[k], 1) + ' kW)'; }),
+        kwh: kwh, ft: Math.round(ft) };
+    });
+  }
+  if (typeof window !== 'undefined') window.F27OpenHeat = { episodes: openHeatEpisodes };
+
   // ---- Foglaltság: az Airbnb naptárexport (bookings tábla) ---------------------------------------
   // Érkezés és távozás a hirdetés beállítása szerint. EZ AZ EGYETLEN HELY: ha a tulaj mást állít be
   // az Airbnb-n, itt kell átírni (a Python oldalnak nincs szüksége rá, ott csak napok vannak).
@@ -1534,6 +1596,11 @@
           full = full.slice(1);                       // az első nap lehet részleges
           if (full.length >= 3) { ENERGY_STATS.boilerIdle = Math.min.apply(null, full); ENERGY_STATS.days = full.length; self.setState({ energyAt: Date.now() }); }
         }, function () {});
+      // nyitott ablak + fűtés: a kályha és a klíma minden teljesítményjelentése (tuya_log, csak a tulaj látja)
+      if (st.role === 'owner') fetchPaged(function () {
+        return sb.from('tuya_log').select('pink,ts,code,value').in('pink', ['X5', 'X9']).in('code', ['cur_power', 'switch'])
+          .gte('ts', new Date(now - 36 * 3600000).toISOString()).order('ts', { ascending: true });
+      }).then(function (res) { if (!res.error) self.setState({ ohPow: res.data || [] }); }, function () {});
       // nyílászárók: hosszabb előzmény (csak változáskor és óránként van sor, így 30 nap is kevés)
       fetchPaged(function () {
         return sb.from('device_status').select('pink,ts,status').gte('ts', new Date(now - DOOR_WINDOW_MS).toISOString())
@@ -2133,6 +2200,31 @@
         br: cons.k5 == null ? 'nem elérhető' : 'mért ' + fmtW(cons.k5),
         hasVerdict: !!cons.verdict, verdict: cons.verdict, verdictCls: 'ov-vd' + (cons.verdictOk ? ' ok' : '')
       };
+      // ha az adatgyűjtő régóta nem futott (a GitHub az ütemezett futást órákra is visszafogja), a kályha
+      // állapota is régi: ezt a csempén is ki kell mondani, különben élőnek tűnik
+      var frs = st.live ? dataFreshness(st.live, now) : { stale: false };
+      stove.hasStale = !!frs.stale;
+      stove.staleText = frs.stale ? '⚠ ' + budTime(frs.last) + '-kori adat (' + frs.ago + '), azóta változhatott' : '';
+      // nyitott ablak fűtés közben, ma (a naplókból, percre pontosan)
+      var oh = { has: false, rows: [], head: '' };
+      if (st.live && st.ohPow && st.histDoors) {
+        var a0 = budMs(budDayKey(now), '00:00');
+        var scale = ((src.X5 || {}).meta || {}).cur_power, sc = scale && scale.scale != null ? Number(scale.scale) : 1;
+        var pw = st.ohPow.map(function (r) { return { pink: r.pink, ts: r.ts, code: r.code, value: r.value, scale: sc }; });
+        var eps = openHeatEpisodes(st.histDoors, pw, a0, now);
+        var mins = eps.reduce(function (x, e) { return x + e.minutes; }, 0);
+        var fts = eps.reduce(function (x, e) { return x + e.ft; }, 0);
+        oh = { has: eps.length > 0, head: eps.length + '× · ' + mins + ' perc · ~' + fts + ' Ft',
+          live: eps.some(function (e) { return !e.end; }),
+          tip: 'A naplókból, percre pontosan: mikor volt nyitva ablak úgy, hogy közben a kályha fűtött vagy a klíma ment. A Ft csak a nyitás alatti áram; a tárolt hő nagy része is kimegy.',
+          rows: eps.map(function (e) {
+            return { cls: 'ov-oh' + (e.end ? '' : ' live'),
+              when: budTime(e.start) + (e.end ? '-' + budTime(e.end) : ' óta, még tart'),
+              what: e.windows.join(' + ') + ' · ' + e.sources.join(', '),
+              sub: e.minutes + ' perc · ' + fmtNum(e.kwh, 2) + ' kWh · ~' + e.ft + ' Ft',
+              pick: pick(e.pinks[0]) };
+          }) };
+      }
       var boil = this.boilerAnalysis(src);
       var power = { total: cons.btnText === '-- kW' ? '--' : cons.total, totalFt: cons.totalFt,
         rows: cons.circ.map(function (c) {
@@ -2216,7 +2308,7 @@
         srcLabel: st.live ? 'ÉLŐ' : 'DEMO', srcCls: 'dp-src ' + (st.live ? 'live' : 'demo'),
         title: st.live ? 'Élő áttekintés' : 'Áttekintés', isDemo: !st.live, motion: motion,
         srcTip: st.live ? 'A lakás valódi, élő adatai (Supabase).' : 'Kitalált demóadat a kiválasztott pálya szerint. A lakás valódi adatai belépés után látszanak.',
-        stove: stove, power: power,
+        stove: stove, power: power, openHeat: oh,
         doors: { rows: doorRows, openCount: String(openCount), anyOpen: openCount > 0, openText: openCount + ' nyitva', heroCls: 'ov-h3o' + (openCount ? ' open' : '') },
         temps: temps, ac: ac, alerts: alerts,
         tabs: [['power', 'Áram'], ['doors', 'Nyílászárók'], ['climate', 'Klíma és hő']].map(function (t) {

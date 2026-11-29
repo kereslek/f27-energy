@@ -38,6 +38,7 @@ from .site import SITE
 from .supa import SupabaseError, SupabaseRest
 from .tuya import TuyaClient, TuyaError, fetch_logs
 from .alerts import run_alerts
+from .openheat import run_openheat
 from .battery import run_battery
 from .bookings import collect_bookings
 from .digest import run_digest
@@ -600,6 +601,14 @@ def main() -> int:
     if al["error"]:
         print(f"::warning::{al['note']}")
     text += "\n\n" + al["note"]
+    if SITE.id == "f27":                # nyitott ablak fűtés közben, utólag a naplókból (csak darabszám a logba)
+        try:
+            oh = run_openheat(sb)
+        except Exception as e:
+            oh = {"error": True, "note": f"Nyitott ablak + fűtés: HIBA ({type(e).__name__})."}
+        if oh["error"]:
+            print(f"::warning::{oh['note']}")
+        text += "\n\n" + oh["note"]
     try:
         bt = run_battery(sb)
     except Exception as e:              # az elembecslés hibája ne állítsa meg a gyűjtést

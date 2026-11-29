@@ -33,7 +33,7 @@ from .site import SITE
 from .battery import digest_lines as battery_lines
 from .report_stats import banner, box, build_stats, footer, notes, stripe, subject_line, to_html
 from .supa import SupabaseError, SupabaseRest
-from . import boiler
+from . import boiler, openheat
 
 MONTHS = ("jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.", "aug.", "szept.", "okt.", "nov.", "dec.")
 DAYS = ("hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "vasárnap")
@@ -159,6 +159,11 @@ def build(sb: SupabaseRest, cfg: dict, now: datetime) -> dict:
     if blines:                                   # csak a 30 napon belül esedékes elemek (a tulaj kérése)
         out += [""] + box("ELEMCSERE", blines + ["!! = 2 héten belül vagy lemerült"])
 
+    # 2b. Nyitott ablak fűtés közben, ma (a naplókból, percre pontosan; a tulaj kérése, 2026.11.29)
+    oh_eps = _safe(lambda: openheat.day_episodes(sb, now, cfg.get("watchKitchen", False)), None)
+    if oh_eps:
+        out += [""] + box("NYITOTT ABLAK + FŰTÉS", openheat.lines(oh_eps))
+
     # 3. Holnap
     out += [""] + notes(f"Holnap ({day_label(tomorrow)})")
     if books is None:
@@ -169,6 +174,7 @@ def build(sb: SupabaseRest, cfg: dict, now: datetime) -> dict:
     # 4. Mai fogyasztás: a STATISZTIKA dobozai mutatják (a tulaj kérése, 2026.11.14: a külön rész duplikáció volt)
     # 4b. Statisztika: ASCII-táblázat, órás oszlopsor, összevetések (f27.report_stats)
     stats, head = build_stats(sb, now, _safe)
+    head["openheat"] = oh_eps or []
     out += [""] + stripe("STATISZTIKA") + ["(a Tuya-naplóból)"] + stats
 
     # 4c. Bojler-napló (a tulaj kérése, 2026.11.15; ugyanaz a számolás, mint a térkép kártyáján)
@@ -322,6 +328,10 @@ def tldr(head: dict, books, snap: dict, active: list, todo: list, today: date) -
         waste, price = "ablak nyitva fűtés közben", "a meleg kimegy"
         m = re.search(r"közben: (.+?) \d+ perce", openheat[0].get("last_text") or "")
         todo1 = "csukd be: " + (m.group(1) if m else "a nyitott ablakot")
+    elif head.get("openheat"):
+        eps = head["openheat"]
+        waste = f"{len(eps)}× nyitott ablak fűtés közben"
+        price = f"{sum(e['minutes'] for e in eps)} perc, ~{sum(e['ft'] for e in eps)} Ft"
     elif empty and (ss["heating"] or ss["idle_on"]):
         kday = head.get("stove_y") or (ss["stage"] or 1) * 24
         day_ft = kday * SITE.price((SITE.circuit("X5") or {}).get("meter", "B"))
