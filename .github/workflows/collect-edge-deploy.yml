@@ -19,6 +19,12 @@ on:
         default: f27
         type: choice
         options: [f27, o2b]
+      interval:
+        description: "Hány percenként fusson (5, 10 vagy 15)"
+        required: true
+        default: "5"
+        type: choice
+        options: ["5", "10", "15"]
       mode:
         description: "telepit = telepítés és indítás; leallit = az 5 perces időzítő törlése"
         required: true
@@ -42,6 +48,7 @@ jobs:
       SUPABASE_URL: ${{ vars.SUPABASE_URL }}
       O2B_SUPABASE_URL: ${{ vars.O2B_SUPABASE_URL || secrets.O2B_SUPABASE_URL }}
       TARGET: ${{ inputs.target }}
+      INTERVAL: ${{ inputs.interval || '5' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -111,14 +118,14 @@ jobs:
           keys=('devices','received','written','log_checked','log_events','log_errors','alerts','pushed','push_errors','tuya_calls')
           print('Próbakör:', 'OK' if j.get('ok') else 'HIBA ' + str(j.get('error',''))[:40], {k: j.get(k) for k in keys if k in j})
           sys.exit(0 if j.get('ok') else 1)"
-      - name: 5. Időzítő (5 percenként)
+      - name: 5. Időzítő
         if: inputs.mode == 'telepit'
         run: |
           F=supabase/_cron_tmp.sql
           cat > "$F" <<SQL
           create extension if not exists pg_cron;
           create extension if not exists pg_net with schema extensions;
-          select cron.schedule('${TARGET}-collect-tick', '*/5 * * * *', \$cron\$
+          select cron.schedule('${TARGET}-collect-tick', '*/${INTERVAL} * * * *', \$cron\$
             select net.http_post(
               url := 'https://${REF}.supabase.co/functions/v1/collect',
               headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-key', '${CRON_KEY}'),
@@ -133,5 +140,5 @@ jobs:
           from f27.migrate import run_sql
           j = run_sql(os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"],
                       f"select count(*) as n from cron.job where jobname = '{os.environ['TARGET']}-collect-tick'")
-          print("Időzítő:", "megvan, 5 percenként" if j and j[0]["n"] else "HIÁNYZIK")
+          print("Időzítő:", f"megvan, {os.environ['INTERVAL']} percenként" if j and j[0]["n"] else "HIÁNYZIK")
           PY
