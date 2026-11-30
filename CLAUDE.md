@@ -330,6 +330,7 @@ Cél: ha bármelyik szolgáltató (GitHub, Supabase, Vercel, Cloudflare, Anthrop
   - **F27 és O2B dashboard külön is:** a repó (kód, `data/*.enc`, `config/`, `sites/`), a két Supabase-projekt, a GitHub Pages beállítás, a Tuya IoT projekt adatai, a robot-tokenek (`robot_auth`, az adatbázisban), a tulaj privát CLAUDE.md-példánya, a mérő- és lakásfotók, a Gmailből kibontott számla-összesítők.
   - **Titkok:** egy KeePassXC-adatbázis a lemezen, minden kulccsal (Tuya, Supabase secret/publishable/access token, DB-jelszavak, `F27_DATA_PASSWORD`, SMTP, ntfy, Airbnb iCal, Roborock, Xiaomi, Cloudflare, Vercel, GitHub token); a mesterjelszó papíron is. Titok soha nem a chatbe és nem a repóba.
 - Javaslat: egy második, havonta cserélt és máshol tartott lemez (egy lemez maga is egyetlen hibapont).
+- **Megvalósítva (a „Kali setup” munkamenet, 2026.11.28-29):** a lemez LUKS2-vel titkosítva, `/vault` alatt (nem `/srv/mentes`); restic tároló `/vault/restic`; 5 mentőfeladat (GitHub kereslek fiók, 3 Supabase-projekt, Vercel, Cloudflare, helyi Claude), éjjel 03:00 + bekapcsoláskor pótlás (systemd), healthchecks.io és e-mail riasztás, visszaállítási próba (GitHub-tükör, Supabase-dump) sikeres; Syncthing a laptopról. Nyitott ott: újraindítási próba, `/vault/README.md`, a második GitHub-fiók, a felhős Claude-munkamenetek naplói és artifactjai, havi claude.ai-export emlékeztető, a pg_cron feladatok megléte a Supabase-dumpban, külső második másolat.
 
 ## 15. Állapot
 
