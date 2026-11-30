@@ -591,7 +591,14 @@
   }
   // A foglaltsági modell: mi van most, mi jön, üres szakaszok. A csempe (A), a sáv (B), a tippek (C)
   // és a naptár ugyanebből dolgozik.
-  function bkModel(rows, now, doorRows) {
+  // mindkét naptár (Airbnb, Booking) 3 órán belül sikeresen olvasva?
+  function calFresh(sync, now) {
+    if (!sync || !sync.length) return false;
+    var ok = { airbnb: false, booking: false };
+    sync.forEach(function (r) { var t = Date.parse(r.synced_at); if (isFinite(t) && now - t >= 0 && now - t < 3 * 3600000) ok[r.source] = true; });
+    return ok.airbnb && ok.booking;
+  }
+  function bkModel(rows, now, doorRows, fresh) {
     var list = bkNorm(rows), today = budDayKey(now);
     var cur = null, todayArr = null, next = null;
     list.forEach(function (b) {
@@ -615,11 +622,10 @@
       gap = { a: a, b: back ? b : null, back: back, from: dep != null && dep > now ? dep : null, full: full };
     }
     var confirm = cur && cur.s === today && cur.kind === 'reservation' ? firstDoorOpen(doorRows, cur.arr) : null;
-    // KÖZÖS SZABÁLY (a tulaj, 2026.11.15; f27/bookings.py): az Airbnb-export a Bookingról szinkronizált
-    // foglalásokat NEM tartalmazza (az Airbnb-appban szürkék, az exportban nincsenek), és külön Booking-naptár
-    // nem lesz. Ezért az exportban szabad éjszaka ismeretlen (Booking-vendég lehet): soha nem mondunk üres
-    // napot, és nem javaslunk rá lekapcsolást.
-    var partial = true;
+    // KÖZÖS SZABÁLY (a tulaj, 2026.11.15; enyhítve 2026.11.30, „b”; f27/bookings.py calendars_fresh): szabad
+    // éjszaka csak akkor „valószínűleg üres”, ha az Airbnb- ÉS a Booking-naptár is friss (calendar_sync, 3 órán
+    // belül olvasva). Különben marad a régi szabály: ismeretlen (Booking-vendég lehet), nincs lekapcsolási javaslat.
+    var partial = !fresh;
     return { list: list, today: today, now: now, cur: cur, todayArr: todayArr, next: next, gap: partial ? null : gap, confirm: confirm,
       doorKnown: !!doorRows, partial: partial };
   }
@@ -813,7 +819,7 @@
         : 'be van kapcsolva (' + stage + ' kW); most épp nem fűt, mert feltöltött, de ahogy hűl, újratölt';
       var nx = m.next, until = nx ? budMs(nx.s, STAY.heatStart) - now : null, left = '';
       if (until != null && until > 2 * 3600000) left = ' A felfűtés kezdetéig (' + dayWord(nx.s, today) + ' ' + STAY.heatStart + ') ez kb. ' + fmtNum(Math.round(stage * until / 3600000 * STOVE_FT_KWH / 100) * 100, 0) + ' Ft.';
-      add(sn.drawing ? 90 : 78, sn.drawing ? 'red' : 'orange', 'P', sn.drawing ? 'Üres a lakás, de fűt a kályha' + (sn.measured ? ' (' + fmtW(sn.kw * 1000) + ')' : ' (' + stage + ' kW)') : 'Üres a lakás, de be van kapcsolva a kályha', 'Most nincs vendég' + (nx ? ' (a következő érkezés ' + dayWord(nx.s, today) + ' ' + STAY.checkin + ')' : '') + ', a kályha mégis ' + nowTxt + '. ' + stage + ' kW egész nap kb. ' + kwh + ' kWh, keret felett (60,9 Ft/kWh) kb. ' + fmtNum(dayFt, 0) + ' Ft naponta.' + left + ' Üres napokon elég a temperálás gázzal vagy klímával (a nagy szoba ne hűljön 15 °C alá), a felfűtés érkezés napján ' + STAY.heatStart + '-kor kezdődhet.' + safe);
+      add(sn.drawing ? 90 : 78, sn.drawing ? 'red' : 'orange', 'P', sn.drawing ? 'Valószínűleg üres a lakás, de fűt a kályha' + (sn.measured ? ' (' + fmtW(sn.kw * 1000) + ')' : ' (' + stage + ' kW)') : 'Valószínűleg üres a lakás, de be van kapcsolva a kályha', 'Mindkét naptárban (Airbnb, Booking) szabad, valószínűleg nincs vendég' + (nx ? ' (a következő érkezés ' + dayWord(nx.s, today) + ' ' + STAY.checkin + ')' : '') + ', a kályha mégis ' + nowTxt + '. ' + stage + ' kW egész nap kb. ' + kwh + ' kWh, keret felett (60,9 Ft/kWh) kb. ' + fmtNum(dayFt, 0) + ' Ft naponta.' + left + ' Üres napokon elég a temperálás gázzal, a kályha legfeljebb 1-es fokozaton (a nagy szoba ne hűljön 15 °C alá), a felfűtés érkezés napján ' + STAY.heatStart + '-kor kezdődhet.' + safe);
     }
     // üres napok előre: bojler LE (kis tétel), kályha ne menjen (nagy tétel)
     var g = m.gap;
@@ -825,11 +831,11 @@
       var soon = !g.from || g.from - now < 24 * 3600000;
       if (!(boilerOff && !g.from)) {
         add(soon ? 30 : 18, 'blue', 'k7', n ? 'Üres ' + (n > 1 ? 'napok' : 'nap') + ': ' + list : 'Most üres a lakás: bojler LE?',
-          'A naptár szerint ' + (n ? list + ' üres a lakás' : 'most nincs vendég') + '. Kapcsold le a bojlert (7-es kör) ' + fromT + ', és kapcsold vissza ' + backT + '. ' +
+          'Mindkét naptár (Airbnb, Booking) szerint ' + (n ? list + ' valószínűleg üres a lakás' : 'most valószínűleg nincs vendég') + '. Kapcsold le a bojlert (7-es kör) ' + fromT + ', és kapcsold vissza ' + backT + '. ' +
           boilerSavingText(n) + ' A nagy tétel a kályha: üres napokon ne menjen. Csak javaslat.');
       }
       if (season && n && !(empty && stage > 0)) {
-        add(soon ? 34 : 22, 'orange', 'P', 'Üres napokon a kályha ne menjen 0-24', '1 kW egész nap kb. 25 kWh, keret felett kb. 1 500 Ft naponta. ' + (n > 1 ? n + ' üres napon ez kb. ' + fmtNum(1500 * n, 0) + ' Ft' : 'Egy üres napon ez kb. 1 500 Ft') + ', ha elég a 15 °C-os temperálás (gáz vagy klíma). Érkezés napján ' + STAY.heatStart + '-tól felfűtés.' + safe);
+        add(soon ? 34 : 22, 'orange', 'P', 'Üres napokon a kályha ne menjen 0-24', '1 kW egész nap kb. 25 kWh, keret felett kb. 1 500 Ft naponta. ' + (n > 1 ? n + ' üres napon ez kb. ' + fmtNum(1500 * n, 0) + ' Ft' : 'Egy üres napon ez kb. 1 500 Ft') + ', ha elég a 15 °C-os temperálás gázzal (vagy a kályha legfeljebb 1-es fokozaton). Érkezés napján ' + STAY.heatStart + '-tól felfűtés.' + safe);
       }
     }
     // a vendég megérkezett (a bejárati ajtó első nyitása a bejelentkezés után)
@@ -1614,6 +1620,10 @@
       if (!this.sb || !st.user || !st.role) return;
       if (['owner', 'member', 'cleaner', 'share'].indexOf(st.role) < 0) { this.setState({ bk: { rows: [], err: 'role' } }); return; }
       var from = dayAdd(budDayKey(Date.now()), -31);
+      // a naptárak frissessége forrásonként (021_calendar_sync.sql); ha a tábla nincs, marad a szigorú szabály
+      this.sb.from('calendar_sync').select('source,synced_at').then(function (res) {
+        self.setState({ calSync: res.error ? null : res.data || [] });
+      }, function () { self.setState({ calSync: null }); });
       this.sb.from('bookings').select('source,kind,start_date,end_date,seen_at').gte('end_date', from)
         .order('start_date', { ascending: true }).limit(400)
         .then(function (res) {
@@ -1645,7 +1655,7 @@
         if (seen && now - seen > BK_STALE_MS) stale = 'a naptár ' + Math.floor((now - seen) / 3600000) + ' órája nem frissült';
       }
       var doorRows = demo ? demoContactHistory(demoDevices(now, v.L), now) : st.live ? st.histDoors || null : null;
-      var m = rows ? bkModel(rows, now, doorRows) : null;
+      var m = rows ? bkModel(rows, now, doorRows, !demo && calFresh(st.calSync, now)) : null;
       var today = budDayKey(now);
       // A: csempe a felső sávban
       var c;
@@ -1670,9 +1680,9 @@
           tip: 'Az Airbnb-naptárban most nincs vendég' + (nxp ? ', a következő Airbnb-érkezés ' + bkSpan(nxp) : '') + '. A Bookingról szinkronizált foglalások az Airbnb-exportban nem látszanak, ezért lehet, hogy most is bent van vendég (az Airbnb-appban ezek a napok szürkék).' };
       } else if (m.next) {
         var nx = m.next, res = nx.kind === 'reservation';
-        c = { ck: res ? 'ÜRES · KÖVETKEZŐ VENDÉG' : 'ÜRES · KÖVETKEZŐ: BOOKING', cv: dayWord(nx.s, today) + ' ' + STAY.checkin, cs: relText(nx.arr - now) + ' · takarékmód', k: 'free',
-          tip: 'Most nincs vendég. Következő: ' + bkWhat(nx) + ', ' + bkSpan(nx) + '. Addig takarékmód: bojler LE, kályha KI vagy temperálás (csak javaslat).' };
-      } else c = { ck: 'ÜRES', cv: 'nincs foglalás', cs: 'a naptárban nincs következő', k: 'free', tip: 'Most nincs vendég, és a naptárban nincs következő foglalás.' };
+        c = { ck: res ? 'VALÓSZ. ÜRES · KÖV. VENDÉG' : 'VALÓSZ. ÜRES · KÖV.: BOOKING', cv: dayWord(nx.s, today) + ' ' + STAY.checkin, cs: relText(nx.arr - now) + ' · 2 naptár szerint', k: 'free',
+          tip: 'Mindkét naptárban (Airbnb, Booking) szabad, valószínűleg nincs vendég (közvetlen foglalás nem látszik). Következő: ' + bkWhat(nx) + ', ' + bkSpan(nx) + '. Addig takarékmód: bojler LE, kályha KI vagy legfeljebb 1-es fokozat (csak javaslat).' };
+      } else c = { ck: 'VALÓSZÍNŰLEG ÜRES', cv: 'nincs foglalás', cs: 'egyik naptárban sincs következő', k: 'free', tip: 'Mindkét naptárban szabad, valószínűleg nincs vendég, és nincs következő foglalás.' };
       if (stale) { c.cs = stale; c.k += ' stale'; c.tip += ' Figyelem: ' + stale + '.'; }
       if (demo) c.tip = 'DEMÓ (kitalált foglalások). ' + c.tip;
       c.cls = 'chip bkchip ' + c.k;
@@ -1685,7 +1695,7 @@
         var tip = (i === 0 ? 'Ma, ' : '') + fullDay(key) + ': ';
         if (!m) tip += 'nincs adat.';
         else if (gapDay && m.partial) tip += 'nincs Airbnb-foglalás; Booking-vendég lehet (az Airbnb-exportban nem látszik).';
-        else if (gapDay) tip += 'üres nap. Javaslat: bojler (7-es kör) LE, kályha KI vagy csak temperálás (a nagy szoba ne hűljön 15 °C alá). Csak javaslat.';
+        else if (gapDay) tip += 'mindkét naptárban szabad (valószínűleg üres). Javaslat: bojler (7-es kör) LE, kályha KI vagy legfeljebb 1-es fokozat (a nagy szoba ne hűljön 15 °C alá). Csak javaslat.';
         else {
           var parts = [];
           if (leave) parts.push('távozás ' + STAY.checkout + ' (' + bkWhat(prev) + ')' + (cur ? '' : ', utána bojler LE, kályha KI'));
@@ -1770,7 +1780,7 @@
         det = fullDay(k) + ': ';
         if (!m) det += 'nincs adat.';
         else if (!p0 && !c0 && m.partial) det += 'nincs Airbnb-foglalás; Booking-vendég lehet (az Airbnb-exportban nem látszik, az Airbnb-appban szürke).';
-        else if (!p0 && !c0) det += k < today ? 'üres nap volt.' : 'üres nap: bojler LE, kályha KI javasolt (csak javaslat).';
+        else if (!p0 && !c0) det += k < today ? 'mindkét naptárban szabad volt.' : 'mindkét naptárban szabad (valószínűleg üres): bojler LE, kályha KI vagy 1-es fokozat javasolt (csak javaslat).';
         else if (p0 && c0 && p0 !== c0) det += 'váltás. Távozás ' + STAY.checkout + ': ' + nm(p0).toLowerCase() + ' (' + span(p0) + '); érkezés ' + STAY.checkin + ': ' + nm(c0).toLowerCase() + ' (' + span(c0) + ').';
         else if (c0 && p0 !== c0) det += 'érkezés ' + STAY.checkin + '. ' + nm(c0) + ': ' + span(c0) + '.';
         else if (p0 && !c0) det += 'távozás ' + STAY.checkout + '. ' + nm(p0) + ': ' + span(p0) + '.';

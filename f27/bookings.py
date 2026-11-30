@@ -17,6 +17,9 @@ A NAPTÁRAK LOGIKÁJA (a tulaj, 2026.11.15; az Airbnb-app képernyőképeivel el
     12-i, 17-i, 22-i és 25-i Booking-éjszakák az appban szürkék, az exportban nincsenek). Külön
     Booking-naptár (BOOKING_ICAL_URL) nem lesz: ezzel a konfigurációval dolgozunk.
   - Ami az exportban "Reserved": Airbnb-vendég. Ami "Not available": zárt (Booking vagy karbantartás).
+  - 2026.11.30: a Booking-naptár is be van kötve (BOOKING_ICAL_URL), és a tulaj enyhítette a szabályt („b”):
+    ha MINDKÉT naptár friss (calendar_sync, 3 órán belül; calendars_fresh) és egyikben sincs esemény, az
+    éjszaka "valószínűleg üres", és jöhet óvatos javaslat. Különben marad az alábbi szabály.
   - VÉDŐSZABÁLY: ami az exportban szabad, az NEM üres, hanem ismeretlen (Booking-vendég lehet). Soha nem
     mondunk üres napot ("a lakás üres", "nincs vendég"), és nem javaslunk rá kályha- vagy bojler-
     lekapcsolást. Csak azt mondjuk ki, amit az Airbnb-naptár mutat.
@@ -45,6 +48,7 @@ from .supa import SupabaseError, SupabaseRest
 BUDAPEST = SITE.tz
 SOURCES = (("airbnb", "AIRBNB_ICAL_URL"), ("booking", "BOOKING_ICAL_URL"))
 EVERY = timedelta(minutes=55)
+SYNC_FRESH = timedelta(hours=3)          # ennél frissebb mindkét naptár: a szabad éjszaka "valószínűleg üres"
 PAST_DAYS, FUTURE_DAYS = 30, 400
 MISSING_TABLE = ("PGRST205", "42P01", "PGRST204", "42703")
 MIGRATION = "supabase/migrations/004_bookings.sql"
@@ -181,6 +185,31 @@ def closed_until(rows: list[dict], d: date, limit: int = 400) -> date | None:
     return None
 
 
+def mark_synced(sb, source: str, now: datetime) -> None:
+    """A naptár sikeres olvasásának ideje (021_calendar_sync.sql); ha a tábla nincs, csendben kimarad."""
+    try:
+        sb.upsert("calendar_sync", [{"source": source, "synced_at": now.astimezone(timezone.utc).isoformat()}],
+                  on_conflict="source")
+    except SupabaseError:
+        pass
+
+
+def calendars_fresh(sb, now: datetime) -> bool:
+    """Igaz, ha az Airbnb- ÉS a Booking-naptárt is 3 órán belül sikeresen olvastuk (a tulaj döntése, 2026.11.30:
+    ilyenkor a mindkettőben szabad éjszaka "valószínűleg üres"). Hiányzó tábla vagy hiba: hamis (védőszabály)."""
+    try:
+        rows = sb.select("calendar_sync", "source,synced_at")
+    except SupabaseError:
+        return False
+    got = {}
+    for r in rows or []:
+        try:
+            got[r["source"]] = parse_ts(r["synced_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return all(src in got and timedelta(0) <= now - got[src] < SYNC_FRESH for src in ("airbnb", "booking"))
+
+
 def parse_ts(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
@@ -237,6 +266,8 @@ def collect_bookings(sb: SupabaseRest, now: datetime | None = None, fetcher=None
                 return _missing(res)
             res["note"], res["error"] = f"Foglalások: HIBA ({e}).", True
             return res
+        if rows or not gone:                          # üres-gyanús válasz nem számít frissnek
+            mark_synced(sb, src, now)
         res["sources"] += 1
         res["reservations"] += sum(1 for r in rows if r["kind"] == "reservation")
         res["blocked"] += sum(1 for r in rows if r["kind"] == "blocked")

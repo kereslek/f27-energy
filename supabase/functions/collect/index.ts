@@ -446,6 +446,11 @@ export async function bookingRows(source: string, text: string, now: number) {
   return Object.values(rows);
 }
 
+// a naptár frissességének jele (021_calendar_sync.sql); ha a tábla még nincs, csendben kimarad
+const markSynced = (src: string, now: number) =>
+  rest("POST", "calendar_sync?on_conflict=source", [{ source: src, synced_at: new Date(now).toISOString() }],
+    "resolution=merge-duplicates,return=minimal").catch(() => null);
+
 export async function syncBookings(now: number) {
   const ICAL = icalSources(), BOOK_EVERY_MS = bookEveryMs();
   const st = { book_sources: 0, book_reservations: 0, book_blocked: 0, book_deleted: 0, book_unchanged: 0,
@@ -465,6 +470,7 @@ export async function syncBookings(now: number) {
     if (r.status === 304) {                                // változatlan: csak a frissesség jelét állítjuk
       await r.body?.cancel();
       await rest("PATCH", `bookings?source=eq.${src}&end_date=gte.${today}`, { seen_at: new Date(now).toISOString() }, "return=minimal");
+      await markSynced(src, now);
       st.book_unchanged++; st.book_sources++; continue;
     }
     if (!r.ok) {
@@ -488,6 +494,7 @@ export async function syncBookings(now: number) {
     if (!rows.length && gone.length) { gone = []; st.book_errors++; }
     for (let i = 0; i < gone.length; i += 50)
       await rest("DELETE", `bookings?source=eq.${src}&id=in.(${gone.slice(i, i + 50).join(",")})`, undefined, "return=minimal");
+    if (rows.length || !gone.length) await markSynced(src, now);   // üres-gyanús válasz nem számít frissnek
     st.book_sources++;
     st.book_reservations += rows.filter((x) => x.kind === "reservation").length;
     st.book_blocked += rows.filter((x) => x.kind === "blocked").length;

@@ -34,6 +34,7 @@ from .battery import digest_lines as battery_lines
 from .report_stats import banner, box, build_stats, footer, notes, stripe, subject_line, to_html
 from .supa import SupabaseError, SupabaseRest
 from . import boiler, openheat
+from .bookings import calendars_fresh
 
 MONTHS = ("jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.", "aug.", "szept.", "okt.", "nov.", "dec.")
 DAYS = ("hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "vasárnap")
@@ -52,9 +53,10 @@ BATTERY_SENSORS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10")
 STALE = {"1": 6, "2": 6, "3": 6, "4": 6}   # óra
 CONTACT_STALE_H = 24
 KIND = {"fired": "Riasztás", "resolved": "Megszűnt", "test": "Próba"}
-# VÉDŐSZABÁLY (a tulaj, 2026.11.15): az Airbnb-export a Bookingról szinkronizált foglalásokat nem tartalmazza,
-# és külön Booking-naptár nem lesz. Amíg nincs megbízható jelenlét-jel, egy nap SOHA nem "üres".
-KNOWN_EMPTY = False
+# VÉDŐSZABÁLY (a tulaj, 2026.11.15), enyhítve 2026.11.30-án (a tulaj döntése: „b”): egy éjszaka csak akkor
+# "valószínűleg üres", ha az Airbnb- ÉS a Booking-naptár is friss (f27.bookings.calendars_fresh), és egyikben
+# sincs rajta esemény. Ha bármelyik naptár régi vagy hiányzik, marad a régi szabály: soha nem "üres".
+# A közvetlen (platformon kívüli) foglalás és a karbantartás így sem látszik, ezért minden javaslat csak javaslat.
 
 
 def day_label(d: date) -> str:
@@ -133,6 +135,7 @@ def build(sb: SupabaseRest, cfg: dict, now: datetime) -> dict:
                 todo.append(f"Régóta hallgat ({int((now - t).total_seconds() // 3600)} órája): {name}")
     books = _safe(lambda: sb.select("bookings", "source,kind,start_date,end_date",
                                     end_date=f"gte.{today.isoformat()}", order="start_date.asc", limit="50"), None)
+    likely = bool(_safe(lambda: calendars_fresh(sb, now), False))
     if books is not None:
         def covers(d: date) -> bool:
             k = d.isoformat()
@@ -140,20 +143,19 @@ def build(sb: SupabaseRest, cfg: dict, now: datetime) -> dict:
         arrive_tomorrow = [b for b in books if b["start_date"] == tomorrow.isoformat()]
         x7 = snap.get("X7")
         ss = stove_state(snap)                      # a mérés dönt, nem a kapcsoló
-        # VÉDŐSZABÁLY: az Airbnb-exportban szabad nap nem üres (Booking-vendég lehet), ezért "lekapcsolható"
-        # javaslat nincs. A kód marad, ha egyszer megbízható jelenlét-jel lesz (KNOWN_EMPTY).
-        if KNOWN_EMPTY and not covers(today) and not arrive_tomorrow:
+        # VÉDŐSZABÁLY: lekapcsolási javaslat csak akkor, ha mindkét naptár friss és mindkettőben szabad (likely)
+        if likely and not covers(today) and not arrive_tomorrow:
             if ss["heating"]:
                 now_txt = f"most fűt ({fmt_w(ss['w'])})" if ss["measured"] else f"a kapcsoló {ss['stage']}/3 fokozaton (mérés nincs)"
-                todo.append(f"A kályha {now_txt}, pedig ma éjjel nincs vendég és holnap sem érkezik: lekapcsolható (csak javaslat).")
+                todo.append(f"A kályha {now_txt}, pedig ma éjjel mindkét naptárban szabad (valószínűleg üres) és holnap sem érkezik vendég: lekapcsolható vagy 1-es fokozatra vehető (csak javaslat).")
             elif ss["idle_on"]:
                 todo.append("A kályha most nem fűt (feltöltött), de a kapcsolója BE: ha lehűl, magától újra tölt. "
-                            "Ma éjjel nincs vendég és holnap sem érkezik: lekapcsolható (csak javaslat).")
+                            "Ma éjjel mindkét naptárban szabad (valószínűleg üres), holnap sem érkezik vendég: lekapcsolható (csak javaslat).")
         if arrive_tomorrow and x7 and x7.get("online") is not False and x7["status"].get("switch") is False:
             todo.append(f"Holnap érkezik vendég, de a bojler (7-es kör) le van kapcsolva: legkésőbb holnap {HEAT_START}-kor kapcsold vissza.")
-        if (KNOWN_EMPTY and not covers(today) and not arrive_tomorrow and x7 and x7.get("online") is not False
+        if (likely and not covers(today) and not arrive_tomorrow and x7 and x7.get("online") is not False
                 and x7["status"].get("switch") is True):
-            todo.append("Ma éjjel nincs vendég és holnap sem érkezik: a bojler (7-es kör) lekapcsolható (csak javaslat).")
+            todo.append("Ma éjjel mindkét naptárban szabad (valószínűleg üres), holnap sem érkezik vendég: a bojler (7-es kör) lekapcsolható (csak javaslat).")
     out += [""] + notes("Teendők") + ([f"{i}. {t}" for i, t in enumerate(todo, 1)] if todo else ["- Nincs teendő."])
     blines = battery_lines(bat or [], today)
     if blines:                                   # csak a 30 napon belül esedékes elemek (a tulaj kérése)
@@ -169,7 +171,7 @@ def build(sb: SupabaseRest, cfg: dict, now: datetime) -> dict:
     if books is None:
         out.append("- nincs foglalási adat")
     else:
-        out += holnap_lines(books, today, tomorrow)
+        out += holnap_lines(books, today, tomorrow, likely)
 
     # 4. Mai fogyasztás: a STATISZTIKA dobozai mutatják (a tulaj kérése, 2026.11.14: a külön rész duplikáció volt)
     # 4b. Statisztika: ASCII-táblázat, órás oszlopsor, összevetések (f27.report_stats)
@@ -181,7 +183,7 @@ def build(sb: SupabaseRest, cfg: dict, now: datetime) -> dict:
     ba = _safe(lambda: boiler.analyze(boiler.fetch(sb, "X7", now), now, 60.9), None)
     if ba and (ba["today"] > 0 or ba["avg7"]):
         tip = None
-        if KNOWN_EMPTY and books is not None and not covers(today) and not arrive_tomorrow:
+        if likely and books is not None and not covers(today) and not arrive_tomorrow:
             tip = f"ma éjjel üres: bojler LE, ~{boiler._ft(ba['idle_day_ft'] * 0.6)}/nap"
         out += [""] + box("BOJLER", boiler.lines(ba, tip))
 
@@ -192,7 +194,7 @@ def build(sb: SupabaseRest, cfg: dict, now: datetime) -> dict:
             "Naponta legfeljebb egy ilyen levél jön; az azonnali riasztások pushon (ntfy) mennek. "
             "Beállítás: a térkép Riasztások panelje."]
     top = banner(now, head["kwh"], head["ft"], head["guest"], head.get("kwh_y")) + ["", f">> DASHBOARD: {MAP_URL}", ""]
-    top += tldr(head, books, snap, active, todo, today) + [""]
+    top += tldr(head, books, snap, active, todo, today, likely) + [""]
     marked = "\n".join(top + out) + "\n"                 # a HTML-hez jelölt részekkel (összecsukott jelmagyarázat)
     text = "\n".join(l for l in top + out if l not in ("<<LEGEND>>", "<</LEGEND>>")) + "\n"
     return {"subject": subject_line(now, head, len(active)), "email_body": text,
@@ -265,10 +267,12 @@ def _push(r: dict) -> str:
 
 
 def who(b: dict) -> str:
+    if b.get("source") == "booking":
+        return "Booking-vendég (vagy a Bookingon lezárt nap)"
     return "Airbnb-vendég" if b["kind"] == "reservation" else "Booking-vendég, a naptárban zárt"
 
 
-def holnap_lines(books: list[dict], today: date, tomorrow: date) -> list[str]:
+def holnap_lines(books: list[dict], today: date, tomorrow: date, likely: bool = False) -> list[str]:
     """A Holnap rész a VÉDŐSZABÁLY szerint (f27/bookings.py fejléce): az Airbnb-export a Bookingról
     szinkronizált foglalásokat nem tartalmazza, ezért az exportban szabad éjszaka ismeretlen, nem üres.
     Csak azt mondjuk ki, amit az Airbnb-naptár mutat."""
@@ -278,7 +282,10 @@ def holnap_lines(books: list[dict], today: date, tomorrow: date) -> list[str]:
     lines = []
     if n_today:
         until = closed_until(books, today)
-        lines.append(f"- Ma éjjel: {who(n_today)}" + (f"; az Airbnb-naptárban szabad ettől: {day_label(until)}." if until else "."))
+        lines.append(f"- Ma éjjel: {who(n_today)}" + (f"; {'a naptárakban' if likely else 'az Airbnb-naptárban'} szabad ettől: {day_label(until)}." if until else "."))
+    elif likely:
+        lines.append("- Ma éjjel: mindkét naptárban (Airbnb, Booking) szabad, valószínűleg üres "
+                     "(közvetlen foglalás és karbantartás nem látszik).")
     else:
         lines.append("- Ma éjjel: az Airbnb-naptárban szabad (Booking-vendég lehet, az exportban nem látszik).")
     for b in books:
@@ -292,6 +299,11 @@ def holnap_lines(books: list[dict], today: date, tomorrow: date) -> list[str]:
             lines.append("- Holnap is zárt a naptár: Booking-vendég (évente 1-2 alkalommal karbantartás).")
         elif n_tom:
             lines.append("- Holnap is Airbnb-vendég van, se érkezés, se távozás.")
+        elif likely:
+            nxt = [b for b in books if b["start_date"] > t]
+            lines.append("- Holnap nincs érkezés vagy távozás, mindkét naptárban szabad (valószínűleg üres)." +
+                         (f" Következő érkezés: {day_label(date.fromisoformat(nxt[0]['start_date']))} {CHECKIN}."
+                          if nxt else ""))
         else:
             nxt = [b for b in books if b["start_date"] > t]
             lines.append("- Az Airbnb-naptárban holnap nincs érkezés vagy távozás. Booking-vendég lehet: a Bookingról "
@@ -301,7 +313,7 @@ def holnap_lines(books: list[dict], today: date, tomorrow: date) -> list[str]:
     return lines
 
 
-def tldr(head: dict, books, snap: dict, active: list, todo: list, today: date) -> list[str]:
+def tldr(head: dict, books, snap: dict, active: list, todo: list, today: date, likely: bool = False) -> list[str]:
     """TL;DR blokk a fejléc alatt (a tulaj választása, 1C): mennyibe került a nap, mi a legnagyobb
     pazarlás most, mennyi az ára, egy teendő, és mennyi spórolható. Csak javaslat, semmit nem kapcsol."""
     from .report_stats import W, kv
@@ -314,7 +326,7 @@ def tldr(head: dict, books, snap: dict, active: list, todo: list, today: date) -
         dod = f" ({'▲' if p >= 0 else '▼'}{abs(p):.0f}% DoD)"
     cost = f"~{int(round(ft)):,} Ft ma".replace(",", " ") + dod if ft else "nincs adat"
     covers = lambda d: books is not None and any(b["start_date"] <= d.isoformat() < b["end_date"] for b in books)
-    empty = KNOWN_EMPTY and books is not None and not covers(today)   # védőszabály: szabad Airbnb-nap nem üres
+    empty = likely and books is not None and not covers(today)   # védőszabály: csak ha mindkét naptár friss
     nxt = None
     if books is not None:
         fut = sorted((b for b in books if b["start_date"] > today.isoformat()), key=lambda b: b["start_date"])
@@ -335,7 +347,7 @@ def tldr(head: dict, books, snap: dict, active: list, todo: list, today: date) -
     elif empty and (ss["heating"] or ss["idle_on"]):
         kday = head.get("stove_y") or (ss["stage"] or 1) * 24
         day_ft = kday * SITE.price((SITE.circuit("X5") or {}).get("meter", "B"))
-        waste = f"kályha BE, üres lakás"
+        waste = "kályha BE, valószínűleg üres"
         price = f"~{int(round(day_ft, -1)):,} Ft/nap".replace(",", " ")
         todo1 = "kályha LE" + (f", vissza {nxt:%m.%d.} 12h" if nxt else "")
         if nxt:
@@ -344,7 +356,7 @@ def tldr(head: dict, books, snap: dict, active: list, todo: list, today: date) -
         else:
             save = price
     elif empty and boiler_on:
-        waste, price = "bojler megy, üres lakás", "~60-90 Ft/nap"
+        waste, price = "bojler megy, valószínűleg üres", "~60-90 Ft/nap"
         save = price
         todo1 = "bojler LE (7-es kör)" + (f", vissza {nxt:%m.%d.} 12h" if nxt else "")
     return ["TL;DR ▒ ▒▒ ▓▓ ▓▓▓▓ " + "█" * (W - 20),
