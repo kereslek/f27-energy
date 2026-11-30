@@ -126,3 +126,7 @@ a `collect` Supabase-függvény (`supabase/functions/collect/index.ts`), amelyet
 - **Telepítés / leállítás:** Actions > „Gyors adatgyűjtés telepítése (Supabase)”, cél: f27 vagy o2b, mód: telepit vagy leallit. A titkokat a GitHub Secretsből adja a függvénynek; a log csak darabszámot mutat.
 - **Keret:** 5 percenként kb. 8 700 függvényhívás/hó (az ingyenes Supabase-keret 500 000), Tuya kb. 18 000-20 000 hívás/hó (eszközlista + körönként egy érzékelő naplója körbejárva + a változott érzékelők; nagyjából annyi, mint a régi 10 perces Actions-gyűjtőé volt).
 - **Tesztek:** `COLLECT_TEST=1 deno test --allow-env tests/edge/`.
+
+### Foglalási naptárak a Supabase-ben (2026.11.30)
+
+A `collect` függvény az Airbnb (`AIRBNB_ICAL_URL`) és a Booking (`BOOKING_ICAL_URL`) naptárexportját is olvassa, **30 percenként** (`BOOKINGS_EVERY_MIN`, legalább 15): ennyi időnként olvassa az Airbnb is a Booking naptárát, így a két oldal nem lát szokatlan terhelést. Kímélet: forrásonként egy kérés, 20 mp időkorlát, ETag (változatlan naptárnál nincs letöltés), 429/403 válasznál 6 óra, szerverhibánál 1 óra szünet; üres naptár nem töröl jövőbeli foglalást. Az azonosító és a fajta bitre egyezik az `f27/bookings.py`-éval (teszt: `tests/edge/bookings_test.ts`), és mivel a `seen_at` friss, az Actions-os gyűjtő a naptárt ilyenkor nem kéri le újra (55 perces szabály). Állapot: `edge_state` „bookings_sync” sora.

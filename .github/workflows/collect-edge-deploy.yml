@@ -86,9 +86,11 @@ jobs:
           O2B_SECRET: ${{ secrets.O2B_SUPABASE_SECRET_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
+          AIRBNB_ICAL_URL: ${{ secrets.AIRBNB_ICAL_URL }}
+          BOOKING_ICAL_URL: ${{ secrets.BOOKING_ICAL_URL }}
         run: |
           KEY=$(openssl rand -hex 24); echo "::add-mask::$KEY"; echo "CRON_KEY=$KEY" >> "$GITHUB_ENV"
-          if [ "$TARGET" = "o2b" ]; then SECRET="$O2B_SECRET"; OPEN_HEAT=0; else SECRET="$F27_SECRET"; OPEN_HEAT=1; fi
+          if [ "$TARGET" = "o2b" ]; then SECRET="$O2B_SECRET"; OPEN_HEAT=0; AIRBNB_ICAL_URL=; BOOKING_ICAL_URL=; else SECRET="$F27_SECRET"; OPEN_HEAT=1; fi
           [ -n "$SECRET" ] || { echo "::error::Hiányzik a projekt titkos kulcsa (Secrets)."; exit 1; }
           TAG=$(python -c "import json;print(json.load(open('$CFG',encoding='utf-8'))['tag'])")
           MAP=$(python -c "import json;print(json.load(open('$CFG',encoding='utf-8'))['map_url'])")
@@ -99,6 +101,9 @@ jobs:
             echo "SITE_SECRET=$SECRET"; echo "COLLECT_CRON_KEY=$KEY"
             echo "NTFY_TOPIC=$NTFY_TOPIC"; echo "NTFY_URL=$NTFY_URL"
             echo "SITE_TAG=$TAG"; echo "MAP_URL=$MAP"; echo "OPEN_HEAT=$OPEN_HEAT"
+            echo "BOOKINGS_EVERY_MIN=30"
+            if [ -n "$AIRBNB_ICAL_URL" ]; then echo "AIRBNB_ICAL_URL=$AIRBNB_ICAL_URL"; fi
+            if [ -n "$BOOKING_ICAL_URL" ]; then echo "BOOKING_ICAL_URL=$BOOKING_ICAL_URL"; fi
           } > "$F"
           supabase secrets set --project-ref "$REF" --env-file "$F" --yes > /dev/null
           rm -f "$F"; echo "Titkok beállítva."
@@ -115,7 +120,8 @@ jobs:
           import json,sys
           try: j=json.load(sys.stdin)
           except Exception: print('A függvény nem adott JSON-választ.'); sys.exit(1)
-          keys=('devices','received','written','log_checked','log_events','log_errors','alerts','pushed','push_errors','tuya_calls')
+          keys=('devices','received','written','log_checked','log_events','log_errors','alerts','pushed','push_errors','tuya_calls',
+                'book_sources','book_reservations','book_blocked','book_deleted','book_unchanged','book_errors','book_backoff')
           print('Próbakör:', 'OK' if j.get('ok') else 'HIBA ' + str(j.get('error',''))[:40], {k: j.get(k) for k in keys if k in j})
           sys.exit(0 if j.get('ok') else 1)"
       - name: 5. Időzítő

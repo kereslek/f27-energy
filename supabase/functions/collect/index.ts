@@ -373,17 +373,144 @@ async function run() {
   return stats;
 }
 
+
+// ---- foglalási naptárak (iCal), a tulaj kérése 2026.11.30 ------------------------------------------------
+// Az f27/bookings.py megfelelője (ugyanaz az azonosító, fajta, ablak és törlési védelem), de csak
+// BOOKINGS_EVERY_MIN percenként (alapból 30: ennyi időnként olvassa az Airbnb is a Booking naptárát).
+// Kímélet: forrásonként egy kérés körönként, 20 mp-es időkorlát, ETag (ha a szolgáltató adja, változatlan
+// naptárnál nem jön le újra), és ha a szolgáltató korlátoz (429, 403) 6 órát, szerverhibánál 1 órát vár.
+// A linkek titkok (AIRBNB_ICAL_URL, BOOKING_ICAL_URL); a válaszban és a naplóban csak darabszám van.
+const bookEveryMs = () => Math.max(15, Number(env("BOOKINGS_EVERY_MIN") || "30")) * 60000;
+const icalSources = (): [string, string][] => ([["airbnb", env("AIRBNB_ICAL_URL")], ["booking", env("BOOKING_ICAL_URL")]] as [string, string][])
+  .filter((x) => x[1].trim());
+const PAST_DAYS = 30, FUTURE_DAYS = 400;
+const BLOCKED_WORDS = ["not available", "unavailable", "blocked", "closed"];
+const RESERVED_WORDS = ["reserved", "reservation", "booked"];
+const budDate = (t: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Budapest" }).format(new Date(t));
+const addDays = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+
+export function icalDay(params: Record<string, string>, value: string): string | null {
+  const v = value.trim();
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2}))?/.exec(v);
+  if (!m) return null;
+  if ((params.VALUE || "").toUpperCase() === "DATE" || v.length === 8 || !m[4]) return `${m[1]}-${m[2]}-${m[3]}`;
+  if (v.endsWith("Z")) return budDate(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+  return `${m[1]}-${m[2]}-${m[3]}`;                       // helyi (lebegő vagy TZID) idő: a naptári nap
+}
+export function parseIcal(text: string): { uid: string; summary: string; start: string; end: string }[] {
+  if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error("nem iCal válasz");
+  const lines: string[] = [];
+  for (const raw of text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")) {
+    if ((raw[0] === " " || raw[0] === "\t") && lines.length) lines[lines.length - 1] += raw.slice(1);
+    else if (raw) lines.push(raw);
+  }
+  const out: { uid: string; summary: string; start: string; end: string }[] = [];
+  let cur: { uid: string; summary: string; start: string | null; end: string | null } | null = null;
+  for (const line of lines) {
+    const i = line.indexOf(":");
+    const head = i < 0 ? line : line.slice(0, i), value = i < 0 ? "" : line.slice(i + 1);
+    const parts = head.split(";"), name = parts[0].toUpperCase(), params: Record<string, string> = {};
+    for (const p of parts.slice(1)) { const j = p.indexOf("="); params[p.slice(0, j < 0 ? p.length : j).toUpperCase()] = j < 0 ? "" : p.slice(j + 1).replace(/^"|"$/g, ""); }
+    if (name === "BEGIN" && value.trim().toUpperCase() === "VEVENT") cur = { uid: "", summary: "", start: null, end: null };
+    else if (name === "END" && value.trim().toUpperCase() === "VEVENT") {
+      if (cur && cur.start) {
+        const end = cur.end == null || cur.end <= cur.start ? addDays(cur.start, 1) : cur.end;
+        out.push({ uid: cur.uid, summary: cur.summary, start: cur.start, end });
+      }
+      cur = null;
+    } else if (!cur) continue;
+    else if (name === "UID") cur.uid = value.trim();
+    else if (name === "SUMMARY") cur.summary = value.trim();
+    else if (name === "DTSTART") cur.start = icalDay(params, value);
+    else if (name === "DTEND") cur.end = icalDay(params, value);
+  }
+  return out;
+}
+export function kindOf(source: string, summary: string): "reservation" | "blocked" {
+  const s = (summary || "").toLowerCase();
+  if (source === "booking") return "reservation";
+  if (BLOCKED_WORDS.some((w) => s.includes(w))) return "blocked";
+  if (RESERVED_WORDS.some((w) => s.includes(w))) return "reservation";
+  return "blocked";
+}
+export async function bookingRows(source: string, text: string, now: number) {
+  const today = budDate(now), lo = addDays(today, -PAST_DAYS), hi = addDays(today, FUTURE_DAYS);
+  const stamp = new Date(Math.floor(now / 1000) * 1000).toISOString().replace(".000Z", "+00:00");
+  const rows: Record<string, any> = {};
+  for (const ev of parseIcal(text)) {
+    if (ev.end < lo || ev.start > hi) continue;
+    const key = ev.uid || `nouid:${ev.start}:${ev.end}:${ev.summary}`;
+    const id = await sha256(`${source}:${key}`);          // ugyanaz, mint a Python row_id-ja
+    rows[id] = { id, source, kind: kindOf(source, ev.summary), start_date: ev.start, end_date: ev.end, seen_at: stamp };
+  }
+  return Object.values(rows);
+}
+
+export async function syncBookings(now: number) {
+  const ICAL = icalSources(), BOOK_EVERY_MS = bookEveryMs();
+  const st = { book_sources: 0, book_reservations: 0, book_blocked: 0, book_deleted: 0, book_unchanged: 0,
+    book_errors: 0, book_backoff: 0, book_skipped: 0 };
+  if (!ICAL.length) return st;
+  const state = (await getState("bookings_sync").catch(() => null)) || {};
+  if (state.ts && now - Date.parse(state.ts) < BOOK_EVERY_MS - 60000) { st.book_skipped = 1; return st; }
+  const etag: Record<string, string> = state.etag || {}, backoff: Record<string, string> = state.backoff || {};
+  const today = budDate(now);
+  for (const [src, url] of ICAL) {
+    if (backoff[src] && Date.parse(backoff[src]) > now) { st.book_backoff++; continue; }
+    let r: Response;
+    try {
+      r = await fetch(url.trim(), { headers: { Accept: "text/calendar", "User-Agent": "f27-energy-calendar/1.0",
+        ...(etag[src] ? { "If-None-Match": etag[src] } : {}) }, signal: AbortSignal.timeout(20000) });
+    } catch (_) { st.book_errors++; continue; }
+    if (r.status === 304) {                                // változatlan: csak a frissesség jelét állítjuk
+      await r.body?.cancel();
+      await rest("PATCH", `bookings?source=eq.${src}&end_date=gte.${today}`, { seen_at: new Date(now).toISOString() }, "return=minimal");
+      st.book_unchanged++; st.book_sources++; continue;
+    }
+    if (!r.ok) {
+      await r.body?.cancel();
+      st.book_errors++;
+      if (r.status === 429 || r.status === 403) backoff[src] = new Date(now + 6 * 3600000).toISOString();
+      else if (r.status >= 500) backoff[src] = new Date(now + 3600000).toISOString();
+      continue;
+    }
+    let rows: any[];
+    try { rows = await bookingRows(src, await r.text(), now); } catch (_) { st.book_errors++; continue; }
+    const et = r.headers.get("etag");
+    if (et) etag[src] = et; else delete etag[src];
+    delete backoff[src];
+    if (rows.length) await rest("POST", "bookings?on_conflict=id", rows, "resolution=merge-duplicates,return=minimal");
+    const keep = new Set(rows.map((x) => x.id));
+    const old = (await rest("GET", `bookings?select=id&source=eq.${src}&end_date=gte.${today}`)) || [];
+    let gone = old.map((x: any) => x.id).filter((id: string) => !keep.has(id));
+    // üres (de érvényes) naptár, miközben nálunk vannak jövőbeli foglalások: szinte biztosan a szolgáltató
+    // hibája, nem minden foglalás lemondása. Nem törlünk; a következő kör újra próbálja.
+    if (!rows.length && gone.length) { gone = []; st.book_errors++; }
+    for (let i = 0; i < gone.length; i += 50)
+      await rest("DELETE", `bookings?source=eq.${src}&id=in.(${gone.slice(i, i + 50).join(",")})`, undefined, "return=minimal");
+    st.book_sources++;
+    st.book_reservations += rows.filter((x) => x.kind === "reservation").length;
+    st.book_blocked += rows.filter((x) => x.kind === "blocked").length;
+    st.book_deleted += gone.length;
+  }
+  await setState("bookings_sync", { ts: new Date(now).toISOString(), etag, backoff, last: st });
+  return st;
+}
+
 const handler = async (req: Request) => {
   if (req.method !== "POST" || !CRON_KEY || req.headers.get("x-cron-key") !== CRON_KEY)
     return new Response(JSON.stringify({ ok: false }), { status: 401, headers: { "Content-Type": "application/json" } });
+  // a naptár a Tuyától függetlenül fut: egyik hibája sem viszi el a másikat
+  let book: Record<string, number> = {};
+  try { book = await syncBookings(Date.now()); } catch (_) { book = { book_errors: 1 }; }
   try {
     const s = await run();
-    return new Response(JSON.stringify({ ok: true, ...s }), { headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ ok: true, ...s, ...book }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
     // csak a hiba rövid szövege (pl. "Tuya 1010", "adatbázis 404"), kulcs vagy érték nélkül
     const msg = String((e as Error)?.message || e).slice(0, 80);
     await setState("collect_error", { ts: new Date().toISOString(), msg }).catch(() => {});
-    return new Response(JSON.stringify({ ok: false, error: msg }), { status: 500, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ ok: false, error: msg, ...book }), { status: 500, headers: { "Content-Type": "application/json" } });
   }
 };
 if ((globalThis as any).Deno?.serve && env("COLLECT_TEST") !== "1") (globalThis as any).Deno.serve(handler);
