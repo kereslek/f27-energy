@@ -26,11 +26,11 @@ on:
         type: choice
         options: ["5", "10", "15"]
       mode:
-        description: "telepit = telepítés és indítás; leallit = az 5 perces időzítő törlése"
+        description: "telepit = telepítés és indítás; leallit = az időzítő törlése; allapot = csak olvas: mikor futott, mikor olvasta a naptárakat"
         required: true
         default: telepit
         type: choice
-        options: [telepit, leallit]
+        options: [telepit, leallit, allapot]
 
 permissions:
   contents: read
@@ -63,6 +63,24 @@ jobs:
           REF=$(echo "$URL" | sed -E 's#^https://([a-z0-9]{20})\.supabase\.co/?$#\1#')
           [ ${#REF} -eq 20 ] || { echo "::error::A Supabase URL nem https://<ref>.supabase.co alakú"; exit 1; }
           echo "REF=$REF" >> "$GITHUB_ENV"; echo "CFG=$CFG" >> "$GITHUB_ENV"
+      - name: Állapot (csak allapot módban, csak olvas)
+        if: inputs.mode == 'allapot'
+        run: |
+          python - <<'PY'
+          import os
+          from f27.migrate import run_sql
+          ref, tok = os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"]
+          def q(sql):
+              try:
+                  return run_sql(ref, tok, sql) or []
+              except Exception as e:
+                  return [{"hiba": type(e).__name__}]
+          mins = lambda col: f"round(extract(epoch from now() - {col}) / 60)::int"
+          print("Időzítő:", q(f"select count(*) as n from cron.job where jobname = '{os.environ['TARGET']}-collect-tick'"))
+          print("Gyűjtő életjele (perce):", q(f"select {mins('updated_at')} as perce from edge_state where key = 'collect'"))
+          print("Naptárolvasás (perce):", q(f"select source, {mins('synced_at')} as perce from calendar_sync order by source"))
+          print("Utolsó hiba:", q(f"select {mins('updated_at')} as perce from edge_state where key = 'collect_error'"))
+          PY
       - name: Leállítás (csak leallit módban)
         if: inputs.mode == 'leallit'
         run: |
