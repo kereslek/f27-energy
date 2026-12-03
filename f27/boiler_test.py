@@ -10,6 +10,12 @@ Lépések (legfeljebb kb. 2,5 perc, a végén MINDIG visszaállít):
   6. naplóz: a Supabase alert_log-ba (kind = 'test', csak a tulaj látja) és titkosítva a
      data/boiler_test.json.enc-be; a publikus Actions-logba csak OK/HIBA lépésenként, mérés nélkül.
 Csak a bojlert kapcsolja; a kályhát soha.
+
+BOILER_ACTION = "be" (a tulaj kérése, 2026.12.04-re: az első éles kapcsolás): csak bekapcsol, igazolja a
+fűtést, és BEKAPCSOLVA HAGYJA (nincs visszaállítás). Ha már BE van, nem kapcsol.
+Szabály (a tulaj, 2026.12.03): ugyanazon eszköz ki- és bekapcsolása (vagy be- és kikapcsolása) között
+is mindig legalább 3 mp; a sűrű, ismételt kapcsolás árt a rendszernek, ezért egy futásban legfeljebb
+két kapcsolás van (teszt: BE, majd KI; éles: csak BE).
 """
 
 from __future__ import annotations
@@ -41,6 +47,8 @@ def main() -> int:
     if (os.environ.get("BOILER_TEST_CONFIRM") or "").strip().upper() != "IGEN":
         print("Nincs megerősítve (confirm = IGEN kell). Semmi nem történt.")
         return 1
+    action = (os.environ.get("BOILER_ACTION") or "teszt").strip().lower()
+    keep_on = action == "be"
     t0 = time.time()
     sb = SupabaseRest.from_env()
     tc = TuyaClient.from_env()
@@ -52,7 +60,7 @@ def main() -> int:
     did = dev["tuya_device_id"]
     sc = ((dev.get("meta") or {}).get("cur_power") or {}).get("scale")
     scale = 10 ** (1 if sc is None else int(sc))
-    log: dict = {"start": iso(t0), "pink": PINK, "steps": [], "samples": []}
+    log: dict = {"start": iso(t0), "pink": PINK, "action": action, "steps": [], "samples": []}
     last_cmd = [0.0]
 
     def step(name: str, ok: bool, **data):
@@ -106,22 +114,25 @@ def main() -> int:
         step("Hiba a teszt közben", False, error=type(e).__name__)
     finally:
         try:
-            if switched_on:
+            if keep_on:
+                step("4. Bekapcsolva marad (éles mód, nincs visszaállítás)", True)
+            elif switched_on:
                 cmd(False)
                 step("4. Visszaállítás (KI)", True)
             elif orig is not None:
                 step("4. Visszaállítás", True, note="eredetileg BE volt, nincs teendő")
-            # 5. visszaellenőrzés: a végállapot egyezik-e az eredetivel
-            final, ok = None, orig is None
+            # 5. visszaellenőrzés: teszt módban a végállapot = az eredeti; éles módban BE
+            want = True if keep_on else orig
+            final, ok = None, orig is None and not keep_on
             for _ in range(6):
                 time.sleep(3)
                 final = read()
-                if orig is not None and final["switch"] == orig:
+                if want is not None and final["switch"] == want:
                     ok = True
                     break
             log["final"] = final
-            step("5. Visszaellenőrzés (a végállapot = az eredeti)", ok)
-            if not ok and switched_on:   # még egy próba a kikapcsolásra
+            step("5. Visszaellenőrzés (a végállapot = " + ("BE)" if keep_on else "az eredeti)"), ok)
+            if not ok and switched_on and not keep_on:   # még egy próba a kikapcsolásra
                 cmd(False)
                 time.sleep(4)
                 final = read()
@@ -139,11 +150,11 @@ def main() -> int:
         try:
             ok_all = all(x["ok"] for x in log["steps"])
             maxw = max([x["w"] for x in log["samples"] if x.get("w") is not None] or [0])
-            text = (f"F27 bojler-teszt ({log['seconds']} mp): eredetileg {'BE' if orig else 'KI' if orig is False else '?'}, "
+            text = (f"F27 bojler-{'BEKAPCSOLÁS (éles)' if keep_on else 'teszt'} ({log['seconds']} mp): eredetileg {'BE' if orig else 'KI' if orig is False else '?'}, "
                     f"fűtés igazolva: {'igen' if log.get('heating') else 'nem'} (max {round(maxw)} W), "
                     f"végállapot: {'BE' if (log.get('final') or {}).get('switch') else 'KI'}; "
                     f"{'minden lépés rendben' if ok_all else 'volt hibás lépés'}.")
-            sb.insert("alert_log", [{"rule_key": "boiler_test", "kind": "test", "text": text[:1000],
+            sb.insert("alert_log", [{"rule_key": "boiler_on" if keep_on else "boiler_test", "kind": "test", "text": text[:1000],
                                      "channels": "teszt", "ts": iso(time.time())}])
             print("Napló az alert_log-ban: OK")
         except Exception as e:

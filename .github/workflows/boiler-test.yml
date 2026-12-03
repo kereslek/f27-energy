@@ -8,8 +8,14 @@ name: Bojler-teszt (F27, egyszeri)
 on:
   workflow_dispatch:
     inputs:
+      action:
+        description: "teszt = be, igazolás, vissza KI-re; be = éles bekapcsolás, BE marad"
+        required: true
+        default: teszt
+        type: choice
+        options: [teszt, be]
       confirm:
-        description: "Írd be: IGEN (a bojler rövid ideig be lesz kapcsolva, utána visszaáll)"
+        description: "Írd be: IGEN (teszt: rövid bekapcsolás, utána vissza; be: bekapcsolva marad)"
         required: true
         default: ""
 
@@ -34,6 +40,7 @@ jobs:
       - name: Bojler-teszt
         env:
           BOILER_TEST_CONFIRM: ${{ inputs.confirm }}
+          BOILER_ACTION: ${{ inputs.action }}
           TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}
           TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
           TUYA_ENDPOINT: ${{ secrets.TUYA_ENDPOINT }}
@@ -49,6 +56,6 @@ jobs:
           git config user.email "f27-bot@users.noreply.github.com"
           git add data/boiler_test.json.enc
           if git diff --cached --quiet; then echo "Nincs változás."; else
-            git commit -qm "data: bojler-teszt $(date -u +%Y-%m-%dT%H:%MZ)"
+            git commit -qm "data: bojler-${{ inputs.action }} $(date -u +%Y-%m-%dT%H:%MZ)"
             git pull --rebase -q && git push -q
           fi
