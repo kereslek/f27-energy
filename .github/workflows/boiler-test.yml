@@ -1,0 +1,54 @@
+name: Bojler-teszt (F27, egyszeri)
+
+# Kézzel indítható, egyszeri TESZT (CLAUDE.md 20. fejezet: teszt megengedett). A tulaj kérésére
+# (2026.12.03): a 7-es kör (bojler) leolvasása, bekapcsolása, a fűtés igazolása a mért teljesítményből,
+# az eredeti állapot visszaállítása és visszaellenőrzése, legfeljebb kb. 2,5 perc. Csak a bojlert
+# kapcsolja, a kályhát soha. A publikus logba csak OK/HIBA kerül; a mérés titkosítva és az alert_log-ban.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Írd be: IGEN (a bojler rövid ideig be lesz kapcsolva, utána visszaáll)"
+        required: true
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-write
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Függőségek
+        run: pip install -r requirements.txt
+      - name: Bojler-teszt
+        env:
+          BOILER_TEST_CONFIRM: ${{ inputs.confirm }}
+          TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}
+          TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
+          TUYA_ENDPOINT: ${{ secrets.TUYA_ENDPOINT }}
+          F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python -m f27.boiler_test
+      - name: Commit (csak titkosított napló)
+        if: always()
+        run: |
+          [ -f data/boiler_test.json.enc ] || exit 0
+          git config user.name "f27-bot"
+          git config user.email "f27-bot@users.noreply.github.com"
+          git add data/boiler_test.json.enc
+          if git diff --cached --quiet; then echo "Nincs változás."; else
+            git commit -qm "data: bojler-teszt $(date -u +%Y-%m-%dT%H:%MZ)"
+            git pull --rebase -q && git push -q
+          fi
