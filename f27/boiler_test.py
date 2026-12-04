@@ -16,6 +16,15 @@ fűtést, és BEKAPCSOLVA HAGYJA (nincs visszaállítás). Ha már BE van, nem k
 Szabály (a tulaj, 2026.12.03): ugyanazon eszköz ki- és bekapcsolása (vagy be- és kikapcsolása) között
 is mindig legalább 3 mp; a sűrű, ismételt kapcsolás árt a rendszernek, ezért egy futásban legfeljebb
 két kapcsolás van (teszt: BE, majd KI; éles: csak BE).
+
+A naptárhoz kötött módok (a tulaj kérése, 2026.12.04: a 12.07-i távozás és a 12.09-i érkezés közötti
+üres napokra; mindegyik legfeljebb EGY kapcsolás):
+  ki   = kikapcsol és KI marad, de csak ha mindkét naptár friss (calendars_fresh) és ma éjjelre nincs
+         semmilyen esemény (foglalás vagy zárt nap, bármelyik naptárban); különben nem kapcsol;
+  auto = ha ma éjjelre van esemény (ma érkező vagy bent lévő vendég) VAGY a naptár nem friss (a
+         komfort az első), és a bojler KI, bekapcsolja; különben nem kapcsol;
+  terv = csak olvas: a naptár következő 10 napja és a bojler állapota a titkosított naplóba.
+A publikus logba foglalási dátum nem kerül, csak a döntés (kapcsol / nem kapcsol).
 """
 
 from __future__ import annotations
@@ -24,9 +33,10 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .bookings import BUDAPEST, calendars_fresh, night_of
 from .crypto import password_from_env, write_encrypted_json
 from .supa import SupabaseRest
 from .tuya import TuyaClient
@@ -43,11 +53,119 @@ def iso(t: float) -> str:
     return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds")
 
 
+def booking_view(sb, now: datetime) -> dict:
+    """A naptár mára: friss-e mindkét naptár, és van-e ma éjjelre esemény (bármelyik forrás, bármilyen fajta)."""
+    today = now.astimezone(BUDAPEST).date()
+    rows = sb.select("bookings", "source,kind,start_date,end_date",
+                     end_date=f"gte.{(today - timedelta(days=1)).isoformat()}", order="start_date.asc", limit="200")
+    horizon = (today + timedelta(days=10)).isoformat()
+    return {"today": today.isoformat(), "fresh": calendars_fresh(sb, now),
+            "tonight": night_of(rows, today) is not None,
+            "next10": [{k: r[k] for k in ("source", "kind", "start_date", "end_date")}
+                       for r in rows if r["start_date"] <= horizon]}
+
+
+def calendar_mode(action: str) -> int:
+    """ki / auto / terv: legfeljebb egy kapcsolás, a naptár alapján (lásd a modul leírását)."""
+    t0 = time.time()
+    now = datetime.now(timezone.utc)
+    sb = SupabaseRest.from_env()
+    tc = TuyaClient.from_env()
+    pw = password_from_env()
+    log: dict = {"start": iso(t0), "pink": PINK, "action": action, "steps": []}
+
+    def step(name: str, ok: bool, **data):
+        log["steps"].append({"t": iso(time.time()), "step": name, "ok": ok, **data})
+        print(f"{name}: {'OK' if ok else 'HIBA'}")
+
+    dev = (sb.select("devices", "pink,tuya_device_id,meta", pink=f"eq.{PINK}") or [None])[0]
+    if not dev or not dev.get("tuya_device_id"):
+        print("HIBA: a bojler köre nincs párosítva. Semmi nem történt.")
+        return 1
+    did = dev["tuya_device_id"]
+    sc = ((dev.get("meta") or {}).get("cur_power") or {}).get("scale")
+    scale = 10 ** (1 if sc is None else int(sc))
+
+    def read() -> dict:
+        info = tc.get(f"/v1.0/iot-03/devices/{did}") or {}
+        st = {s["code"]: s.get("value") for s in tc.get(f"/v1.0/iot-03/devices/{did}/status") or []}
+        w = st.get("cur_power")
+        return {"t": iso(time.time()), "online": info.get("online"), "switch": st.get("switch"),
+                "w": (w / scale) if isinstance(w, (int, float)) and not isinstance(w, bool) else None}
+
+    decision, want = "nem kapcsol", None
+    try:
+        bv = booking_view(sb, now)
+        log["calendar"] = bv
+        step("1. Naptár", True)
+        s = read()
+        log["original"] = s
+        ok = s["online"] is not False and s["switch"] is not None
+        step("2. Bojler állapota", ok)
+        if not ok:
+            decision = "nem kapcsol (offline vagy nincs kapcsoló-adat)"
+        elif action == "ki":
+            if not bv["fresh"]:
+                decision = "nem kapcsol (a naptár nem friss, a védőszabály szerint nem kapcsolok le)"
+            elif bv["tonight"]:
+                decision = "nem kapcsol (ma éjjelre foglalás vagy zárt nap van)"
+            elif s["switch"] is False:
+                decision = "nem kapcsol (már KI volt)"
+            else:
+                want = False
+        elif action == "auto":
+            need = bv["tonight"] or not bv["fresh"]
+            if not need:
+                decision = "nem kapcsol (ma éjjelre nincs esemény, a naptár friss)"
+            elif s["switch"] is True:
+                decision = "nem kapcsol (már BE van)"
+            else:
+                want = True
+                log["why"] = "ma éjjelre esemény van" if bv["tonight"] else "a naptár nem friss (komfort az első)"
+        else:
+            decision = "csak olvasás"
+        if want is not None:
+            tc.request("POST", f"/v1.0/iot-03/devices/{did}/commands",
+                       body={"commands": [{"code": "switch", "value": want}]})
+            decision = "BEKAPCSOLVA" if want else "KIKAPCSOLVA"
+            step("3. Kapcsolás (" + ("BE" if want else "KI") + ")", True)
+            final, good = None, False
+            for _ in range(6):            # csak olvas, nem kapcsol újra
+                time.sleep(4)
+                final = read()
+                if final["switch"] == want:
+                    good = True
+                    break
+            log["final"] = final
+            step("4. Visszaellenőrzés", good)
+    except Exception as e:
+        step("Hiba", False, error=type(e).__name__)
+    print(f"Döntés: {decision.split(' (')[0]}")
+    log["decision"] = decision
+    log["end"] = iso(time.time())
+    log["seconds"] = round(time.time() - t0)
+    try:
+        write_encrypted_json(OUT, log, pw)
+    except Exception as e:
+        print(f"Titkosított napló: HIBA ({type(e).__name__})")
+    if action != "terv":
+        try:
+            sb.insert("alert_log", [{"rule_key": f"boiler_{action}", "kind": "test", "channels": "teszt",
+                                     "text": f"F27 bojler ({action}): {decision}."[:1000], "ts": iso(time.time())}])
+        except Exception as e:
+            print(f"Napló az alert_log-ban: HIBA ({type(e).__name__})")
+    return 0 if all(x["ok"] for x in log["steps"]) else 1
+
+
 def main() -> int:
+    action = (os.environ.get("BOILER_ACTION") or "teszt").strip().lower()
+    if action == "terv":
+        return calendar_mode(action)
     if (os.environ.get("BOILER_TEST_CONFIRM") or "").strip().upper() != "IGEN":
         print("Nincs megerősítve (confirm = IGEN kell). Semmi nem történt.")
         return 1
-    action = (os.environ.get("BOILER_ACTION") or "teszt").strip().lower()
+    if action in ("ki", "auto"):
+        return calendar_mode(action)
     keep_on = action == "be"
     t0 = time.time()
     sb = SupabaseRest.from_env()
