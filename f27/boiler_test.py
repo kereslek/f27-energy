@@ -27,7 +27,11 @@ A naptárhoz kötött módok (a tulaj kérése, 2026.12.04: a 12.07-i távozás 
 Cserépkályha (a tulaj kérése, 2026.12.07, egyszeri: "kapcsold ki a bojlert és a kályhát, amíg nem érkezik
 vendég"): a ki és az auto mód üres éjszakán (friss naptár, ma éjjelre nincs esemény) a LUXION (P) BE álló
 fokozatait is KI-kapcsolja, EGYENKÉNT (3, 2, 1 sorrendben), minden kapcsolás között legalább 3,5 mp,
-a bojler kapcsolása után is. A kályhát ez a kód SOHA nem kapcsolja BE (9. fejezet: kontaktor előtt nem).
+a bojler kapcsolása után is; de ha a következő érkezés PREHEAT_H órán belül van, nem kapcsol le (felfűtés).
+  kalyha_be = előfűtés az érkezés előtt (a tulaj kérése, 2026.12.07: "lassan fűt fel a lakás, már 8-án be
+         kéne kapcsolni"): csak ha mindkét naptár friss és a következő érkezés PREHEAT_H órán belül van;
+         legfeljebb STOVE_MAX (2) fokozat, egyenként (1, majd 2), 3,5 mp-re; a 3. fokozatot SOHA
+         (a LUXION tartós 13 A-es terhelése a 9. fejezet szerint tűzveszélyes, kontaktor még nincs).
 A publikus logba foglalási dátum nem kerül, csak a döntés (kapcsol / nem kapcsol).
 """
 
@@ -49,6 +53,8 @@ PINK = "X7"
 HEAT_W = 1000.0
 POLL_S, POLL_MAX_S = 5, 75
 GAP_S = 3.5                    # két kapcsolás között legalább 3 mp
+PREHEAT_H = 36                 # ennyi órán belüli érkezésnél jöhet előfűtés, és nem kapcsolunk le
+STOVE_MAX = 2                  # távolról legfeljebb ennyi kályhafokozat (2 kW); a 3. soha
 HARD_STOP_S = 150              # eddig a pontig mindenképp visszaállítunk
 OUT = Path("data/boiler_test.json.enc")
 
@@ -63,7 +69,15 @@ def booking_view(sb, now: datetime) -> dict:
     rows = sb.select("bookings", "source,kind,start_date,end_date",
                      end_date=f"gte.{(today - timedelta(days=1)).isoformat()}", order="start_date.asc", limit="200")
     horizon = (today + timedelta(days=10)).isoformat()
+    arr = None                     # óra a következő érkezésig (érkezés 15:00 budapesti idő)
+    for r in rows:
+        d0 = datetime.fromisoformat(r["start_date"])
+        t = datetime(d0.year, d0.month, d0.day, 15, tzinfo=BUDAPEST)
+        h = (t - now).total_seconds() / 3600
+        if h > -6 and (arr is None or h < arr):
+            arr = h
     return {"today": today.isoformat(), "fresh": calendars_fresh(sb, now),
+            "arrival_h": None if arr is None else round(arr, 1),
             "tonight": night_of(rows, today) is not None,
             "next10": [{k: r[k] for k in ("source", "kind", "start_date", "end_date")}
                        for r in rows if r["start_date"] <= horizon]}
@@ -124,7 +138,9 @@ def calendar_mode(action: str) -> int:
         log["original"] = s
         ok = s["online"] is not False and s["switch"] is not None
         step("2. Bojler állapota", ok)
-        if not ok:
+        if action == "kalyha_be":
+            decision = "nem kapcsol (kályha-előfűtés mód, a bojlerhez nem nyúl)"
+        elif not ok:
             decision = "nem kapcsol (offline vagy nincs kapcsoló-adat)"
         elif action == "ki":
             if not bv["fresh"]:
@@ -164,9 +180,49 @@ def calendar_mode(action: str) -> int:
             k = read_stove()
             log["stove_original"] = k
             empty = bv["fresh"] and not bv["tonight"]
+            soon = bv.get("arrival_h") is not None and bv["arrival_h"] <= PREHEAT_H
             on = [c for c in ("switch_3", "switch_2", "switch_1") if k["on"].get(c) is True]
             if action == "terv":
                 log["stove_decision"] = "csak olvasás"
+            elif action == "kalyha_be":
+                n = max(1, min(STOVE_MAX, int(os.environ.get("STOVE_STAGES") or STOVE_MAX)))
+                todo = [c for c in ("switch_1", "switch_2")[:n] if k["on"].get(c) is not True]
+                if not bv["fresh"] or not soon:
+                    log["stove_decision"] = "nem kapcsol (nincs érkezés 36 órán belül, vagy a naptár nem friss)"
+                elif k["online"] is False or not k["on"]:
+                    log["stove_decision"] = "nem kapcsol (offline vagy nincs kapcsoló-adat)"
+                    step("5. Kályha állapota", False)
+                elif not todo:
+                    log["stove_decision"] = f"nem kapcsol (már BE: {n} fokozat)"
+                else:
+                    for c in todo:
+                        send(sid, c, True)
+                        step(f"5. Kályha {c[-1]}. fokozat BE", True)
+                    kf, good = None, False
+                    for _ in range(5):        # csak olvas, nem kapcsol újra
+                        time.sleep(4)
+                        kf = read_stove()
+                        if all(kf["on"].get(c) is True for c in ("switch_1", "switch_2")[:n]):
+                            good = True
+                            break
+                    log["stove_final"] = kf
+                    step("6. Kályha visszaellenőrzés (kapcsoló)", good)
+                    x5 = (sb.select("devices", "pink,tuya_device_id", pink="eq.X5") or [None])[0]
+                    if x5 and x5.get("tuya_device_id"):      # a mérés kb. 30 mp késéssel jön
+                        w = None
+                        for _ in range(8):
+                            time.sleep(8)
+                            st = {s["code"]: s.get("value") for s in
+                                  tc.get(f"/v1.0/iot-03/devices/{x5['tuya_device_id']}/status") or []}
+                            w = st.get("cur_power")
+                            w = w / 10 if isinstance(w, (int, float)) and not isinstance(w, bool) else None
+                            if w is not None and w >= 900 * n - 300:
+                                break
+                        log["stove_w"] = w
+                        log["stove_heating"] = w is not None and w >= 900 * n - 300
+                    log["stove_decision"] = f"BEKAPCSOLVA ({n} fokozat, {n} kW)"
+            elif soon:
+                log["stove_decision"] = "nem kapcsol (érkezés 36 órán belül: előfűtés)"
             elif not empty:
                 log["stove_decision"] = "nem kapcsol (ma éjjelre esemény van, vagy a naptár nem friss)"
             elif k["online"] is False or not k["on"]:
@@ -217,7 +273,7 @@ def main() -> int:
     if (os.environ.get("BOILER_TEST_CONFIRM") or "").strip().upper() != "IGEN":
         print("Nincs megerősítve (confirm = IGEN kell). Semmi nem történt.")
         return 1
-    if action in ("ki", "auto"):
+    if action in ("ki", "auto", "kalyha_be"):
         return calendar_mode(action)
     keep_on = action == "be"
     t0 = time.time()

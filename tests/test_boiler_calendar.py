@@ -18,6 +18,8 @@ class FakeSB:
         if table == "devices":
             if f.get("pink") == "eq.P":
                 return [{"pink": "P", "tuya_device_id": "p"}]
+            if f.get("pink") == "eq.X5":
+                return [{"pink": "X5", "tuya_device_id": "x5"}]
             return [{"pink": "X7", "tuya_device_id": "d", "meta": {"cur_power": {"scale": 1}}}]
         if table == "bookings":
             return self.rows
@@ -42,6 +44,8 @@ class FakeTC:
         if path.endswith("/status"):
             if "/devices/p/" in path:
                 return [{"code": c, "value": v} for c, v in self.stove.items()]
+            if "/devices/x5/" in path:
+                return [{"code": "cur_power", "value": 10000 * sum(1 for v in self.stove.values() if v)}]
             return [{"code": "switch", "value": self.on}, {"code": "cur_power", "value": 18000 if self.on else 0}]
         return {"online": True}
 
@@ -55,8 +59,10 @@ class FakeTC:
             self.on = c["value"]
 
 
-def run(monkeypatch, tmp_path, action, rows, on, fresh=True):
-    sb, tc = FakeSB(rows, fresh), FakeTC(on)
+def run(monkeypatch, tmp_path, action, rows, on, fresh=True, now=None, stove=(True, True, False)):
+    global NOW
+    NOW = now or datetime(2026, 12, 7, 10, 30, tzinfo=timezone.utc)
+    sb, tc = FakeSB(rows, fresh), FakeTC(on, stove)
     monkeypatch.setattr(bt.SupabaseRest, "from_env", staticmethod(lambda: sb))
     monkeypatch.setattr(bt.TuyaClient, "from_env", staticmethod(lambda: tc))
     monkeypatch.setattr(bt, "password_from_env", lambda: "pw")
@@ -128,3 +134,35 @@ def test_auto_empty_switches_stove_off_but_never_on(monkeypatch, tmp_path):
     for rows, fresh in ((SAME_DAY, True), (LEFT, False), (LEFT, True)):
         run(monkeypatch, tmp_path, "auto", rows, False, fresh=fresh)
         assert not any(v for _, d, _, v in run.tc.log if d == "p")
+
+
+D8_1500 = datetime(2026, 12, 8, 14, 0, tzinfo=timezone.utc)
+D8_2030 = datetime(2026, 12, 8, 19, 30, tzinfo=timezone.utc)
+OFF = (False, False, False)
+
+
+def test_preheat_two_stages_one_by_one(monkeypatch, tmp_path):
+    rc, cmds = run(monkeypatch, tmp_path, "kalyha_be", LEFT, False, now=D8_1500, stove=OFF)
+    log = run.tc.log
+    assert rc == 0 and cmds == []                                    # a bojlerhez nem nyúl
+    assert [(d, c, v) for _, d, c, v in log] == [("p", "switch_1", True), ("p", "switch_2", True)]
+    assert log[1][0] - log[0][0] >= 3
+    assert run.tc.stove["switch_3"] is False
+
+
+def test_preheat_never_third_stage(monkeypatch, tmp_path):
+    monkeypatch.setenv("STOVE_STAGES", "3")
+    run(monkeypatch, tmp_path, "kalyha_be", LEFT, False, now=D8_1500, stove=OFF)
+    assert "switch_3" not in [c for _, _, c, _ in run.tc.log]
+
+
+def test_preheat_refused_when_arrival_far_or_stale(monkeypatch, tmp_path):
+    run(monkeypatch, tmp_path, "kalyha_be", LEFT, False, stove=OFF)                       # 12.07: 51 óra
+    assert run.tc.log == []
+    run(monkeypatch, tmp_path, "kalyha_be", LEFT, False, now=D8_1500, stove=OFF, fresh=False)
+    assert run.tc.log == []
+
+
+def test_auto_keeps_preheat_on(monkeypatch, tmp_path):
+    run(monkeypatch, tmp_path, "auto", LEFT, False, now=D8_2030, stove=(True, True, False))
+    assert run.tc.log == []

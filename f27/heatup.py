@@ -48,5 +48,79 @@ def export() -> int:
     return 0
 
 
+def series(data: dict) -> dict:
+    """Órás, hézagmentes sorok: nagy szoba (2), kis szoba (1), kályhatest (3), kint, kályha kWh (X5)."""
+    P = datetime.fromisoformat
+    hrs = sorted({P(r["hour"]) for r in data["metrics_hourly"]})
+    h0, n = hrs[0], int((hrs[-1] - hrs[0]).total_seconds() // 3600) + 1
+    ix = lambda t: int((t - h0).total_seconds() // 3600)
+    out = {k: [None] * n for k in ("2", "1", "3", "out", "kwh")}
+    for r in data["metrics_hourly"]:
+        i = ix(P(r["hour"]))
+        if r["pink"] in ("1", "2", "3") and r.get("temp_avg") is not None:
+            out[r["pink"]][i] = float(r["temp_avg"])
+        if r["pink"] == "X5" and r.get("kwh") is not None:
+            out["kwh"][i] = float(r["kwh"])
+    for r in data["weather_hourly"]:
+        i = ix(P(r["ts"]))
+        if 0 <= i < n and r.get("temp") is not None:
+            out["out"][i] = float(r["temp"])
+    for k in ("2", "1", "3", "out"):                     # rövid hézagok lineárisan
+        a = out[k]
+        known = [i for i, v in enumerate(a) if v is not None]
+        for j, m in zip(known, known[1:]):
+            if 1 < m - j <= 8:
+                for q in range(j + 1, m):
+                    a[q] = a[j] + (a[m] - a[j]) * (q - j) / (m - j)
+    out["h0"], out["n"] = h0, n
+    return out
+
+
+def episodes(s: dict, off_hours: int = 6, max_hours: int = 36) -> list[dict]:
+    """Felfűtések: a kályha legalább off_hours órát állt (< 0,2 kWh/óra), aztán elindult.
+    Mennyi óra kellett a nagy szobának +1 és +2 °C-hoz, mekkora átlagos teljesítménnyel, milyen kinti
+    hőmérsékletnél. Ebből tanul a rendszer: minden új felfűtés új sort ad."""
+    kwh, t2, out, n = s["kwh"], s["2"], s["out"], s["n"]
+    res, i = [], off_hours
+    while i < n:
+        idle = all((kwh[j] or 0) < 0.2 for j in range(i - off_hours, i))
+        if idle and (kwh[i] or 0) >= 0.5 and t2[i] is not None:
+            start, hit = t2[i], {}
+            for j in range(i, min(n, i + max_hours)):
+                if t2[j] is None:
+                    continue
+                for d in (1, 2):
+                    if d not in hit and t2[j] - start >= d:
+                        hit[d] = j - i
+            span = range(i, min(n, i + (hit.get(2) or max_hours)))
+            kw = [kwh[j] or 0 for j in span]
+            ot = [out[j] for j in span if out[j] is not None]
+            res.append({"start": (s["h0"] + timedelta(hours=i)).isoformat(), "t_start": round(start, 1),
+                        "kw_avg": round(sum(kw) / len(kw), 2), "out_avg": round(sum(ot) / len(ot), 1) if ot else None,
+                        "h_plus1": hit.get(1), "h_plus2": hit.get(2)})
+            i += 12
+            continue
+        i += 1
+    return res
+
+
+def cooldowns(s: dict, hours: int = 24) -> list[dict]:
+    """Kihűlések: a kályha legalább `hours` órán át állt; a nagy szoba és a kályhatest változása."""
+    kwh, t2, t3, out, n = s["kwh"], s["2"], s["3"], s["out"], s["n"]
+    res, i = [], 1
+    while i < n - hours:
+        if (kwh[i - 1] or 0) >= 0.5 and all((kwh[j] or 0) < 0.2 for j in range(i, i + hours)) \
+                and None not in (t2[i], t2[i + hours - 1], t3[i], t3[i + hours - 1]):
+            ot = [out[j] for j in range(i, i + hours) if out[j] is not None]
+            res.append({"start": (s["h0"] + timedelta(hours=i)).isoformat(), "hours": hours,
+                        "room": [round(t2[i], 1), round(t2[i + hours - 1], 1)],
+                        "stove": [round(t3[i], 1), round(t3[i + hours - 1], 1)],
+                        "out_avg": round(sum(ot) / len(ot), 1) if ot else None})
+            i += hours
+            continue
+        i += 1
+    return res
+
+
 if __name__ == "__main__":
     sys.exit(export() if (sys.argv[1:] or ["export"])[0] == "export" else 1)
