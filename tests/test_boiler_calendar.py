@@ -16,6 +16,8 @@ class FakeSB:
 
     def select(self, table, cols="*", **f):
         if table == "devices":
+            if f.get("pink") == "eq.P":
+                return [{"pink": "P", "tuya_device_id": "p"}]
             return [{"pink": "X7", "tuya_device_id": "d", "meta": {"cur_power": {"scale": 1}}}]
         if table == "bookings":
             return self.rows
@@ -27,19 +29,30 @@ class FakeSB:
         self.inserted += rows
 
 
+class Clock:
+    t = 1000.0
+
+
 class FakeTC:
-    def __init__(self, on):
-        self.on, self.cmds = on, []
+    def __init__(self, on, stove=(True, True, False)):
+        self.on, self.cmds, self.log = on, [], []
+        self.stove = {f"switch_{i + 1}": v for i, v in enumerate(stove)}
 
     def get(self, path):
         if path.endswith("/status"):
+            if "/devices/p/" in path:
+                return [{"code": c, "value": v} for c, v in self.stove.items()]
             return [{"code": "switch", "value": self.on}, {"code": "cur_power", "value": 18000 if self.on else 0}]
         return {"online": True}
 
     def request(self, method, path, body=None):
-        v = body["commands"][0]["value"]
-        self.cmds.append(v)
-        self.on = v
+        c = body["commands"][0]
+        self.log.append((Clock.t, path.split("/")[4], c["code"], c["value"]))
+        if "/devices/p/" in path:
+            self.stove[c["code"]] = c["value"]
+        else:
+            self.cmds.append(c["value"])
+            self.on = c["value"]
 
 
 def run(monkeypatch, tmp_path, action, rows, on, fresh=True):
@@ -49,10 +62,14 @@ def run(monkeypatch, tmp_path, action, rows, on, fresh=True):
     monkeypatch.setattr(bt, "password_from_env", lambda: "pw")
     monkeypatch.setattr(bt, "write_encrypted_json", lambda *a: None)
     monkeypatch.setattr(bt, "datetime", type("D", (datetime,), {"now": staticmethod(lambda tz=None: NOW)}))
-    monkeypatch.setattr(bt.time, "sleep", lambda s: None)
+    def sleep(x):
+        Clock.t += x
+    monkeypatch.setattr(bt.time, "sleep", sleep)
+    monkeypatch.setattr(bt.time, "time", lambda: Clock.t)
     monkeypatch.setenv("BOILER_ACTION", action)
     monkeypatch.setenv("BOILER_TEST_CONFIRM", "IGEN")
     rc = bt.main()
+    run.tc = tc
     return rc, tc.cmds
 
 
@@ -88,3 +105,26 @@ def test_auto_on_when_stale(monkeypatch, tmp_path):
 def test_terv_never_switches(monkeypatch, tmp_path):
     monkeypatch.delenv("BOILER_TEST_CONFIRM", raising=False)
     assert run(monkeypatch, tmp_path, "terv", SAME_DAY, False)[1] == []
+
+
+def test_ki_turns_stove_off_one_by_one(monkeypatch, tmp_path):
+    rc, cmds = run(monkeypatch, tmp_path, "ki", LEFT, True)
+    log = run.tc.log
+    assert rc == 0 and cmds == [False]
+    assert [(d, c, v) for _, d, c, v in log] == [("d", "switch", False), ("p", "switch_2", False), ("p", "switch_1", False)]
+    times = [t for t, *_ in log]
+    assert all(b - a >= 3 for a, b in zip(times, times[1:]))
+    assert not any(v for v in run.tc.stove.values())
+
+
+def test_stove_untouched_when_guest_tonight(monkeypatch, tmp_path):
+    run(monkeypatch, tmp_path, "auto", SAME_DAY, False)
+    assert all(d == "d" for _, d, _, _ in run.tc.log)
+
+
+def test_auto_empty_switches_stove_off_but_never_on(monkeypatch, tmp_path):
+    run(monkeypatch, tmp_path, "auto", LEFT, False)
+    assert [v for _, d, _, v in run.tc.log if d == "p"] == [False, False]
+    for rows, fresh in ((SAME_DAY, True), (LEFT, False), (LEFT, True)):
+        run(monkeypatch, tmp_path, "auto", rows, False, fresh=fresh)
+        assert not any(v for _, d, _, v in run.tc.log if d == "p")

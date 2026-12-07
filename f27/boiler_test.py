@@ -23,7 +23,11 @@ A naptárhoz kötött módok (a tulaj kérése, 2026.12.04: a 12.07-i távozás 
          semmilyen esemény (foglalás vagy zárt nap, bármelyik naptárban); különben nem kapcsol;
   auto = ha ma éjjelre van esemény (ma érkező vagy bent lévő vendég) VAGY a naptár nem friss (a
          komfort az első), és a bojler KI, bekapcsolja; különben nem kapcsol;
-  terv = csak olvas: a naptár következő 10 napja és a bojler állapota a titkosított naplóba.
+  terv = csak olvas: a naptár következő 10 napja, a bojler és a kályha állapota a titkosított naplóba.
+Cserépkályha (a tulaj kérése, 2026.12.07, egyszeri: "kapcsold ki a bojlert és a kályhát, amíg nem érkezik
+vendég"): a ki és az auto mód üres éjszakán (friss naptár, ma éjjelre nincs esemény) a LUXION (P) BE álló
+fokozatait is KI-kapcsolja, EGYENKÉNT (3, 2, 1 sorrendben), minden kapcsolás között legalább 3,5 mp,
+a bojler kapcsolása után is. A kályhát ez a kód SOHA nem kapcsolja BE (9. fejezet: kontaktor előtt nem).
 A publikus logba foglalási dátum nem kerül, csak a döntés (kapcsol / nem kapcsol).
 """
 
@@ -93,6 +97,24 @@ def calendar_mode(action: str) -> int:
         return {"t": iso(time.time()), "online": info.get("online"), "switch": st.get("switch"),
                 "w": (w / scale) if isinstance(w, (int, float)) and not isinstance(w, bool) else None}
 
+    stove = (sb.select("devices", "pink,tuya_device_id", pink="eq.P") or [None])[0]
+    sid = (stove or {}).get("tuya_device_id")
+    last_cmd = [0.0]
+
+    def send(dev_id: str, code: str, value: bool) -> None:
+        wait = GAP_S - (time.time() - last_cmd[0])     # bármely két kapcsolás között legalább 3,5 mp
+        if wait > 0:
+            time.sleep(wait)
+        tc.request("POST", f"/v1.0/iot-03/devices/{dev_id}/commands",
+                   body={"commands": [{"code": code, "value": value}]})
+        last_cmd[0] = time.time()
+
+    def read_stove() -> dict:
+        info = tc.get(f"/v1.0/iot-03/devices/{sid}") or {}
+        st = {s["code"]: s.get("value") for s in tc.get(f"/v1.0/iot-03/devices/{sid}/status") or []}
+        return {"t": iso(time.time()), "online": info.get("online"),
+                "on": {c: st.get(c) for c in ("switch_1", "switch_2", "switch_3") if c in st}}
+
     decision, want = "nem kapcsol", None
     try:
         bv = booking_view(sb, now)
@@ -125,8 +147,7 @@ def calendar_mode(action: str) -> int:
         else:
             decision = "csak olvasás"
         if want is not None:
-            tc.request("POST", f"/v1.0/iot-03/devices/{did}/commands",
-                       body={"commands": [{"code": "switch", "value": want}]})
+            send(did, "switch", want)
             decision = "BEKAPCSOLVA" if want else "KIKAPCSOLVA"
             step("3. Kapcsolás (" + ("BE" if want else "KI") + ")", True)
             final, good = None, False
@@ -138,6 +159,38 @@ def calendar_mode(action: str) -> int:
                     break
             log["final"] = final
             step("4. Visszaellenőrzés", good)
+        # cserépkályha: üres éjszakán csak KI, fokozatonként, egyenként
+        if sid:
+            k = read_stove()
+            log["stove_original"] = k
+            empty = bv["fresh"] and not bv["tonight"]
+            on = [c for c in ("switch_3", "switch_2", "switch_1") if k["on"].get(c) is True]
+            if action == "terv":
+                log["stove_decision"] = "csak olvasás"
+            elif not empty:
+                log["stove_decision"] = "nem kapcsol (ma éjjelre esemény van, vagy a naptár nem friss)"
+            elif k["online"] is False or not k["on"]:
+                log["stove_decision"] = "nem kapcsol (offline vagy nincs kapcsoló-adat)"
+                step("5. Kályha állapota", False)
+            elif not on:
+                log["stove_decision"] = "nem kapcsol (már minden fokozat KI)"
+            else:
+                for c in on:
+                    send(sid, c, False)
+                    step(f"5. Kályha {c[-1]}. fokozat KI", True)
+                kf, good = None, False
+                for _ in range(5):        # csak olvas, nem kapcsol újra
+                    time.sleep(4)
+                    kf = read_stove()
+                    if not any(v is True for v in kf["on"].values()):
+                        good = True
+                        break
+                log["stove_final"] = kf
+                log["stove_decision"] = f"KIKAPCSOLVA ({len(on)} fokozat)"
+                step("6. Kályha visszaellenőrzés", good)
+            print(f"Kályha: {log['stove_decision'].split(' (')[0]}")
+        elif action != "terv":
+            log["stove_decision"] = "nem kapcsol (a kályhakapcsoló nincs párosítva)"
     except Exception as e:
         step("Hiba", False, error=type(e).__name__)
     print(f"Döntés: {decision.split(' (')[0]}")
@@ -151,7 +204,7 @@ def calendar_mode(action: str) -> int:
     if action != "terv":
         try:
             sb.insert("alert_log", [{"rule_key": f"boiler_{action}", "kind": "test", "channels": "teszt",
-                                     "text": f"F27 bojler ({action}): {decision}."[:1000], "ts": iso(time.time())}])
+                                     "text": f"F27 bojler ({action}): {decision}; kályha: {log.get('stove_decision', '-')}."[:1000], "ts": iso(time.time())}])
         except Exception as e:
             print(f"Napló az alert_log-ban: HIBA ({type(e).__name__})")
     return 0 if all(x["ok"] for x in log["steps"]) else 1

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "teszt = be, igazolás, vissza KI-re; be = éles bekapcsolás, BE marad; ki = lekapcsolás, ha ma éjjel nincs foglalás; auto = bekapcsolás, ha ma éjjel van foglalás; terv = csak olvas"
+        description: "teszt = be, igazolás, vissza KI-re; be = éles bekapcsolás, BE marad; ki = bojler és kályha KI, ha ma éjjel nincs foglalás; auto = bojler BE, ha ma éjjel van foglalás (üres éjjel a kályha KI); terv = csak olvas"
         required: true
         default: teszt
         type: choice
