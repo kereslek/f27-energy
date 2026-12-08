@@ -166,3 +166,10 @@ def test_preheat_refused_when_arrival_far_or_stale(monkeypatch, tmp_path):
 def test_auto_keeps_preheat_on(monkeypatch, tmp_path):
     run(monkeypatch, tmp_path, "auto", LEFT, False, now=D8_2030, stove=(True, True, False))
     assert run.tc.log == []
+
+
+def test_preheat_one_stage_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("STOVE_STAGES", "1")
+    run(monkeypatch, tmp_path, "kalyha_be", LEFT, False, now=D8_2030, stove=OFF)
+    assert [(d, c, v) for _, d, c, v in run.tc.log] == [("p", "switch_1", True)]
+    assert run.tc.stove["switch_2"] is False and run.tc.stove["switch_3"] is False
