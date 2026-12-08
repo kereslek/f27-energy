@@ -248,7 +248,9 @@ def calendar_mode(action: str) -> int:
         elif action != "terv":
             log["stove_decision"] = "nem kapcsol (a kályhakapcsoló nincs párosítva)"
     except Exception as e:
-        step("Hiba", False, error=type(e).__name__)
+        # A kód és az üzenet csak a titkosított naplóba kerül, a publikus logba nem.
+        step("Hiba", False, error=type(e).__name__,
+             code=getattr(e, "code", None), msg=str(getattr(e, "msg", ""))[:200])
     print(f"Döntés: {decision.split(' (')[0]}")
     log["decision"] = decision
     log["end"] = iso(time.time())
