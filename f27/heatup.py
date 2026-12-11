@@ -17,8 +17,8 @@ from .crypto import password_from_env, write_encrypted_json
 from .supa import SupabaseRest
 
 OUT = Path("data/heatup.json.enc")
-PINKS = ("1", "2", "3", "4", "X5", "X9")
-WINDOWS = ("7", "8", "9", "10")
+PINKS = ("1", "2", "3", "4", "X5", "X7", "X8", "X9")   # X7 bojler, X8 főzés: jelenlét-jelek
+WINDOWS = ("5", "7", "8", "9", "10")   # 5 = bejárati ajtó (érkezés)
 SINCE = "2026-11-01T00:00:00+00:00"
 
 
