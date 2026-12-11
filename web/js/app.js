@@ -1563,7 +1563,7 @@
         o.hasIcon = true; o.icon = k[0]; o.desc = k[1];
         o.now = fmtNum(d.t, 1) + ' °C';
         o.app = d.app != null ? 'Hőérzet ' + fmtNum(d.app, 1) + ' °C' : '';
-        if (fc) { o.hasFc = true; o.fc = fc.label; o.hint = fc.hint.text; o.hintCls = 'wx-hint ' + fc.hint.kind; }
+        if (fc) { o.hasFc = true; o.fc = fc.label; o.fcShort = fc.at.hh + ' → ' + fmtNum(fc.at.t, 1) + '° ' + fc.arrow; o.hint = fc.hint.text; o.hintCls = 'wx-hint ' + fc.hint.kind; }
         else { o.hint = 'Előrejelzés most nincs.'; o.hintCls = 'wx-hint steady'; }
         o.title = 'Kint most ' + o.now + ', ' + k[1] + (o.app ? ' (' + o.app.toLowerCase() + ')' : '') + '.' +
           (fc ? ' Várható ' + fc.at.hh + '-kor ' + fmtNum(fc.at.t, 1) + ' °C. ' + fc.hint.text : '') + ' ' + WX_SRC +
@@ -1676,11 +1676,11 @@
           tip: (ta.kind === 'reservation' ? 'Ma érkezik vendég: ' : 'Ma érkezik vendég (Booking): ') + bkSpan(ta) + '. Felfűtés ' + STAY.heatStart + '-tól.' };
       } else if (m.partial) {
         var nxp = m.next;
-        c = { ck: 'NINCS AIRBNB-VENDÉG', cv: nxp ? dayWord(nxp.s, today) + ' ' + STAY.checkin : 'nem tudni', cs: nxp ? 'köv. Airbnb · Booking-vendég lehet' : 'Booking-vendég lehet', k: 'unk',
+        c = { ck: 'NINCS AIRBNB-VENDÉG', cv: nxp ? dayWord(nxp.s, today) + ' ' + STAY.checkin : 'nem tudni', cs: 'Booking-vendég lehet', k: 'unk',
           tip: 'Az Airbnb-naptárban most nincs vendég' + (nxp ? ', a következő Airbnb-érkezés ' + bkSpan(nxp) : '') + '. A Bookingról szinkronizált foglalások az Airbnb-exportban nem látszanak, ezért lehet, hogy most is bent van vendég (az Airbnb-appban ezek a napok szürkék).' };
       } else if (m.next) {
         var nx = m.next, res = nx.kind === 'reservation';
-        c = { ck: res ? 'VALÓSZ. ÜRES · KÖV. VENDÉG' : 'VALÓSZ. ÜRES · KÖV.: BOOKING', cv: dayWord(nx.s, today) + ' ' + STAY.checkin, cs: relText(nx.arr - now) + ' · 2 naptár szerint', k: 'free',
+        c = { ck: 'VALÓSZ. ÜRES', cv: dayWord(nx.s, today) + ' ' + STAY.checkin, cs: (res ? BK_SRC[nx.source] : 'Booking') + ' · ' + durHM(nx.arr - now) + ' múlva', k: 'free',
           tip: 'Mindkét naptárban (Airbnb, Booking) szabad, valószínűleg nincs vendég (közvetlen foglalás nem látszik). Következő: ' + bkWhat(nx) + ', ' + bkSpan(nx) + '. Addig takarékmód: bojler LE, kályha KI vagy legfeljebb 1-es fokozat (csak javaslat).' };
       } else c = { ck: 'VALÓSZÍNŰLEG ÜRES', cv: 'nincs foglalás', cs: 'egyik naptárban sincs következő', k: 'free', tip: 'Mindkét naptárban szabad, valószínűleg nincs vendég, és nincs következő foglalás.' };
       if (stale) { c.cs = stale; c.k += ' stale'; c.tip += ' Figyelem: ' + stale + '.'; }
@@ -1920,7 +1920,7 @@
         cls: 'chip batchip ' + (hot ? 'hot' : 'warn'),
         ck: 'ELEMCSERE' + (rows.length > 1 ? ' · ' + rows.length : ''),
         cv: r0.label || r0.pink,
-        cs: when(r0) + (rows.length > 1 ? ' · +' + (rows.length - 1) + ' további' : ''),
+        cs: when(r0) + (rows.length > 1 ? ' · +' + (rows.length - 1) : ''),
         tip: 'Elemcsere: ' + rows.map(function (r) { return (r.label || r.pink) + ': ' + when(r) + (r.basis ? ' [' + r.basis + ']' : ''); }).join('; ')
           + '. A becslést a dashboard számolja a merülés üteméből és az elem típusából (hőmérő: 2 × AAA, ajtó- és ablakérzékelő: CR2032).'
       };
@@ -2012,14 +2012,14 @@
           act.sort(function (a, b) { return (a.rule_key === 'temp_hi:3' ? -1 : 0) - (b.rule_key === 'temp_hi:3' ? -1 : 0) || String(a.since || '').localeCompare(String(b.since || '')); });
           var a0 = act[0], sent = a0.last_sent && a0.since && a0.last_sent >= a0.since ? Date.parse(a0.last_sent) : null;
           chip = { k: 'alarm', ck: 'RIASZTÁS · MOST', cv: alShort(a0.rule_key, a0.last_text),
-            cs: (act.length > 1 ? '+' + (act.length - 1) + ' további · ' : '') + (sent ? 'elküldve ' + dayTime(sent, now) : 'még nem ment ki'),
+            cs: (act.length > 1 ? '+' + (act.length - 1) + ' · ' : '') + (sent ? 'push ' + dayTime(sent, now) : 'még nem ment ki'),
             tip: 'Aktív riasztás: ' + act.map(function (r) { return r.last_text || r.rule_key; }).join(' ') + ' Kattints a beállításokért.' };
         } else {
           var last = null;
           rows.forEach(function (r) { var t = r.last_sent ? Date.parse(r.last_sent) : NaN; if (isFinite(t) && (!last || t > last.t)) last = { t: t, r: r }; });
           chip = { k: 'ok', ck: 'RIASZTÁSOK', cv: 'minden rendben',
-            cs: nSaved + ' szabály be · ' + (last ? 'utolsó: ' + dayTime(last.t, now) + ' (' + alShort(last.r.rule_key, last.r.last_text) + ')' : 'még nem volt riasztás'),
-            tip: 'Riasztások: ' + nSaved + ' szabály bekapcsolva, most nincs aktív riasztás. Az adatgyűjtő 10 percenként ellenőriz.' };
+            cs: nSaved + ' szabály figyel',
+            tip: 'Riasztások: ' + nSaved + ' szabály bekapcsolva, most nincs aktív riasztás.' + (last ? ' Utolsó: ' + dayTime(last.t, now) + ' (' + alShort(last.r.rule_key, last.r.last_text) + ').' : '') + ' Az adatgyűjtő 5 percenként ellenőriz.' };
         }
       } else {
         var lab = mode === 'demo' ? 'demó előnézet' : mode === 'missing' ? 'nincs 006-os migráció' : mode === 'load' ? 'betöltés...' : 'a böngésző számolja';
@@ -2287,11 +2287,11 @@
         if (d.mv.atLeast && (!mvOldest || d.mv.ms < mvOldest.ms)) mvOldest = { ms: d.mv.ms };
       });
       var motion = mvLast ? {
-        big: durHM(now - mvLast.ms), sub: (mvLast.open ? 'nyitás: ' : 'csukás: ') + mvLast.name.toLowerCase() + ', ' + dayTime(mvLast.ms, now),
+        big: durHM(now - mvLast.ms), sub: (mvLast.open ? 'nyitás: ' : 'csukás: ') + mvLast.name.toLowerCase(),
         tip: 'Utolsó mozgás a lakásban: ' + mvLast.name + ' ' + (mvLast.open ? 'kinyílt' : 'becsukódott') + ' ' + dayTime(mvLast.ms, now) + ' (' + durHM(now - mvLast.ms) + ' ezelőtt). Csak a helyszíni érzékelők (ajtók, ablakok) számítanak. Az ajtók és ablakok nyitását a Tuya eseménynaplójából olvassuk, a pontos időponttal (a gyors be- és kilépés is látszik); a lakásban kb. 10 percen belül frissül.',
         cls: 'chip mvchip' + (now - mvLast.ms < 30 * 60000 ? ' fresh' : ''), pick: pick(doorRows.filter(function (d) { return d.name === mvLast.name; })[0].id)
       } : {
-        big: mvOldest ? '>' + durHM(now - mvOldest.ms) : '--', sub: mvOldest ? 'nincs mozgás ' + dayTime(mvOldest.ms, now) + ' óta' : 'nincs adat',
+        big: mvOldest ? '>' + durHM(now - mvOldest.ms) : '--', sub: mvOldest ? dayTime(mvOldest.ms, now) + ' óta' : 'nincs adat',
         tip: 'Az ajtók és ablakok előzményében nincs rögzített váltás. Az ajtók és ablakok nyitását a Tuya eseménynaplójából olvassuk (az elmúlt 7 napot visszatöltve).', cls: 'chip mvchip', pick: function () {}
       };
       var temps = OV_TEMPS.map(function (t) {

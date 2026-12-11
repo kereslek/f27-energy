@@ -82,8 +82,8 @@ a{color:#1e2a44}a:hover{color:#ff4fa3}
 .livepill.on{background:#3fae6a;color:#ffffff}
 .livepill.on .ld{background:#ff4f6d;animation:livepulse 1.6s ease-in-out infinite}
 @keyframes livepulse{0%,100%{opacity:1}50%{opacity:.35}}
-.chip{display:flex;flex-direction:column;justify-content:center;gap:2px;padding:6px 12px;border-radius:16px;background:#fffdf7;border:3px solid #1e2a44;box-shadow:0 4px 0 #1e2a44}
-.ck{font-size:10.5px;font-weight:900;letter-spacing:1.1px;color:#45507a}
+.chip{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0;overflow:hidden;padding:6px 9px;border-radius:16px;background:#fffdf7;border:3px solid #1e2a44;box-shadow:0 4px 0 #1e2a44}
+.ck{max-width:100%;font-size:10.5px;font-weight:900;letter-spacing:.6px;color:#45507a}
 .cv{font-family:"Quest Display","Lilita One","Baloo 2",sans-serif;font-size:23px;line-height:1.05;color:#1e2a44}
 .ic{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;border:3px solid #1e2a44;box-sizing:border-box}
 .tag{font-size:9.5px;font-weight:900;letter-spacing:.8px;color:#ffffff;padding:2px 8px;border-radius:999px;border:2px solid #1e2a44}
@@ -273,8 +273,8 @@ body.panning,body.panning #stage,body.panning *{cursor:grabbing!important}
 @keyframes dpup{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
 
 /* ---- Foglaltság: csempe (A), 14 napos sáv (B), naptár ---- */
-.bkchip{flex:0 4 auto;min-width:120px;gap:1px;padding-top:4px;padding-bottom:4px;max-width:236px}
-.bkchip .ck,.calchip .ck{letter-spacing:.7px}
+.bkchip{flex:0 4 auto;min-width:120px;gap:1px;padding-top:4px;padding-bottom:4px;max-width:260px}
+.bkchip .ck,.calchip .ck{letter-spacing:.6px}
 .bkchip .ck{line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bkchip .cv{font-size:19px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bkchip .cs{line-height:1.15;font-size:10.5px;font-weight:900;color:#6b5a3a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -288,7 +288,7 @@ body.panning,body.panning #stage,body.panning *{cursor:grabbing!important}
 .calchip{flex:0 0 auto;appearance:none;-webkit-appearance:none;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;gap:1px;padding-top:4px;padding-bottom:4px;background:#fffdf7;max-width:190px}
 .calchip:hover{background:#fff1c9}
 .calchip:focus-visible{outline:3px solid #ff4fa3;outline-offset:2px}
-.calchip .ck{line-height:1.1;white-space:nowrap}
+.calchip .ck{line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calchip .cv{display:flex;align-items:center;gap:6px;font-size:19px;line-height:1}
 .calchip .cs{line-height:1.15;font-size:10.5px;font-weight:900;color:#45507a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calic{width:18px;height:18px;flex:0 0 auto}
@@ -494,21 +494,21 @@ body.panning,body.panning #stage,body.panning *{cursor:grabbing!important}
 @media (max-width:700px){.advpop{left:8px;right:8px;width:auto;bottom:88px}}
 
 /* ---- KINT csip: valós időjárás (Open-Meteo) ---- */
-.mvchip{appearance:none;-webkit-appearance:none;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;gap:1px;max-width:164px;min-width:120px;flex:0 1 auto;background:#eef6ff}
+.mvchip{appearance:none;-webkit-appearance:none;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;gap:1px;max-width:240px;min-width:112px;flex:0 2 auto;background:#eef6ff}
 .mvchip:hover{background:#dcecff}
 .mvchip{padding-top:4px;padding-bottom:4px}
-.mvchip .ck{line-height:1.1}
-.mvchip .cv{font-size:19px;line-height:1;color:#1e2a44}
+.mvchip .ck{line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mvchip .cv{font-size:19px;line-height:1;color:#1e2a44;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mvchip .cs{line-height:1.15;font-size:10.5px;font-weight:900;color:#45507a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mvchip.fresh{background:#e7f8ec}
 .mvchip:focus-visible{outline:3px solid #ff4fa3;outline-offset:2px}
-.wxchip{appearance:none;-webkit-appearance:none;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.wxchip{appearance:none;-webkit-appearance:none;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;flex:0 0 auto;max-width:150px}
 .wxchip:hover{background:#fff1c9}
 
 .wxchip:focus-visible{outline:4px solid #ff4fa3;outline-offset:3px}
-.wxchip .ck{white-space:nowrap}
-.wxchip .wxf{letter-spacing:.3px;color:#1e2a44}
-.wxv{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.wxchip .ck{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wxchip .wxf{line-height:1.15;font-size:10.5px;font-weight:900;color:#45507a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wxv{display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden}
 .wxi{width:22px;height:22px;flex:0 0 auto}
 .wxcard{pointer-events:auto;position:fixed;width:300px;max-width:calc(100vw - 16px);box-sizing:border-box;padding:12px 12px 10px;border-radius:18px;border:3px solid #1e2a44;background:#fffdf7;box-shadow:0 5px 0 #1e2a44,0 14px 30px rgba(14,20,40,.3);font-family:"Nunito",sans-serif;color:#1e2a44;animation:dpup .18s ease-out;z-index:7}
 .wx-h{display:flex;align-items:center;gap:8px}
@@ -522,7 +522,8 @@ body.panning,body.panning #stage,body.panning *{cursor:grabbing!important}
 .wx-src{display:inline-block;margin-top:6px;font-size:11px;font-weight:800;color:#45507a}
 
 /* ---- Fogyasztás panel ---- */
-.tbcol{align-self:center;display:flex;flex-direction:column;gap:4px}
+.tbcol{align-self:center;display:flex;flex-direction:column;gap:4px;flex:0 0 auto}
+.tbtitle>span{overflow:hidden;text-overflow:ellipsis;max-width:236px}
 .tbcol .btn{min-height:30px;height:30px;padding:0 10px;border-radius:11px;border-width:2.5px;box-shadow:0 2px 0 #1e2a44;font-size:12px;gap:6px}
 .tbcol .devbtn .cnt{min-width:20px;height:19px;font-size:11px}
 .tbcol .devbtn .wdot{right:-5px;top:-5px;width:12px;height:12px}
@@ -704,14 +705,14 @@ button.ov-sec.ov-stove.dark:hover{background:#26355a}
 .demopill b{font-size:12px;letter-spacing:1.2px}
 .demopill span{font-size:9.5px;letter-spacing:.3px}
 /* ---- Riasztások: csempe a felső sávban és a beállító panel (A változat: csúszkák hőmérőnként) ---- */
-.alchip{flex:0 0 auto;appearance:none;-webkit-appearance:none;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;gap:1px;padding:4px 10px;max-width:184px}
+.alchip{flex:0 2 auto;min-width:112px;appearance:none;-webkit-appearance:none;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;gap:1px;padding:4px 10px;max-width:250px}
 .alchip:focus-visible{outline:3px solid #ff4fa3;outline-offset:2px}
 .alchip .ck{line-height:1.1;letter-spacing:.7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .alchip .cv{font-family:"Baloo 2","Nunito",sans-serif;font-weight:800;font-size:16px;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .alchip .cs{line-height:1.15;font-size:10.5px;font-weight:900;color:#45507a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .alchip.ok{background:#e7f8ec}.alchip.ok .cv{color:#2f7d4f}.alchip.ok:hover{background:#d6f2df}
 .alchip.alarm{background:#ffe1d6;border-color:#c8321f;box-shadow:0 4px 0 #c8321f}.alchip.alarm .ck,.alchip.alarm .cv{color:#c8321f}.alchip.alarm .cs{color:#9a3412}.alchip.alarm:hover{background:#ffd3c4}
-.batchip{flex:0 0 auto;gap:1px;padding:4px 10px;max-width:200px;cursor:default}
+.batchip{flex:0 2 auto;min-width:112px;gap:1px;padding:4px 10px;max-width:230px;cursor:default}
 .batchip .ck{line-height:1.1;letter-spacing:.7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .batchip .cv{font-family:"Baloo 2","Nunito",sans-serif;font-weight:800;font-size:16px;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .batchip .cs{line-height:1.15;font-size:10.5px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1244,13 +1245,13 @@ button.ov-sec.ov-stove.dark:hover{background:#26355a}
 </div>
 </sc-if>
 
-<div style="position: absolute; left: 16px; right: 16px; top: 16px; height: 64px; display: flex; align-items: stretch; gap: 8px">
-<div style="flex: 0 0 auto; white-space: nowrap; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 16px; border-radius: 18px; background: #ff4fa3; border: 3px solid #1e2a44; box-shadow: 0 4px 0 #1e2a44; color: #ffffff">
-<span class="lil" style="font-size: 22px; line-height: 1">F27 ENERGY QUEST</span>
+<div style="position: absolute; left: 16px; right: 16px; top: 16px; height: 64px; display: flex; align-items: stretch; gap: 6px">
+<div class="tbtitle" style="flex: 0 0 auto; white-space: nowrap; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 16px; border-radius: 18px; background: #ff4fa3; border: 3px solid #1e2a44; box-shadow: 0 4px 0 #1e2a44; color: #ffffff">
+<span class="lil" style="font-size: 20px; line-height: 1">F27 ENERGY QUEST</span>
 <span style="font-size: 12px; font-weight: 900; letter-spacing: 1px" title="{{titleTip}}">{{titleLine}}</span>
 </div>
-<button class="chip calchip" type="button" onClick="{{cal.toggle}}" aria-expanded="{{cal.openAttr}}" aria-controls="f27-cal" aria-haspopup="dialog" title="Foglalási naptár: havi nézet az Airbnb naptárából"><span class="ck">FOGLALÁSOK</span><span class="cv"><svg class="calic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14h3v3H8z" fill="none" stroke="#1e2a44" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"></path></svg>Naptár</span><span class="cs">{{cal.chipSub}}</span></button>
-<button class="chip wxchip" type="button" onClick="{{wx.toggle}}" title="{{wx.title}}" aria-label="{{wx.aria}}" aria-expanded="{{wx.openAttr}}" aria-controls="f27-wxcard"><span class="ck">KINT<sc-if value="{{wx.hasFc}}"><span class="wxf"> · {{wx.fc}}</span></sc-if></span><span class="cv wxv"><sc-if value="{{wx.hasIcon}}"><svg class="wxi" viewBox="0 0 24 24" aria-hidden="true"><use href="{{wx.icon}}"></use></svg></sc-if>{{wx.now}}</span></button>
+<button class="chip calchip" type="button" onClick="{{cal.toggle}}" aria-expanded="{{cal.openAttr}}" aria-controls="f27-cal" aria-haspopup="dialog" title="Foglalási naptár: havi nézet az Airbnb és a Booking naptárából ({{cal.chipSub}})"><span class="ck">FOGLALÁSOK</span><span class="cv"><svg class="calic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14h3v3H8z" fill="none" stroke="#1e2a44" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"></path></svg>Naptár</span></button>
+<button class="chip wxchip" type="button" onClick="{{wx.toggle}}" title="{{wx.title}}" aria-label="{{wx.aria}}" aria-expanded="{{wx.openAttr}}" aria-controls="f27-wxcard"><span class="ck">KINT</span><span class="cv wxv"><sc-if value="{{wx.hasIcon}}"><svg class="wxi" viewBox="0 0 24 24" aria-hidden="true"><use href="{{wx.icon}}"></use></svg></sc-if>{{wx.now}}</span><sc-if value="{{wx.hasFc}}"><span class="cs wxf">{{wx.fcShort}}</span></sc-if></button>
 <div class="{{bk.chip.cls}}" title="{{bk.chip.tip}}"><span class="ck">{{bk.chip.ck}}</span><span class="cv">{{bk.chip.cv}}</span><span class="cs">{{bk.chip.cs}}</span></div>
 <button class="{{ov.motion.cls}}" type="button" onClick="{{ov.motion.pick}}" title="{{ov.motion.tip}}" aria-label="{{ov.motion.tip}}"><span class="ck">UTOLSÓ MOZGÁS</span><span class="cv">{{ov.motion.big}}</span><span class="cs">{{ov.motion.sub}}</span></button>
 <sc-if value="{{bat.show}}"><div class="{{bat.cls}}" role="status" title="{{bat.tip}}"><span class="ck">{{bat.ck}}</span><span class="cv">{{bat.cv}}</span><span class="cs">{{bat.cs}}</span></div></sc-if>
