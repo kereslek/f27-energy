@@ -52,6 +52,7 @@ OVERRIDE_H = 4.0
 STAGE3_H = 3.0
 WINDOWS = ("7", "8", "9", "10")
 LOG_KEEP = 2000
+CHECK_GAP_H = 4.0                # a munkamenet ellenőrzései kb. 4 óránként futnak
 
 
 def band(t: datetime) -> tuple[float, float]:
@@ -151,7 +152,8 @@ def decide(ctx: dict) -> tuple[str, str]:
     co = ctx.get("checkout")
     if co and now < co:
         lh = lead_h(ctx.get("t_out_min"))
-        if (co - now).total_seconds() / 3600 <= lh:
+        # a következő ellenőrzésig hátralévő idő felét is beszámítjuk, hogy ne késsünk le a levezetésről
+        if (co - now).total_seconds() / 3600 <= lh + ctx.get("check_gap_h", 4.0) / 2:
             if on and since_last >= 1:
                 return "off", f"levezetés: kijelentkezés {co.astimezone(BUDAPEST):%H:%M}, {lh:.1f} órával előtte KI (kint min. {ctx.get('t_out_min')})"
             if not on and t2 < 19.5:
@@ -247,7 +249,7 @@ def main() -> int:
                "stage": stage, "s3_on": sw.get("switch_3") is True, "w": w,
                "windows_open": any(v is True for v in win.values()), "fresh": fresh,
                "guest_key": stay["guest_key"], "checkout": stay["checkout"], "next_arrival": stay["next_arrival"],
-               "t_out_now": temps[0] if temps else None,
+               "t_out_now": temps[0] if temps else None, "check_gap_h": CHECK_GAP_H,
                "t_out_min": min(temps[:12]) if temps else None,
                "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"])} if last else None,
                "actions_24h": len(acts),
