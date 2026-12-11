@@ -1,0 +1,59 @@
+name: Kályha-szabályzó (F27, kézi)
+
+# Kézzel indítható, egy futás = egy döntés, legfeljebb egy kapcsolási művelet (f27/stove_ctl.py).
+# A munkamenet ütemezett ellenőrzései indítják (nem GitHub-ütemezés, 20. fejezet). A kályhát csak
+# 1-es fokozatra kapcsolja BE; KI-nél a fokozatokat egyenként, 3,5 mp-re. Mindent titkosítva naplóz
+# (data/stove_ctl.json.enc); a publikus logba csak a döntés szava kerül.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dontes = dönt és kapcsol (ha kell); szaraz = csak dönt és naplóz"
+        type: choice
+        options: [szaraz, dontes]
+        default: szaraz
+      confirm:
+        description: "dontes módhoz írd be: IGEN"
+        default: "-"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-write
+  cancel-in-progress: false
+
+jobs:
+  ctl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Függőségek
+        run: pip install -r requirements.txt
+      - name: Kályha-szabályzó
+        env:
+          STOVE_MODE: ${{ inputs.mode }}
+          STOVE_CONFIRM: ${{ inputs.confirm }}
+          TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}
+          TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
+          TUYA_ENDPOINT: ${{ secrets.TUYA_ENDPOINT }}
+          F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python -m f27.stove_ctl
+      - name: Commit (csak titkosított napló)
+        if: always()
+        run: |
+          [ -f data/stove_ctl.json.enc ] || exit 0
+          git config user.name "f27-bot"
+          git config user.email "f27-bot@users.noreply.github.com"
+          git add data/stove_ctl.json.enc
+          if git diff --cached --quiet; then echo "Nincs változás."; else
+            git commit -qm "data: kályha-szabályzó $(date -u +%Y-%m-%dT%H:%MZ)"
+            git pull --rebase -q && git push -q
+          fi

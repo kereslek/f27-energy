@@ -1,0 +1,101 @@
+"""A kályha-szabályzó döntései (f27/stove_ctl.py decide): előrejelzés, kímélés, kézi beavatkozás,
+levezetés a kijelentkezés előtt, üres lakás. Csak a döntést nézi, kapcsolás nincs."""
+from datetime import datetime, timedelta, timezone
+
+from f27.stove_ctl import decide, lead_h, trend, stay_info, band, BUDAPEST
+
+T0 = datetime(2026, 12, 12, 10, 0, tzinfo=BUDAPEST).astimezone(timezone.utc)   # 11:00 helyi + 5 h -> nappali sáv
+
+
+def ctx(**kw):
+    c = {"now": T0, "t2": 22.0, "tr2": 0.0, "t3": 31.0, "stage": 1, "s3_on": False, "windows_open": False,
+         "fresh": True, "guest_key": "booking:2026-12-11:2026-12-13",
+         "checkout": datetime(2026, 12, 13, 10, tzinfo=BUDAPEST), "next_arrival": None,
+         "t_out_min": 2.0, "last_action": None, "actions_24h": 0, "override": None}
+    c.update(kw)
+    return c
+
+
+def test_too_hot_goes_off():
+    assert decide(ctx(t2=22.9, tr2=0.1, t3=33))[0] == "off"
+    assert decide(ctx(t2=23.4, tr2=-0.1, t3=25))[0] == "off"          # már most sáv + 0,8 fölött
+
+
+def test_comfortable_stays():
+    assert decide(ctx(t2=22.0, tr2=0.05))[0] == "none"
+
+
+def test_cold_and_falling_turns_on():
+    assert decide(ctx(stage=0, t2=21.9, tr2=-0.2, t3=29))[0] == "on1"
+    assert decide(ctx(stage=0, t2=22.2, tr2=0.0, t3=26.5))[0] == "on1"   # kiürült kályhatest
+
+
+def test_min_dwell_and_cap():
+    last = {"kind": "on", "at": T0 - timedelta(hours=2)}
+    assert decide(ctx(t2=23.0, tr2=0.2, t3=33, last_action=last))[0] == "none"
+    last = {"kind": "off", "at": T0 - timedelta(hours=1)}
+    assert decide(ctx(stage=0, t2=21.0, tr2=-0.3, last_action=last))[0] == "none"
+    assert decide(ctx(t2=23.5, actions_24h=4))[0] == "none"
+
+
+def test_no_on_with_open_window():
+    assert decide(ctx(stage=0, t2=21.0, tr2=-0.3, windows_open=True))[0] == "none"
+
+
+def test_guest_override_respected():
+    ov = {"kind": "on", "at": T0 - timedelta(hours=2), "guest_key": "booking:2026-12-11:2026-12-13"}
+    assert decide(ctx(t2=23.2, tr2=0.2, t3=34, override=ov))[0] == "none"            # 4 órán belül
+    ov["at"] = T0 - timedelta(hours=6)
+    assert decide(ctx(t2=23.2, tr2=0.2, t3=34, override=ov))[0] == "none"            # 23,5 alatt marad
+    assert decide(ctx(t2=23.6, tr2=0.2, t3=34, override=ov))[0] == "off"             # túl meleg
+    off = {"kind": "off", "at": T0 - timedelta(hours=6), "guest_key": "booking:2026-12-11:2026-12-13"}
+    assert decide(ctx(stage=0, t2=20.5, tr2=-0.3, override=off))[0] == "none"        # 20 °C fölött nem
+    assert decide(ctx(stage=0, t2=19.8, tr2=-0.3, override=off))[0] == "on1"
+    other = dict(ov, guest_key="airbnb:x:y")
+    assert decide(ctx(t2=23.2, tr2=0.2, t3=34, override=other))[0] == "off"         # másik vendég
+
+
+def test_stage3_reduced_after_3h():
+    ov = {"kind": "on", "at": T0 - timedelta(hours=3.5), "guest_key": "booking:2026-12-11:2026-12-13"}
+    assert decide(ctx(stage=3, s3_on=True, t2=22.0, override=ov))[0] == "off3"
+    ov["at"] = T0 - timedelta(hours=2)
+    assert decide(ctx(stage=3, s3_on=True, t2=22.0, override=ov))[0] == "none"
+
+
+def test_wind_down_before_checkout():
+    co = datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)
+    now = co - timedelta(hours=5)
+    assert decide(ctx(now=now, checkout=co, t2=21.5, t_out_min=2.0))[0] == "off"
+    assert decide(ctx(now=now, checkout=co, stage=0, t2=20.5, tr2=-0.3))[0] == "none"
+    assert decide(ctx(now=now, checkout=co, stage=0, t2=19.2))[0] == "on1"
+    early = co - timedelta(hours=10)
+    assert decide(ctx(now=early, checkout=co, t2=21.3, tr2=0.0))[0] == "none"   # éjjeli sávban rendben
+
+
+def test_lead_hours_follow_weather():
+    assert lead_h(-6) == 5.0 and lead_h(2) == 6.5 and lead_h(8) == 8.0 and lead_h(20) == 9.0
+
+
+def test_empty_flat():
+    e = ctx(guest_key=None, checkout=None, next_arrival=T0 + timedelta(hours=60))
+    assert decide(e)[0] == "off"
+    assert decide(dict(e, stage=0, t2=16.0))[0] == "on1"
+    soon = dict(e, next_arrival=T0 + timedelta(hours=20), stage=0, t2=20.0, tr2=-0.2)
+    assert decide(soon)[0] == "on1"                                                  # előfűtés
+
+
+def test_night_band():
+    assert band(datetime(2026, 12, 12, 23, tzinfo=BUDAPEST)) == (20.5, 21.5)
+    assert band(datetime(2026, 12, 12, 18, tzinfo=BUDAPEST)) == (21.5, 22.5)
+
+
+def test_trend_and_stay():
+    pts = [(T0 - timedelta(hours=2), 22.0), (T0 - timedelta(hours=1), 21.8), (T0, 21.6)]
+    assert abs(trend(pts, T0) + 0.2) < 1e-9
+    assert trend(pts[-1:], T0) is None
+    rows = [{"source": "booking", "start_date": "2026-12-11", "end_date": "2026-12-13"},
+            {"source": "airbnb", "start_date": "2026-12-13", "end_date": "2026-12-17"}]
+    s = stay_info(rows, T0)
+    assert s["guest_key"] == "booking:2026-12-11:2026-12-13"
+    assert s["checkout"] == datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)
+    assert s["next_arrival"] == datetime(2026, 12, 13, 15, tzinfo=BUDAPEST)

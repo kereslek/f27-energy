@@ -1,0 +1,286 @@
+"""Kályha-szabályzó (F27), előrejelzéses, kézi indítású körökben (a tulaj kérése, 2026.12.11).
+
+Egy futás = egy döntés, legfeljebb EGY kapcsolási művelet (a kályha 9. fejezet szerinti szabályaival):
+  * BE: csak a Switch 1 (1 kW); a 2. és a 3. fokozatot távolról SOHA nem kapcsolja be;
+  * KI: a BE álló fokozatokat egyenként (3, 2, 1), legalább 3,5 mp-re;
+  * 3. fokozat le: ha a vendég kézzel 3 fokozatra tette, 3 óra múlva csak a Switch 3-at veszi le.
+
+Mindent naplóz (data/stove_ctl.json.enc, titkosítva): hőfokok, trend, kint és előrejelzés, kályhatest,
+fokozat, mért W, ablakok, foglalás, a döntés és az oka, a kézi beavatkozások és a vendég-preferenciák.
+A publikus logba csak a döntés szava kerül.
+
+A döntés (a tulajjal egyeztetve, 2026.12.11; a határok a naplóból finomodnak):
+  * A kályha 4-6 óra késéssel fűt, ezért ELŐRE döntünk: a nagy szoba (2) várható hőfoka 3 óra múlva
+    (most + trend, korlátozva) és a célsáv a döntés HATÁSÁNAK idejére (most + 5 óra):
+    este/nappal 21,5-22,5 °C, éjjel (22-06) 20,5-21,5 °C.
+  * KI, ha a várható hőfok a sáv teteje + 0,3 fölött van és a kályhatest legalább 30 °C (van tartalék),
+    vagy a szoba már most a sáv teteje + 0,8 fölött van.
+  * BE (1 kW), ha a várható hőfok a sáv alja alatt van, vagy a kályhatest kiürült (<= 27 °C) és a
+    szoba nincs a sáv teteje fölött.
+  * Kímélés: KI után legalább 3 óra, BE után legalább 4 óra; 24 óra alatt legfeljebb 4 kapcsolási művelet.
+  * Nyitott ablak mellett nem kapcsol BE (takarítás, szellőztetés).
+  * Kézi beavatkozás (a tulaj döntése): ha a kapcsoló állása eltér attól, amit mi hagytunk, azt valaki
+    kézzel állította; legalább 4 óráig nem nyúlunk hozzá, ugyanannál a vendégnél utána is csak akkor,
+    ha a hőfok egyértelműen indokolja (BE-kapcsolás után: csak 23,5 °C fölött KI; KI-kapcsolás után:
+    csak 20 °C alatt BE). A beavatkozás hőfokát vendégenként (foglalásonként) feljegyezzük: tanulunk.
+  * Távozás előtti levezetés (wind-down): ha holnap vagy ma van kijelentkezés (10:00), a kályha
+    lead_h(kint) órával előtte KI-megy, és onnan a kijelentkezésig nem kapcsol BE (csak 19,5 °C alatt).
+  * Üres lakás (friss naptár, nincs bent vendég, és 36 órán belül nincs érkezés): KI (17 °C alatt BE).
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from .alerts import snapshot, temp_of, open_of, watts_of, last_report
+from .bookings import BUDAPEST, calendars_fresh
+from .crypto import password_from_env, read_encrypted_json, write_encrypted_json
+from .supa import SupabaseRest
+from .tuya import TuyaClient
+
+OUT = Path("data/stove_ctl.json.enc")
+GAP_S = 3.5
+CHECKOUT_H, CHECKIN_H = 10, 15
+PREHEAT_H = 36
+MIN_OFF_H, MIN_ON_H = 3.0, 4.0
+MAX_ACTIONS_24H = 4
+OVERRIDE_H = 4.0
+STAGE3_H = 3.0
+WINDOWS = ("7", "8", "9", "10")
+LOG_KEEP = 2000
+
+
+def band(t: datetime) -> tuple[float, float]:
+    """Célsáv a nagy szobára az adott (budapesti) időpontra."""
+    h = t.astimezone(BUDAPEST).hour
+    return (20.5, 21.5) if h >= 22 or h < 6 else (21.5, 22.5)
+
+
+def lead_h(t_out: float | None) -> float:
+    """Hány órával a kijelentkezés előtt menjen KI a kályha (wind-down). Enyhe időben korábban, hidegben
+    később, mert a lakás gyorsabban hűl. Első közelítés (2026.12.11): 6 + 0,25 * kint, 5 és 9 óra között."""
+    t = 3.0 if t_out is None else t_out
+    return max(5.0, min(9.0, 6.0 + 0.25 * t))
+
+
+def trend(points: list[tuple[datetime, float]], now: datetime, hours: float = 3.0) -> float | None:
+    """°C/óra a legkisebb négyzetekkel az utolsó `hours` órából (legalább 2 pont, legalább 1 óra átfogás)."""
+    pts = [(t, v) for t, v in points if now - t <= timedelta(hours=hours) and v is not None]
+    if len(pts) < 2 or (pts[-1][0] - pts[0][0]) < timedelta(minutes=60):
+        return None
+    xs = [(t - pts[0][0]).total_seconds() / 3600 for t, _ in pts]
+    ys = [v for _, v in pts]
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    den = sum((x - mx) ** 2 for x in xs)
+    return None if den == 0 else sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den
+
+
+def stay_info(rows: list[dict], now: datetime) -> dict:
+    """Bent lévő foglalás, kijelentkezés és következő érkezés (budapesti 10:00 / 15:00)."""
+    def at(d: str, h: int) -> datetime:
+        x = date.fromisoformat(d)
+        return datetime(x.year, x.month, x.day, h, tzinfo=BUDAPEST)
+    cur, nxt = None, None
+    for r in sorted(rows, key=lambda r: r["start_date"]):
+        a, b = at(r["start_date"], CHECKIN_H), at(r["end_date"], CHECKOUT_H)
+        if a - timedelta(hours=5) <= now < b:
+            cur = cur or r
+        elif a > now and (nxt is None or a < at(nxt["start_date"], CHECKIN_H)):
+            nxt = r
+    out = {"guest_key": None, "checkout": None, "next_arrival": None}
+    if cur:
+        out["guest_key"] = f"{cur.get('source')}:{cur['start_date']}:{cur['end_date']}"
+        out["checkout"] = at(cur["end_date"], CHECKOUT_H)
+    if nxt:
+        out["next_arrival"] = at(nxt["start_date"], CHECKIN_H)
+    return out
+
+
+def decide(ctx: dict) -> tuple[str, str]:
+    """A döntés tiszta függvényként (tesztelhető). Visszaad: (action, reason); action:
+    'none' | 'on1' | 'off' | 'off3'. ctx kulcsai: now, t2, tr2, t3, stage, s3_on, windows_open,
+    fresh, guest_key, checkout, next_arrival, t_out_min, last_action (dict: kind, at),
+    actions_24h, override (dict: kind 'on'|'off', at, guest_key) vagy None."""
+    now = ctx["now"]
+    t2, tr, t3 = ctx.get("t2"), ctx.get("tr2"), ctx.get("t3")
+    stage = ctx.get("stage") or 0
+    on = stage > 0
+    if t2 is None:
+        return "none", "nincs friss nagyszoba-hőfok, nem döntök"
+    lo, hi = band(now + timedelta(hours=5))
+    pred = t2 + max(-0.4, min(0.4, tr or 0.0)) * 3
+    ov = ctx.get("override")
+    last = ctx.get("last_action") or {}
+    since_last = (now - last["at"]).total_seconds() / 3600 if last.get("at") else 99
+    capped = (ctx.get("actions_24h") or 0) >= MAX_ACTIONS_24H
+
+    # 1. kézi beavatkozás tisztelete
+    if ov and ov.get("guest_key") == ctx.get("guest_key"):
+        age = (now - ov["at"]).total_seconds() / 3600
+        if ov["kind"] == "on":
+            if ctx.get("s3_on") and age >= STAGE3_H and t2 >= lo and not capped:
+                return "off3", f"a vendég 3 fokozatra tette {age:.1f} órája; a 3. fokozat lejjebb (a szoba {t2:.1f} °C)"
+            if age < OVERRIDE_H:
+                return "none", f"a vendég kézzel BE-kapcsolta {age:.1f} órája: 4 óráig nem nyúlok hozzá"
+            if on and t2 < 23.5:
+                return "none", f"a vendég kérte a fűtést; {t2:.1f} °C még nem indokolja a lekapcsolást (23,5 °C fölött igen)"
+        elif ov["kind"] == "off":
+            if age < OVERRIDE_H:
+                return "none", f"a vendég kézzel KI-kapcsolta {age:.1f} órája: 4 óráig nem nyúlok hozzá"
+            if not on and t2 >= 20.0:
+                return "none", f"a vendég nem kért fűtést; {t2:.1f} °C mellett nem kapcsolom vissza (20 °C alatt igen)"
+
+    if capped:
+        return "none", f"24 órán belül már {ctx.get('actions_24h')} kapcsolás volt, kímélem a kapcsolót"
+
+    # 2. üres lakás
+    if ctx.get("fresh") and not ctx.get("guest_key"):
+        na = ctx.get("next_arrival")
+        if na is None or (na - now).total_seconds() / 3600 > PREHEAT_H:
+            if on:
+                return "off", "üres lakás, 36 órán belül nincs érkezés"
+            if t2 < 17.0:
+                return "on1", f"üres lakás, de {t2:.1f} °C: fagyvédő temperálás"
+            return "none", "üres lakás, a kályha KI marad"
+
+    # 3. távozás előtti levezetés
+    co = ctx.get("checkout")
+    if co and now < co:
+        lh = lead_h(ctx.get("t_out_min"))
+        if (co - now).total_seconds() / 3600 <= lh:
+            if on and since_last >= 1:
+                return "off", f"levezetés: kijelentkezés {co.astimezone(BUDAPEST):%H:%M}, {lh:.1f} órával előtte KI (kint min. {ctx.get('t_out_min')})"
+            if not on and t2 < 19.5:
+                return "on1", f"levezetés közben {t2:.1f} °C, túl hideg: BE"
+            return "none", f"levezetés: kijelentkezésig KI marad ({co.astimezone(BUDAPEST):%H:%M})"
+
+    # 4. termosztát előrejelzéssel
+    if on:
+        if last.get("kind") == "on" and since_last < MIN_ON_H:
+            return "none", f"BE {since_last:.1f} órája, legalább {MIN_ON_H:.0f} óráig marad"
+        if (pred >= hi + 0.3 and (t3 is None or t3 >= 30)) or t2 >= hi + 0.8:
+            return "off", f"várható {pred:.1f} °C 3 óra múlva (most {t2:.1f}, trend {tr if tr is None else round(tr, 2)}), sáv {lo}-{hi}, kályha mögött {t3}"
+        return "none", f"BE marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
+    if last.get("kind") == "off" and since_last < MIN_OFF_H:
+        return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
+    if ctx.get("windows_open"):
+        return "none", "nyitott ablak: most nem kapcsolok BE"
+    if pred <= lo or (t3 is not None and t3 <= 27 and t2 <= hi):
+        return "on1", f"várható {pred:.1f} °C 3 óra múlva (most {t2:.1f}), sáv {lo}-{hi}, kályha mögött {t3}"
+    return "none", f"KI marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
+
+
+def main() -> int:
+    mode = (os.environ.get("STOVE_MODE") or "dontes").strip().lower()
+    if mode not in ("dontes", "szaraz"):
+        print("Ismeretlen mód.")
+        return 1
+    if mode == "dontes" and (os.environ.get("STOVE_CONFIRM") or "").strip().upper() != "IGEN":
+        print("Nincs megerősítve (confirm = IGEN kell). Semmi nem történt.")
+        return 1
+    now = datetime.now(timezone.utc)
+    sb, tc, pw = SupabaseRest.from_env(), TuyaClient.from_env(), password_from_env()
+    state = read_encrypted_json(OUT, pw) if OUT.exists() else {}
+    state.setdefault("log", [])
+    state.setdefault("guests", {})
+    entry: dict = {"t": now.isoformat(timespec="seconds"), "mode": mode}
+    try:
+        devs = sb.select("devices", "pink,tuya_device_id,meta")
+        dev = {d["pink"]: d for d in devs}
+        snap = snapshot(devs, sb.select("device_latest", "pink,ts,online,status"))
+
+        def tval(p):
+            d = snap.get(p)
+            if not d or d.get("online") is False:
+                return None
+            t = last_report(d)
+            return None if t is None or now - t > timedelta(hours=3) else temp_of(d["status"], d.get("meta"))
+        hist = sb.select("device_status", "pink,ts,status", pink="in.(2)",
+                         ts=f"gte.{(now - timedelta(hours=4)).isoformat()}", order="ts.asc", limit="500")
+        pts = []
+        for r in hist:
+            v = temp_of(r.get("status") or {}, (dev.get("2") or {}).get("meta"))
+            t = last_report(r)
+            if v is not None and t is not None:
+                pts.append((t, v))
+        t2 = tval("2")
+        if t2 is not None and (not pts or pts[-1][1] != t2):
+            pts.append((now, t2))
+        wx = sb.select("weather_hourly", "ts,temp", ts=f"gte.{(now - timedelta(hours=1)).isoformat()}",
+                       order="ts.asc", limit="24")
+        temps = [w["temp"] for w in wx if w.get("temp") is not None]
+        rows = sb.select("bookings", "source,kind,start_date,end_date",
+                         end_date=f"gte.{(now.astimezone(BUDAPEST).date() - timedelta(days=1)).isoformat()}",
+                         order="start_date.asc", limit="200")
+        stay = stay_info(rows, now)
+        fresh = calendars_fresh(sb, now)
+        # élő kapcsolóállás és mért W a Tuyából (ez a hiteles)
+        pid, xid = (dev.get("P") or {}).get("tuya_device_id"), (dev.get("X5") or {}).get("tuya_device_id")
+        st = {s["code"]: s.get("value") for s in tc.get(f"/v1.0/iot-03/devices/{pid}/status") or []}
+        sw = {c: st.get(c) for c in ("switch_1", "switch_2", "switch_3")}
+        stage = sum(1 for v in sw.values() if v is True)
+        xs = {s["code"]: s.get("value") for s in tc.get(f"/v1.0/iot-03/devices/{xid}/status") or []} if xid else {}
+        w = watts_of(xs, (dev.get("X5") or {}).get("meta")) if xs else None
+        win = {p: open_of((snap.get(p) or {}).get("status") or {}) for p in WINDOWS}
+        # kézi beavatkozás: a mi utolsó beállításunkhoz képest
+        mine = state.get("set")
+        ov = state.get("override")
+        if mine is not None and mine.get("stage") != stage and (not ov or ov.get("stage") != stage):
+            kind = "on" if stage > mine.get("stage", 0) else "off"
+            ov = {"kind": kind, "at": now.isoformat(timespec="seconds"), "stage": stage, "from": mine.get("stage"),
+                  "t2": t2, "guest_key": stay["guest_key"]}
+            state["override"] = ov
+            g = state["guests"].setdefault(stay["guest_key"] or "?", {"on_at": [], "off_at": []})
+            g["on_at" if kind == "on" else "off_at"].append({"t": ov["at"], "t2": t2, "stage": stage})
+            entry["override_detected"] = ov
+        if ov and ov.get("guest_key") != stay["guest_key"]:
+            state.pop("override", None)
+            ov = None
+        last = state.get("last_action")
+        acts = [e for e in state["log"] if e.get("action") not in (None, "none") and e.get("done")
+                and now - datetime.fromisoformat(e["t"]) < timedelta(hours=24)]
+        ctx = {"now": now, "t2": t2, "tr2": trend(pts, now), "t3": tval("3"), "t1": tval("1"), "t4": tval("4"),
+               "stage": stage, "s3_on": sw.get("switch_3") is True, "w": w,
+               "windows_open": any(v is True for v in win.values()), "fresh": fresh,
+               "guest_key": stay["guest_key"], "checkout": stay["checkout"], "next_arrival": stay["next_arrival"],
+               "t_out_now": temps[0] if temps else None,
+               "t_out_min": min(temps[:12]) if temps else None,
+               "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"])} if last else None,
+               "actions_24h": len(acts),
+               "override": dict(ov, at=datetime.fromisoformat(ov["at"])) if ov else None}
+        action, reason = decide(ctx)
+        entry.update({k: (v.isoformat(timespec="seconds") if isinstance(v, datetime) else v)
+                      for k, v in ctx.items() if k not in ("now", "last_action", "override")})
+        entry.update({"switches": sw, "windows": win, "action": action, "reason": reason, "done": False})
+        if mode == "dontes" and action != "none":
+            codes = {"on1": [("switch_1", True)], "off3": [("switch_3", False)],
+                     "off": [(c, False) for c in ("switch_3", "switch_2", "switch_1") if sw.get(c) is True]}[action]
+            for i, (c, v) in enumerate(codes):
+                if i:
+                    time.sleep(GAP_S)
+                tc.request("POST", f"/v1.0/iot-03/devices/{pid}/commands", body={"commands": [{"code": c, "value": v}]})
+            time.sleep(5)
+            st2 = {s["code"]: s.get("value") for s in tc.get(f"/v1.0/iot-03/devices/{pid}/status") or []}
+            stage2 = sum(1 for c in ("switch_1", "switch_2", "switch_3") if st2.get(c) is True)
+            entry.update({"done": True, "stage_after": stage2})
+            kind = "on" if action == "on1" else "off"
+            state["last_action"] = {"kind": kind, "at": now.isoformat(timespec="seconds")}
+            state["set"] = {"stage": stage2, "at": now.isoformat(timespec="seconds")}
+            state.pop("override", None) if action != "off3" else None
+        elif mine is None:
+            state["set"] = {"stage": stage, "at": now.isoformat(timespec="seconds")}
+    except Exception as e:  # noqa: BLE001
+        entry.update({"error": type(e).__name__, "code": getattr(e, "code", None),
+                      "msg": str(getattr(e, "msg", e))[:200], "action": entry.get("action", "none")})
+    state["log"] = (state["log"] + [entry])[-LOG_KEEP:]
+    write_encrypted_json(OUT, state, pw)
+    print(f"Kályha-szabályzó ({mode}): {entry.get('action', 'none')}" + (" · HIBA" if entry.get("error") else ""))
+    return 1 if entry.get("error") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
