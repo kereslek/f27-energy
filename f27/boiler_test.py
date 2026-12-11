@@ -32,6 +32,8 @@ a bojler kapcsolása után is; de ha a következő érkezés PREHEAT_H órán be
          kéne kapcsolni"): csak ha mindkét naptár friss és a következő érkezés PREHEAT_H órán belül van;
          legfeljebb STOVE_MAX (2) fokozat, egyenként (1, majd 2), 3,5 mp-re; a 3. fokozatot SOHA
          (a LUXION tartós 13 A-es terhelése a 9. fejezet szerint tűzveszélyes, kontaktor még nincs).
+  kalyha_ki = a kályha BE álló fokozatait KI-kapcsolja a naptártól függetlenül (a tulaj kifejezett kérése,
+         2026.12.11: túl meleg a nagy szoba, vendég bent); egyenként (3, 2, 1), 3,5 mp-re; a bojlerhez nem nyúl.
 A publikus logba foglalási dátum nem kerül, csak a döntés (kapcsol / nem kapcsol).
 """
 
@@ -138,8 +140,8 @@ def calendar_mode(action: str) -> int:
         log["original"] = s
         ok = s["online"] is not False and s["switch"] is not None
         step("2. Bojler állapota", ok)
-        if action == "kalyha_be":
-            decision = "nem kapcsol (kályha-előfűtés mód, a bojlerhez nem nyúl)"
+        if action in ("kalyha_be", "kalyha_ki"):
+            decision = "nem kapcsol (kályha mód, a bojlerhez nem nyúl)"
         elif not ok:
             decision = "nem kapcsol (offline vagy nincs kapcsoló-adat)"
         elif action == "ki":
@@ -221,9 +223,9 @@ def calendar_mode(action: str) -> int:
                         log["stove_w"] = w
                         log["stove_heating"] = w is not None and w >= 900 * n - 300
                     log["stove_decision"] = f"BEKAPCSOLVA ({n} fokozat, {n} kW)"
-            elif soon:
+            elif action != "kalyha_ki" and soon:
                 log["stove_decision"] = "nem kapcsol (érkezés 36 órán belül: előfűtés)"
-            elif not empty:
+            elif action != "kalyha_ki" and not empty:
                 log["stove_decision"] = "nem kapcsol (ma éjjelre esemény van, vagy a naptár nem friss)"
             elif k["online"] is False or not k["on"]:
                 log["stove_decision"] = "nem kapcsol (offline vagy nincs kapcsoló-adat)"
@@ -275,7 +277,7 @@ def main() -> int:
     if (os.environ.get("BOILER_TEST_CONFIRM") or "").strip().upper() != "IGEN":
         print("Nincs megerősítve (confirm = IGEN kell). Semmi nem történt.")
         return 1
-    if action in ("ki", "auto", "kalyha_be"):
+    if action in ("ki", "auto", "kalyha_be", "kalyha_ki"):
         return calendar_mode(action)
     keep_on = action == "be"
     t0 = time.time()

@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "teszt = be, igazolás, vissza KI-re; be = éles bekapcsolás, BE marad; ki = bojler és kályha KI, ha ma éjjel nincs foglalás; auto = bojler BE, ha ma éjjel van foglalás (üres éjjel a kályha KI); kalyha_be = előfűtés 1 vagy 2 kW (stages), ha 36 órán belül érkezés; terv = csak olvas"
+        description: "teszt = be, igazolás, vissza KI-re; be = éles bekapcsolás, BE marad; ki = bojler és kályha KI, ha ma éjjel nincs foglalás; auto = bojler BE, ha ma éjjel van foglalás (üres éjjel a kályha KI); kalyha_be = előfűtés 1 vagy 2 kW (stages), ha 36 órán belül érkezés; kalyha_ki = a kályha KI a naptártól függetlenül; terv = csak olvas"
         required: true
         default: teszt
         type: choice
-        options: [teszt, be, ki, auto, terv, kalyha_be]
+        options: [teszt, be, ki, auto, terv, kalyha_be, kalyha_ki]
       stages:
         description: "kalyha_be: hány fokozat (1 = 1 kW, 2 = 2 kW; a 3. soha)"
         required: false

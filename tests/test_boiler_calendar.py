@@ -173,3 +173,17 @@ def test_preheat_one_stage_only(monkeypatch, tmp_path):
     run(monkeypatch, tmp_path, "kalyha_be", LEFT, False, now=D8_2030, stove=OFF)
     assert [(d, c, v) for _, d, c, v in run.tc.log] == [("p", "switch_1", True)]
     assert run.tc.stove["switch_2"] is False and run.tc.stove["switch_3"] is False
+
+
+def test_stove_off_with_guest_inside(monkeypatch, tmp_path):
+    rc, cmds = run(monkeypatch, tmp_path, "kalyha_ki", SAME_DAY, True, stove=(True, True, False))
+    log = run.tc.log
+    assert rc == 0 and cmds == []                                    # a bojlerhez nem nyúl
+    assert [(d, c, v) for _, d, c, v in log] == [("p", "switch_2", False), ("p", "switch_1", False)]
+    assert log[1][0] - log[0][0] >= 3
+    assert not any(v for v in run.tc.stove.values())
+
+
+def test_stove_off_never_switches_on(monkeypatch, tmp_path):
+    run(monkeypatch, tmp_path, "kalyha_ki", SAME_DAY, False, stove=OFF)
+    assert run.tc.log == []
