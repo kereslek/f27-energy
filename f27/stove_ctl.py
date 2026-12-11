@@ -152,6 +152,10 @@ def decide(ctx: dict) -> tuple[str, str]:
     co = ctx.get("checkout")
     if co and now < co:
         lh = lead_h(ctx.get("t_out_min"))
+        na = ctx.get("next_arrival")
+        if na is not None and (na - co).total_seconds() / 3600 <= 8:
+            # vendégcsere ugyanaznap: rövid levezetés (3 óra), hogy az új vendég ne hideg lakásba érkezzen
+            lh = min(lh, 3.0)
         # a következő ellenőrzésig hátralévő idő felét is beszámítjuk, hogy ne késsünk le a levezetésről
         if (co - now).total_seconds() / 3600 <= lh + ctx.get("check_gap_h", 4.0) / 2:
             if on and since_last >= 1:

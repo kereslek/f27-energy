@@ -99,3 +99,13 @@ def test_trend_and_stay():
     assert s["guest_key"] == "booking:2026-12-11:2026-12-13"
     assert s["checkout"] == datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)
     assert s["next_arrival"] == datetime(2026, 12, 13, 15, tzinfo=BUDAPEST)
+
+
+def test_short_wind_down_on_same_day_turnover():
+    co = datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)
+    na = datetime(2026, 12, 13, 15, tzinfo=BUDAPEST)
+    assert decide(ctx(now=co - timedelta(hours=7), checkout=co, next_arrival=na, t2=21.3))[0] == "none"
+    assert decide(ctx(now=co - timedelta(hours=4), checkout=co, next_arrival=na, t2=21.8))[0] == "off"
+    after = co + timedelta(hours=4)        # a takarítás után, ablakok csukva: a termosztát újra dönthet
+    assert decide(ctx(now=after, checkout=None, next_arrival=na, guest_key="airbnb:2026-12-13:2026-12-17",
+                      stage=0, t2=20.4, tr2=-0.2, t3=24))[0] == "on1"
