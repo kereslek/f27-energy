@@ -1,0 +1,46 @@
+name: Hosszú bemutató link (kézi)
+
+# Kézzel indítható. Egy csak olvasó, egy eszközhöz kötött bemutató linket vesz fel, amely az első
+# megnyitástól N napig él (a tulaj kérése, 2026.12.11). A tokent a kérő helyben generálja, ide csak a
+# SHA-256 lenyomata jön: a token nem kerül a logba, a repóba és az adatbázisba. A log: OK / HIBA.
+
+on:
+  workflow_dispatch:
+    inputs:
+      token_hash:
+        description: "A token SHA-256 lenyomata (64 hexa jegy)"
+        required: true
+      days:
+        description: "Hány napig éljen az első megnyitástól (1-30)"
+        default: "7"
+      note:
+        description: "Megjegyzés a tulaj listájához (pl. vezetéknév nélkül: Airbnb-menedzser)"
+        default: ""
+      target:
+        description: "Melyik projekt"
+        type: choice
+        options: [f27, o2b]
+        default: f27
+
+permissions:
+  contents: read
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Függőségek
+        run: pip install -r requirements.txt
+      - name: Link felvétele
+        env:
+          SHARE_HASH: ${{ inputs.token_hash }}
+          SHARE_DAYS: ${{ inputs.days }}
+          SHARE_NOTE: ${{ inputs.note }}
+          SUPABASE_URL: ${{ inputs.target == 'o2b' && (vars.O2B_SUPABASE_URL || secrets.O2B_SUPABASE_URL) || vars.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ inputs.target == 'o2b' && secrets.O2B_SUPABASE_SECRET_KEY || secrets.SUPABASE_SECRET_KEY }}
+        run: python -m f27.share_link

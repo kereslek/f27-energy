@@ -23,6 +23,14 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function mmss(ms) { var s = Math.max(0, Math.ceil(ms / 1000)); return pad(Math.floor(s / 60)) + ':' + pad(s % 60); }
+  // hátralévő idő: 59:59-ig perc:mp, fölötte óra és perc, egy nap fölött nap és óra
+  function left2(ms) {
+    var m = Math.max(0, Math.floor(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    if (ms < 3600000) return mmss(ms);
+    return d >= 1 ? d + ' nap ' + (h % 24) + ' ó' : h + ' ó ' + pad(m % 60) + ' p';
+  }
+  function durLabel(s) { s = +s || 3599; return s >= 86400 && s % 86400 === 0 ? (s / 86400) + ' nap' : s >= 3600 && s % 3600 === 0 ? (s / 3600) + ' óra' : mmss(s * 1000); }
+  var LONG_S = 7200;   // ennél hosszabb link a fül bezárása után is megmarad az eszközön (localStorage)
   function hm(iso) {
     var d = new Date(iso); if (isNaN(d)) return '';
     var t = d.toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Budapest' });
@@ -81,18 +89,24 @@
     var sk = 'f27-share:' + (key || location.pathname);
     var m = /(?:^#|[#&])s=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash || '');
     var t = m ? m[1] : null;
-    try { if (t) sessionStorage.setItem(sk, t); else t = sessionStorage.getItem(sk); } catch (e) { /* privát mód: csak a cím */ }
+    try { if (t) sessionStorage.setItem(sk, t); else t = sessionStorage.getItem(sk) || localStorage.getItem(sk); } catch (e) { /* privát mód: csak a cím */ }
     // a token ne maradjon a címsorban, a böngésző előzményében és egy továbbküldött címben
     if (m) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* nem baj */ } }
     return t && TOKEN_RE.test(t) ? t : null;
   }
   function sessKey(key) { return 'f27-share-sess:' + (key || location.pathname); }
-  function forget(key) { try { sessionStorage.removeItem('f27-share:' + (key || location.pathname)); sessionStorage.removeItem(sessKey(key)); } catch (e) { /* nem baj */ } }
+  function forget(key) {
+    [sessionStorage, localStorage].forEach(function (st) { try { st.removeItem('f27-share:' + (key || location.pathname)); st.removeItem(sessKey(key)); } catch (e) { /* nem baj */ } });
+  }
+  // hosszú link: a token és a munkamenet-titok ezen az eszközön tartósan megmarad (7 napos link)
+  function keepLong(key, hs) {
+    try { if (hs.token) localStorage.setItem('f27-share:' + (key || location.pathname), hs.token); if (hs.sess) localStorage.setItem(sessKey(key), hs.sess); } catch (e) { /* nem baj */ }
+  }
   // Munkamenet nélküli kliens. A fejléceket (x-share-token, indítás után az x-share-session) egy saját
   // fetch teszi minden kérésre, mert a munkamenet-titok csak a "Nézzük!" gomb után születik meg.
   function shareClient(cfg, token, key) {
     var hs = { token: token, sess: null };
-    try { hs.sess = sessionStorage.getItem(sessKey(key)); } catch (e) { /* nincs tároló */ }
+    try { hs.sess = sessionStorage.getItem(sessKey(key)) || localStorage.getItem(sessKey(key)); } catch (e) { /* nincs tároló */ }
     var c = root.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'f27-share-' + Math.random().toString(36).slice(2) },
       global: {
@@ -110,13 +124,14 @@
   }
 
   function startShare(o) {
-    var site = o.site || 'a lakás', key = o.key, ended = false, off = 0, exp = 0, bar = null, timer = 0, ping = 0, hs = o.sb.__share || {};
+    var site = o.site || 'a lakás', key = o.key, ended = false, off = 0, exp = 0, bar = null, timer = 0, ping = 0, hs = o.sb.__share || {}, dur = 3599;
+    function isLong() { return dur > LONG_S; }
     function end(reason) {
       if (ended) return; ended = true;
       clearInterval(timer); clearInterval(ping);
       // a néző kilépése lezárja a linket (az indító eszközről); a tárolt tokent mindenképp elfelejtjük
       forget(key);
-      if (reason === 'left' && hs.sess) o.sb.rpc('share_close').then(function () { hs.sess = null; }, function () { hs.sess = null; });
+      if (reason === 'left' && hs.sess && !isLong()) o.sb.rpc('share_close').then(function () { hs.sess = null; }, function () { hs.sess = null; });
       else hs.sess = null;
       if (bar) bar.remove();
       [].forEach.call(document.querySelectorAll('.f27a-ov'), function (x) { x.remove(); });
@@ -124,7 +139,7 @@
         reason === 'left' ? 'Kiléptél, a link lezárult.' :
         reason === 'taken' ? 'Ezt a bemutatót már elindították egy másik eszközön. Egy link csak egy eszközön működik.' :
         reason === 'invalid' ? 'Ez a link érvénytelen. Lehet, hogy elírás van benne, vagy már nem él.' :
-        'Lejárt az 59 perc 59 másodperc, a hozzáférés megszűnt.';
+        (isLong() ? 'Lejárt a ' + durLabel(dur).replace(/nap$/, 'napos').replace(/óra$/, 'órás') + ' hozzáférés.' : 'Lejárt az 59 perc 59 másodperc, a hozzáférés megszűnt.');
       var dead = overlay('<button class="f27a-x" type="button" aria-label="Bezárás">✕</button><div class="f27a-end"><div class="e" aria-hidden="true">⏰</div><h2>Vége a bemutatónak</h2><p>' + esc(txt) + '</p>' +
         '<p class="f27a-note">Köszönjük, hogy benéztél ' + esc(site) + ' életébe! Ha még kíváncsi vagy, kérj új linket.</p></div>', 'f27a-dead');
       // ez is bezárható (az élő adat már nem látszik alatta, csak a bemutató térkép)
@@ -138,9 +153,9 @@
       var l = left();
       if (l <= 0) { end('expired'); return; }
       if (bar) {
-        bar.querySelector('.t').textContent = mmss(l);
-        bar.querySelector('i').style.width = (100 * l / 3599000).toFixed(2) + '%';
-        bar.classList.toggle('low', l < 5 * 60000);
+        bar.querySelector('.t').textContent = left2(l);
+        bar.querySelector('i').style.width = Math.min(100, 100 * l / (dur * 1000)).toFixed(2) + '%';
+        bar.classList.toggle('low', l < (isLong() ? 3600000 : 5 * 60000));
       }
     }
     function place(el) {
@@ -151,11 +166,14 @@
       css();
       bar = document.createElement('div'); bar.id = 'f27a-bar'; place(bar); bar.setAttribute('role', 'timer'); bar.setAttribute('aria-live', 'off');
       bar.innerHTML = '<span aria-hidden="true">👀</span><span class="lbl">BEMUTATÓ</span><span class="t">--:--</span>' +
-        '<span class="txt">csak nézelődés, kapcsolni nem lehet</span><button type="button">Kilépés</button><i></i>';
-      bar.querySelector('button').addEventListener('click', function () { end('left'); });
+        '<span class="txt">csak nézelődés, kapcsolni nem lehet</span><button type="button">' + (isLong() ? 'Elrejt' : 'Kilépés') + '</button><i></i>';
+      // hosszú linknél a gomb csak elrejti a sávot (a link él tovább), rövidnél lezárja a linket
+      bar.querySelector('button').addEventListener('click', function () { if (isLong()) { bar.remove(); bar = null; } else end('left'); });
       document.body.appendChild(bar);
     }
     function run(d) {
+      if (d.duration_s) dur = +d.duration_s;
+      if (isLong()) keepLong(key, hs);
       off = Date.parse(d.now) - Date.now(); exp = Date.parse(d.expires_at);
       showBar(); tick();
       timer = setInterval(tick, 1000);
@@ -168,14 +186,15 @@
     // 1. állapot (nem indít). 2. ha még nem indult: üdvözlő, az időt a "Nézzük!" gomb indítja.
     o.sb.rpc('share_open', { p_ping: true }).then(function (res) {
       var d = res && res.data;
+      if (d && d.duration_s) dur = +d.duration_s;
       if (res.error || !d || !d.ok) { end(d && d.reason ? d.reason : 'invalid'); return; }
       if (!d.pending) { run(d); return; }
       function welcome() {
         var ov = overlay('<button class="f27a-x" type="button" aria-label="Bezárás (még nem indul az idő)">✕</button><div class="f27a-hi"><h2>Szia! Körbenézel ' + esc(site) + '-ben?</h2>' +
-          '<p>Ez egy <b>ideiglenes bemutató link</b>. Ha elindítod, ennyi időd lesz:</p><div class="f27a-big">59:59</div>' +
+          '<p>Ez egy <b>ideiglenes bemutató link</b>. Ha elindítod, ennyi időd lesz:</p><div class="f27a-big">' + esc(durLabel(dur)) + '</div>' +
           '<ul><li>Élőben látod, mi történik: hőmérséklet, fogyasztás, ajtók, ablakok' + (o.calendar ? ', a foglalási naptár' : '') + '.</li>' +
           '<li>Csak nézni tudsz: semmit nem kapcsolsz és nem állítasz át.</li>' +
-          '<li>A link csak ezen az eszközön működik, és a visszaszámláló végén magától lejár.</li></ul>' +
+          '<li>A link csak ezen az eszközön működik' + (isLong() ? ' (érdemes mindig ugyanabban a böngészőben megnyitni)' : '') + ', és a visszaszámláló végén magától lejár.</li></ul>' +
           '<button class="f27a-btn" type="button">Nézzük! (indul az idő)</button><div class="f27a-err"></div></div>');
         var btn = ov.querySelector('.f27a-btn');
         btn.focus();
@@ -198,7 +217,7 @@
       function laterBtn() {
         css();
         var lb = document.createElement('div'); lb.id = 'f27a-bar'; place(lb);
-        lb.innerHTML = '<span aria-hidden="true">👀</span><span class="txt">Bemutató: még nem indult el</span><button type="button">Indítás (59:59)</button>';
+        lb.innerHTML = '<span aria-hidden="true">👀</span><span class="txt">Bemutató: még nem indult el</span><button type="button">Indítás (' + esc(durLabel(dur)) + ')</button>';
         lb.querySelector('button').addEventListener('click', function () { lb.remove(); welcome(); });
         document.body.appendChild(lb);
       }
@@ -258,15 +277,16 @@
     // -- bemutató link
     function shareTab() {
       body.innerHTML = '<p>Ideiglenes link külsősöknek (barátok, rokonok): <b>csak nézni</b> tudnak, kapcsolni semmit.</p>' +
-        '<ul class="f27a-note"><li>Az első megnyitástól <b>59:59</b>-ig él, utána magától lejár.</li><li>Ha 24 órán belül nem nyitják meg, akkor is lejár.</li>' +
+        '<ul class="f27a-note"><li>Az első megnyitástól a választott ideig él (alapból <b>59:59</b>), utána magától lejár.</li><li>Ha nem nyitják meg időben (24 óra, hosszú linknél a választott idő), akkor is lejár.</li><li>Csak egy eszközön működik: az elsőn, amelyiken elindították.</li>' +
         '<li>Bármikor visszavonhatod. A címet nem tároljuk: csak most látod.</li></ul>' +
         '<label class="f27a-f"><span>KINEK? (nem kötelező, csak neked)</span><input id="f27a-note" maxlength="60" placeholder="pl. Péter, Kati néni"></label>' +
-        '<button class="f27a-btn" type="button" id="f27a-mk">Új bemutató link (59:59)</button><div class="f27a-err" id="f27a-e1"></div>' +
+        '<label class="f27a-f"><span>MEDDIG ÉLJEN?</span><select id="f27a-dur"><option value="">59:59 (bemutató)</option><option value="24">1 nap</option><option value="168">7 nap (pl. menedzser, takarító)</option></select></label>' +
+        '<button class="f27a-btn" type="button" id="f27a-mk">Új bemutató link</button><div class="f27a-err" id="f27a-e1"></div>' +
         '<div id="f27a-new"></div><h3 style="margin:14px 0 4px;font:400 18px \'Quest Display,Lilita One\',sans-serif">Az elmúlt 7 nap linkjei</h3><ul class="f27a-list" id="f27a-links"><li class="s">Betöltés…</li></ul>';
       body.querySelector('#f27a-mk').addEventListener('click', function () {
-        var btn = this, note = body.querySelector('#f27a-note').value;
+        var btn = this, note = body.querySelector('#f27a-note').value, hrs = +(body.querySelector('#f27a-dur').value || 0);
         btn.disabled = true; body.querySelector('#f27a-e1').textContent = '';
-        o.sb.rpc('share_create', { p_note: note || null }).then(function (r) {
+        o.sb.rpc('share_create', hrs ? { p_note: note || null, p_hours: hrs } : { p_note: note || null }).then(function (r) {
           btn.disabled = false;
           if (r.error || !r.data || !r.data.token) {
             var m = r.error && r.error.message || '';
@@ -281,7 +301,7 @@
             '<div class="f27a-note">Ha ' + hm(r.data.open_by) + '-ig nem nyitják meg, lejár.</div></div>';
           nb.querySelector('[data-a="copy"]').addEventListener('click', function () { copy(url, this); });
           var sh = nb.querySelector('[data-a="share"]');
-          if (sh) sh.addEventListener('click', function () { navigator.share({ title: o.site + ' bemutató', text: 'Nézz be ' + o.site + '-be! A link az első megnyitástól 59:59-ig él.', url: url }).catch(function () {}); });
+          if (sh) sh.addEventListener('click', function () { navigator.share({ title: o.site + ' bemutató', text: 'Nézz be ' + o.site + '-be! A link az első megnyitástól ' + (hrs ? durLabel(hrs * 3600) + 'ig' : '59:59-ig') + ' él, csak egy eszközön.', url: url }).catch(function () {}); });
           nb.querySelector('input').select();
           body.querySelector('#f27a-note').value = '';
           loadLinks();
@@ -303,7 +323,7 @@
         var st, cls = 'off', live = false;
         if (l.revoked_at) st = 'visszavonva ' + hm(l.revoked_at);
         else if (l.expires_at && Date.parse(l.expires_at) <= now) st = 'lejárt ' + hm(l.expires_at);
-        else if (l.expires_at) { st = 'FUT · ' + mmss(Date.parse(l.expires_at) - now) + ' van hátra'; cls = 'live'; live = true; }
+        else if (l.expires_at) { st = 'FUT · ' + left2(Date.parse(l.expires_at) - now) + ' van hátra'; cls = 'live'; live = true; }
         else if (Date.parse(l.open_by) <= now) st = 'nem nyitották meg, lejárt';
         else { st = 'még nem nyitották meg · ' + hm(l.open_by) + '-ig nyitható'; cls = ''; live = true; }
         return '<li><div class="h"><b>' + esc(l.note || 'Névtelen link') + '</b><span class="f27a-badge ' + cls + '">' + esc(st) + '</span></div>' +
