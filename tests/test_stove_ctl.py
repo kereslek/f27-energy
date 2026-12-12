@@ -109,3 +109,27 @@ def test_short_wind_down_on_same_day_turnover():
     after = co + timedelta(hours=4)        # a takarítás után, ablakok csukva: a termosztát újra dönthet
     assert decide(ctx(now=after, checkout=None, next_arrival=na, guest_key="airbnb:2026-12-13:2026-12-17",
                       stage=0, t2=20.4, tr2=-0.2, t3=24))[0] == "on1"
+
+
+def test_series_fills_quiet_sensor():
+    from f27.stove_ctl import series
+    # csak a mostani érték és egy 5 órával korábbi: a trend mégis számolható
+    pts = series([], 21.6, T0, 21.1)
+    assert trend(pts, T0) is not None and trend(pts, T0) < 0
+    # egy köztes jelentéssel
+    pts = series([(T0 - timedelta(hours=1), 21.3)], 21.5, T0, 21.1)
+    assert len(pts) == 3 and trend(pts, T0) < 0
+    # nincs friss érték: nem talál ki pontot
+    assert series([], None, T0, None) == []
+
+
+def test_merge_stays_keeps_first_arrival():
+    from f27.stove_ctl import merge_stays
+    known = {}
+    merge_stays([{"source": "booking", "start_date": "2026-12-11", "end_date": "2026-12-13"}], known)
+    rows = merge_stays([{"source": "booking", "start_date": "2026-12-12", "end_date": "2026-12-13"}], known)
+    assert rows[0]["start_date"] == "2026-12-11"
+    now = datetime(2026, 12, 12, 6, 53, tzinfo=BUDAPEST)
+    s = stay_info(rows, now)
+    assert s["guest_key"] == "booking:2026-12-11:2026-12-13"
+    assert s["checkout"] == datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)

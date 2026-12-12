@@ -80,6 +80,34 @@ def trend(points: list[tuple[datetime, float]], now: datetime, hours: float = 3.
     return None if den == 0 else sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den
 
 
+def series(hist: list[tuple[datetime, float]], anchor: float | None, now: datetime,
+           t2: float | None, hours: float = 3.0) -> list[tuple[datetime, float]]:
+    """Mérési pontok a trendhez. A hőmérő csak változáskor jelent, ezért egy nyugodt órában alig van
+    sor: az ablak elejére a korábbi utolsó érték kerül (azóta az volt), a végére a mostani érték."""
+    pts = sorted(hist)
+    start = now - timedelta(hours=hours)
+    if anchor is not None and (not pts or pts[0][0] > start):
+        pts.insert(0, (start, anchor))
+    if t2 is not None and (not pts or now - pts[-1][0] > timedelta(minutes=1)):
+        pts.append((now, t2))
+    return pts
+
+
+def merge_stays(rows: list[dict], known: dict) -> list[dict]:
+    """A Booking-export a már letöltött éjszakákat elhagyja (az érkezés napja előre csúszik). A forrás és a
+    távozás napja szerint a valaha látott legkorábbi érkezést tartjuk meg, így a bent lévő vendég azonos marad."""
+    out = []
+    for r in rows:
+        k = f"{r.get('source')}:{r['end_date']}"
+        first = known.get(k)
+        if first and first < r["start_date"]:
+            r = dict(r, start_date=first)
+        else:
+            known[k] = r["start_date"]
+        out.append(r)
+    return out
+
+
 def stay_info(rows: list[dict], now: datetime) -> dict:
     """Bent lévő foglalás, kijelentkezés és következő érkezés (budapesti 10:00 / 15:00)."""
     def at(d: str, h: int) -> datetime:
@@ -207,21 +235,39 @@ def main() -> int:
             return None if t is None or now - t > timedelta(hours=3) else temp_of(d["status"], d.get("meta"))
         hist = sb.select("device_status", "pink,ts,status", pink="in.(2)",
                          ts=f"gte.{(now - timedelta(hours=4)).isoformat()}", order="ts.asc", limit="500")
-        pts = []
+        meta2 = (dev.get("2") or {}).get("meta")
+        hpts = []
         for r in hist:
-            v = temp_of(r.get("status") or {}, (dev.get("2") or {}).get("meta"))
+            v = temp_of(r.get("status") or {}, meta2)
             t = last_report(r)
-            if v is not None and t is not None:
-                pts.append((t, v))
+            if v is not None and t is not None and now - t <= timedelta(hours=3):
+                hpts.append((t, v))
+        prev = sb.select("device_status", "pink,ts,status", pink="eq.2",
+                         ts=f"lt.{(now - timedelta(hours=3)).isoformat()}", order="ts.desc", limit="1")
+        anchor = temp_of(prev[0].get("status") or {}, meta2) if prev else None
+        if hist and anchor is None:
+            older = [temp_of(r.get("status") or {}, meta2) for r in hist
+                     if (last_report(r) or now) < now - timedelta(hours=3)]
+            older = [v for v in older if v is not None]
+            anchor = older[-1] if older else None
         t2 = tval("2")
-        if t2 is not None and (not pts or pts[-1][1] != t2):
-            pts.append((now, t2))
+        pts = series(hpts, anchor, now, t2)
         wx = sb.select("weather_hourly", "ts,temp", ts=f"gte.{(now - timedelta(hours=1)).isoformat()}",
                        order="ts.asc", limit="24")
         temps = [w["temp"] for w in wx if w.get("temp") is not None]
         rows = sb.select("bookings", "source,kind,start_date,end_date",
                          end_date=f"gte.{(now.astimezone(BUDAPEST).date() - timedelta(days=1)).isoformat()}",
                          order="start_date.asc", limit="200")
+        known = state.setdefault("stays", {})
+        if not known:                      # első futás: a korábbi naplóból (vendég-kulcsok)
+            for e in state.get("log", []):
+                gk = (e.get("guest_key") or "").split(":")
+                if len(gk) == 3 and (f"{gk[0]}:{gk[2]}" not in known or gk[1] < known[f"{gk[0]}:{gk[2]}"]):
+                    known[f"{gk[0]}:{gk[2]}"] = gk[1]
+        rows = merge_stays(rows, known)
+        cut = (now.astimezone(BUDAPEST).date() - timedelta(days=14)).isoformat()
+        for k in [k for k in known if k.split(":")[-1] < cut]:
+            known.pop(k)
         stay = stay_info(rows, now)
         fresh = calendars_fresh(sb, now)
         # élő kapcsolóállás és mért W a Tuyából (ez a hiteles)
