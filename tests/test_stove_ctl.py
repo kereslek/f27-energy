@@ -144,7 +144,11 @@ def test_down_from_stage2_at_night():
     # még hűvös: marad 2-esen
     a, _ = decide(ctx(now=night, stage=2, t2=20.6, tr2=0.0, last_action=last, checkout=None, guest_key="g"))
     assert a == "none"
-    # 4 órán belül nem nyúl hozzá
+    # 1 óra után már visszaveheti 1-esre (óránkénti ellenőrzés)
     a, _ = decide(ctx(now=night, stage=2, t2=21.3, tr2=0.0, checkout=None, guest_key="g",
                       last_action={"kind": "on", "at": night - timedelta(hours=2)}))
+    assert a == "down"
+    # 1 órán belül nem
+    a, _ = decide(ctx(now=night, stage=2, t2=21.3, tr2=0.0, checkout=None, guest_key="g",
+                      last_action={"kind": "on", "at": night - timedelta(minutes=30)}))
     assert a == "none"

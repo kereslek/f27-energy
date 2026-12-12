@@ -194,12 +194,13 @@ def decide(ctx: dict) -> tuple[str, str]:
 
     # 4. termosztát előrejelzéssel
     if on:
+        # 2-3 fokozatról vissza 1-esre: nem teljes lekapcsolás, ezért már 1 óra után (óránkénti ellenőrzésnél)
+        if stage >= 2 and since_last >= 1 and not ctx.get("s3_on") and (pred >= (lo + hi) / 2 or t2 >= lo + 0.3):
+            return "down", f"{stage} fokozat: várható {pred:.1f} °C (most {t2:.1f}), sáv {lo}-{hi}: vissza 1-esre"
         if last.get("kind") == "on" and since_last < MIN_ON_H:
             return "none", f"BE {since_last:.1f} órája, legalább {MIN_ON_H:.0f} óráig marad"
         if (pred >= hi + 0.3 and (t3 is None or t3 >= 30)) or t2 >= hi + 0.8:
             return "off", f"várható {pred:.1f} °C 3 óra múlva (most {t2:.1f}, trend {tr if tr is None else round(tr, 2)}), sáv {lo}-{hi}, kályha mögött {t3}"
-        if stage >= 2 and (pred >= (lo + hi) / 2 or t2 >= lo + 0.3):
-            return "down", f"{stage} fokozat: várható {pred:.1f} °C (most {t2:.1f}), sáv {lo}-{hi}: vissza 1-esre"
         return "none", f"BE marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
     if last.get("kind") == "off" and since_last < MIN_OFF_H:
         return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
