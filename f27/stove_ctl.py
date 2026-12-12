@@ -93,6 +93,19 @@ def series(hist: list[tuple[datetime, float]], anchor: float | None, now: dateti
     return pts
 
 
+def keep_started(rows: list[dict], known: dict, today: str) -> list[dict]:
+    """A kijelentkezés napján a Booking-export már egyáltalán nem mutatja a foglalást (nincs benne
+    éjszaka). A már megkezdett, megjegyzett foglalást ezért a távozás napjáig bent tartjuk. Csak a
+    megkezdettet: a még meg nem kezdett, lemondott foglalás nem jön vissza."""
+    have = {f"{r.get('source')}:{r['end_date']}" for r in rows}
+    out = list(rows)
+    for k, start in known.items():
+        src, end = k.rsplit(":", 1)
+        if k not in have and start < today <= end:
+            out.append({"source": src, "kind": "kept", "start_date": start, "end_date": end})
+    return out
+
+
 def merge_stays(rows: list[dict], known: dict) -> list[dict]:
     """A Booking-export a már letöltött éjszakákat elhagyja (az érkezés napja előre csúszik). A forrás és a
     távozás napja szerint a valaha látott legkorábbi érkezést tartjuk meg, így a bent lévő vendég azonos marad."""
@@ -268,6 +281,7 @@ def main() -> int:
                 if len(gk) == 3 and (f"{gk[0]}:{gk[2]}" not in known or gk[1] < known[f"{gk[0]}:{gk[2]}"]):
                     known[f"{gk[0]}:{gk[2]}"] = gk[1]
         rows = merge_stays(rows, known)
+        rows = keep_started(rows, known, now.astimezone(BUDAPEST).date().isoformat())
         cut = (now.astimezone(BUDAPEST).date() - timedelta(days=14)).isoformat()
         for k in [k for k in known if k.split(":")[-1] < cut]:
             known.pop(k)

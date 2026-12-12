@@ -152,3 +152,18 @@ def test_down_from_stage2_at_night():
     a, _ = decide(ctx(now=night, stage=2, t2=21.3, tr2=0.0, checkout=None, guest_key="g",
                       last_action={"kind": "on", "at": night - timedelta(minutes=30)}))
     assert a == "none"
+
+
+def test_checkout_day_booking_kept():
+    from f27.stove_ctl import keep_started
+    known = {"booking:2026-12-13": "2026-12-11", "airbnb:2026-12-17": "2026-12-13"}
+    rows = [{"source": "booking", "start_date": "2026-12-18", "end_date": "2026-12-20"}]
+    now = datetime(2026, 12, 13, 0, 23, tzinfo=BUDAPEST)
+    out = keep_started(rows, known, "2026-12-13")
+    s = stay_info(out, now)
+    assert s["guest_key"] == "booking:2026-12-11:2026-12-13"
+    assert s["checkout"] == datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)
+    # a még meg nem kezdett (lemondott) foglalás nem jön vissza
+    assert len(keep_started(rows, {"airbnb:2026-12-17": "2026-12-14"}, "2026-12-13")) == 1
+    # az érkezés napján lemondott foglalás sem
+    assert len(keep_started(rows, {"airbnb:2026-12-17": "2026-12-13"}, "2026-12-13")) == 1
