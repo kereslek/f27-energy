@@ -9,12 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "dontes = dönt és kapcsol (ha kell); szaraz = csak dönt és naplóz"
+        description: "dontes = dönt és kapcsol (ha kell); szaraz = csak dönt és naplóz; be2 = a tulaj kérése: 2 fokozat (Switch 2 BE)"
         type: choice
-        options: [szaraz, dontes]
+        options: [szaraz, dontes, be2]
         default: szaraz
       confirm:
-        description: "dontes módhoz írd be: IGEN"
+        description: "dontes és be2 módhoz írd be: IGEN"
         default: "-"
 
 permissions:

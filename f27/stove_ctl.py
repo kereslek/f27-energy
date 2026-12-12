@@ -131,7 +131,7 @@ def stay_info(rows: list[dict], now: datetime) -> dict:
 
 def decide(ctx: dict) -> tuple[str, str]:
     """A döntés tiszta függvényként (tesztelhető). Visszaad: (action, reason); action:
-    'none' | 'on1' | 'off' | 'off3'. ctx kulcsai: now, t2, tr2, t3, stage, s3_on, windows_open,
+    'none' | 'on1' | 'off' | 'off3' | 'down' (2-3 fokozatról vissza 1-esre). ctx kulcsai: now, t2, tr2, t3, stage, s3_on, windows_open,
     fresh, guest_key, checkout, next_arrival, t_out_min, last_action (dict: kind, at),
     actions_24h, override (dict: kind 'on'|'off', at, guest_key) vagy None."""
     now = ctx["now"]
@@ -198,6 +198,8 @@ def decide(ctx: dict) -> tuple[str, str]:
             return "none", f"BE {since_last:.1f} órája, legalább {MIN_ON_H:.0f} óráig marad"
         if (pred >= hi + 0.3 and (t3 is None or t3 >= 30)) or t2 >= hi + 0.8:
             return "off", f"várható {pred:.1f} °C 3 óra múlva (most {t2:.1f}, trend {tr if tr is None else round(tr, 2)}), sáv {lo}-{hi}, kályha mögött {t3}"
+        if stage >= 2 and (pred >= (lo + hi) / 2 or t2 >= lo + 0.3):
+            return "down", f"{stage} fokozat: várható {pred:.1f} °C (most {t2:.1f}), sáv {lo}-{hi}: vissza 1-esre"
         return "none", f"BE marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
     if last.get("kind") == "off" and since_last < MIN_OFF_H:
         return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
@@ -210,10 +212,10 @@ def decide(ctx: dict) -> tuple[str, str]:
 
 def main() -> int:
     mode = (os.environ.get("STOVE_MODE") or "dontes").strip().lower()
-    if mode not in ("dontes", "szaraz"):
+    if mode not in ("dontes", "szaraz", "be2"):
         print("Ismeretlen mód.")
         return 1
-    if mode == "dontes" and (os.environ.get("STOVE_CONFIRM") or "").strip().upper() != "IGEN":
+    if mode in ("dontes", "be2") and (os.environ.get("STOVE_CONFIRM") or "").strip().upper() != "IGEN":
         print("Nincs megerősítve (confirm = IGEN kell). Semmi nem történt.")
         return 1
     now = datetime.now(timezone.utc)
@@ -304,12 +306,18 @@ def main() -> int:
                "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"])} if last else None,
                "actions_24h": len(acts),
                "override": dict(ov, at=datetime.fromisoformat(ov["at"])) if ov else None}
-        action, reason = decide(ctx)
+        if mode == "be2":
+            # a tulaj kérése: 2 fokozat (a Switch 1 mellé a Switch 2); a szabályzó ezt a saját állításának veszi
+            action, reason = ("on2", "a tulaj kérése: 2 fokozat") if stage < 2 else ("none", "már legalább 2 fokozaton")
+        else:
+            action, reason = decide(ctx)
         entry.update({k: (v.isoformat(timespec="seconds") if isinstance(v, datetime) else v)
                       for k, v in ctx.items() if k not in ("now", "last_action", "override")})
         entry.update({"switches": sw, "windows": win, "action": action, "reason": reason, "done": False})
-        if mode == "dontes" and action != "none":
+        if mode in ("dontes", "be2") and action != "none":
             codes = {"on1": [("switch_1", True)], "off3": [("switch_3", False)],
+                     "on2": [(c, True) for c in ("switch_1", "switch_2") if sw.get(c) is not True],
+                     "down": [(c, False) for c in ("switch_3", "switch_2") if sw.get(c) is True],
                      "off": [(c, False) for c in ("switch_3", "switch_2", "switch_1") if sw.get(c) is True]}[action]
             for i, (c, v) in enumerate(codes):
                 if i:
@@ -319,7 +327,7 @@ def main() -> int:
             st2 = {s["code"]: s.get("value") for s in tc.get(f"/v1.0/iot-03/devices/{pid}/status") or []}
             stage2 = sum(1 for c in ("switch_1", "switch_2", "switch_3") if st2.get(c) is True)
             entry.update({"done": True, "stage_after": stage2})
-            kind = "on" if action == "on1" else "off"
+            kind = {"on1": "on", "on2": "on", "down": "down"}.get(action, "off")
             state["last_action"] = {"kind": kind, "at": now.isoformat(timespec="seconds")}
             state["set"] = {"stage": stage2, "at": now.isoformat(timespec="seconds")}
             state.pop("override", None) if action != "off3" else None

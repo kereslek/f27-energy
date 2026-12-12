@@ -133,3 +133,18 @@ def test_merge_stays_keeps_first_arrival():
     s = stay_info(rows, now)
     assert s["guest_key"] == "booking:2026-12-11:2026-12-13"
     assert s["checkout"] == datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)
+
+
+def test_down_from_stage2_at_night():
+    night = datetime(2026, 12, 12, 22, 52, tzinfo=BUDAPEST)
+    last = {"kind": "on", "at": night - timedelta(hours=6)}
+    # éjjeli sáv 20.5-21.5: 21.1 °C-nál vissza 1-esre
+    a, _ = decide(ctx(now=night, stage=2, t2=21.1, tr2=0.0, last_action=last, checkout=None, guest_key="g"))
+    assert a == "down"
+    # még hűvös: marad 2-esen
+    a, _ = decide(ctx(now=night, stage=2, t2=20.6, tr2=0.0, last_action=last, checkout=None, guest_key="g"))
+    assert a == "none"
+    # 4 órán belül nem nyúl hozzá
+    a, _ = decide(ctx(now=night, stage=2, t2=21.3, tr2=0.0, checkout=None, guest_key="g",
+                      last_action={"kind": "on", "at": night - timedelta(hours=2)}))
+    assert a == "none"
