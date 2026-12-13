@@ -163,8 +163,8 @@ class G3Scene extends MiniDC.Component {
     var rugs = [
       // nagy, krémszínű, halvány mintás szőnyeg a nagy szobában: a sarokkanapétól az ágy felé, a dohányzóasztal alatt
       { p: quad(356, 84, 446, 160, 0.4), p2: quad(361, 89, 441, 155, 0.6), fill: '#efe8d6', edge: '#b9ad92' },
-      { p: quad(372, 100, 430, 144, 0.5), p2: quad(377, 105, 425, 139, 0.7), fill: '#e6dcc4', edge: '#c9bfa6' },
-      { p: quad(264, 522, 290, 576, 0.4), p2: quad(267, 525, 287, 573, 0.6), fill: '#b8c0c7', edge: '#eef1f3' }
+      { p: quad(372, 100, 430, 144, 0.5), p2: quad(377, 105, 425, 139, 0.7), fill: '#e6dcc4', edge: '#c9bfa6' }
+      // az előszobában nincs szőnyeg (a tulaj, 2026.12.13)
     ];
 
     var WB = ['#6a4c38', '#f6e7c8', '#ead3a6'];
@@ -688,9 +688,7 @@ class G3Scene extends MiniDC.Component {
     add(214, 516, 9, 9, 58, 5, WHITE, { lines: seg(P(218.5, 520.5, 63), P(218.5, 520.5, WH)), lc: '#1e2a44' });
     piece('stool', 'Fekete fellépő az ajtó mellett');
     add(238, 562, 10, 10, 0, 14, BLACK, { lines: seg(P(238, 572.2, 7), P(248, 572.2, 7)), lc: '#5a524c' });
-    piece('curt7', 'Világoskék függöny és fehér fátyolfüggöny (konyhaablak)', false);
-    add(192, 585, 5, 3, 1, 96, BLUEC);
-    add(197, 586.5, 4, 1.5, 4, 90, ['#ffffff', '#f2f4f6', '#e6e9ec'], { bias: 1 });
+    // a konyhaablak elé rajzolt, padlóig érő kék függöny kikerült (a tulaj, 2026.12.13: nincs ilyen, csak takarta a mosogatót)
 
     pieces.forEach(function (p) {
       p.boxes.sort(function (a, b) { return a.key - b.key; });
