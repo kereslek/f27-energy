@@ -41,10 +41,10 @@ CHEM = {
     "CR2032": {"life_days": 365, "dead_pct": 10, "knee_pct": 30, "knee_factor": 2.5,
                "_note": "CR2032 lítium gombelem Zigbee érzékelőben: sokáig lapos, a végén zuhan"},
 }
-# A térd fölött a mért (30 napos) merülés legfeljebb ennyiszerese lehet a hosszú távú ütemnek. A gombelem
-# százaléka feszültségből számolt: hidegben, sok nyitás után napokra leesik, aztán visszajön. A tároló
-# érzékelője (6) 9 nap alatt 67-ről 53%-ra esett, a nyers meredekség 3 hétre jósolta a lemerülést, pedig
-# a tulaj szerint legalább egy éve megy ugyanazzal az elemmel (2026.12.13).
+# A térd fölött, ha a mért előzmény 3 hétnél rövidebb, a merülés legfeljebb ennyiszerese lehet a hosszú
+# távú ütemnek: a gombelem százaléka feszültségből számolt, hidegben, sok nyitás után napokra leesik.
+# Három hét egyenletes esés viszont már valódi ütem (a tároló 6-osa 11.14-12.13: 80 -> 53%), azt nem
+# tompítjuk (2026.12.13).
 RATE_CAP = 2.0
 STATE_RANK = {"low": 0, "middle": 1, "high": 2}
 DUE30, DUE14 = 30, 14
@@ -81,7 +81,9 @@ def update(row: dict, kind: str, value, today: date) -> dict:
     elif prev is not None and kind == "state" and prev in STATE_RANK:
         replaced = STATE_RANK[value] > STATE_RANK[prev] and value == "high"
     if replaced:
-        start = row.get("changed_at") or (samples[0][0] if samples else None)
+        # élettartamot csak ismert betételi naptól tanulunk: a mérés kezdete (az első minta) csak alsó
+        # becslés, abból a 8-as ablak cseréje után 29 napos "élettartam" lett (2026.12.13)
+        start = row.get("changed_at")
         if start:
             life = (today - _d(start)).days
             if life >= 7:
@@ -119,7 +121,8 @@ def _theil_sen(pts: list[tuple[float, float]]) -> float | None:
 
 
 def _life(row: dict, prof: dict) -> float:
-    lt = sorted(row.get("lifetimes") or [])
+    # a profil harmadánál rövidebb "élettartam" régi, hibás tanulás (lásd update), nem számít
+    lt = sorted(x for x in (row.get("lifetimes") or []) if x >= 0.3 * prof["life_days"])
     if lt:
         return float(lt[len(lt) // 2])
     return float(prof["life_days"])
@@ -135,7 +138,7 @@ def forecast(row: dict, chem: str, online: bool | None, today: date) -> dict:
         return {"level": "unknown", "eta_lo": None, "eta_hi": None, "basis": "nincs adat", "value": None}
     value = samples[-1][1]
     life = _life(row, prof)
-    learned = bool(row.get("lifetimes"))
+    learned = any(x >= 0.3 * prof["life_days"] for x in (row.get("lifetimes") or []))
     changed = row.get("changed_at")
     age = (today - _d(changed)).days if changed else None
     dead, knee, kf = prof["dead_pct"], prof["knee_pct"], prof["knee_factor"]
@@ -149,8 +152,9 @@ def forecast(row: dict, chem: str, online: bool | None, today: date) -> dict:
         slope = _theil_sen(pts) if len(pts) >= 2 and pts[-1][0] - pts[0][0] >= 3 else None
         if slope is not None and slope < 0:
             rate, basis, spread = -slope, "mért merülés", 0.3
-            if p > knee:
-                # hosszú távú ütem: ismert betételi naptól 100%-ról indulva, különben az elemprofil
+            span = pts[-1][0] - pts[0][0]
+            if p > knee and span < 21:
+                # rövid előzmény (3 hétnél kevesebb): egy-egy hideg napos esés még nem ütem; hosszú távú ütem: ismert betételi naptól 100%-ról indulva, különben az elemprofil
                 base = (100.0 - p) / age if age is not None and age >= 60 else 90.0 / life
                 if rate > RATE_CAP * base:
                     rate, basis = RATE_CAP * base, "mért merülés, tompítva"
@@ -199,7 +203,9 @@ def eta_text(fc: dict, today: date) -> str:
     a, b = today + timedelta(days=fc["eta_lo"]), today + timedelta(days=fc["eta_hi"])
     if fc["eta_lo"] <= 0:
         return f"bármikor, legkésőbb {b:%m.%d.}"
-    return f"kb. {fc['eta_lo']}-{fc['eta_hi']} nap ({a:%m.%d.}-{b:%m.%d.})"
+    fa = "%Y.%m.%d." if a.year != today.year else "%m.%d."
+    fb = "%Y.%m.%d." if b.year != a.year else "%m.%d."
+    return f"kb. {fc['eta_lo']}-{fc['eta_hi']} nap ({a.strftime(fa)}-{b.strftime(fb)})"
 
 
 # ----------------------------------------------------------------------------- konfig

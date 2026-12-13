@@ -87,7 +87,7 @@
         rate = -slope; basis = 'mért merülés'; spread = 0.3;
         // a térd fölött legfeljebb a hosszú távú ütem kétszerese (f27/battery.py RATE_CAP): a gombelem
         // százaléka hidegben, sok nyitás után napokra leesik (a 6-os, 2026.12.13)
-        if (pc > p.knee) {
+        if (pc > p.knee && pts[pts.length - 1][0] - pts[0][0] < 21) {   // csak rövid (3 hétnél rövidebb) előzménynél
           var base = age != null && age >= 60 ? (100 - pc) / age : 90 / life;
           if (rate > RATE_CAP * base) { rate = RATE_CAP * base; basis = 'mért merülés, tompítva'; }
         }

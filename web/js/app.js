@@ -2036,9 +2036,12 @@
         } else {
           var last = null;
           rows.forEach(function (r) { var t = r.last_sent ? Date.parse(r.last_sent) : NaN; if (isFinite(t) && (!last || t > last.t)) last = { t: t, r: r }; });
+          // üres lakás (f27/alerts.py VACANT_*, 2026.12.13): mindkét naptár friss, nincs bent senki, 24 órán belül nincs érkezés
+          var bkm = v.bk && v.bk.model, vac = !!(bkm && !bkm.partial && !bkm.cur && (!bkm.next || bkm.next.arr - now > 864e5));
           chip = { k: 'ok', ck: 'RIASZTÁSOK', cv: 'minden rendben',
-            cs: nSaved + ' szabály figyel',
-            tip: 'Riasztások: ' + nSaved + ' szabály bekapcsolva, most nincs aktív riasztás.' + (last ? ' Utolsó: ' + dayTime(last.t, now) + ' (' + alShort(last.r.rule_key, last.r.last_text) + ').' : '') + ' Az adatgyűjtő 5 percenként ellenőriz.' };
+            cs: vac ? 'üres lakás · csak fagy, túlmeleg' : nSaved + ' szabály figyel',
+            tip: (vac ? 'A lakás üres, és 24 órán belül nincs érkezés: a hőfok-riasztások hallgatnak, csak a fagyveszély (10 °C alatt) és a túlmelegedés (30 °C fölött) szól, a nyitott ablak pedig csak egy óra után. ' : '') +
+              'Riasztások: ' + nSaved + ' szabály bekapcsolva, most nincs aktív riasztás.' + (last ? ' Utolsó: ' + dayTime(last.t, now) + ' (' + alShort(last.r.rule_key, last.r.last_text) + ').' : '') + ' Az adatgyűjtő 5 percenként ellenőriz.' };
         }
       } else {
         var lab = mode === 'demo' ? 'demó előnézet' : mode === 'missing' ? 'nincs 006-os migráció' : mode === 'load' ? 'betöltés...' : 'a böngésző számolja';

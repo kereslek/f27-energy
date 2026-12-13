@@ -60,13 +60,15 @@ class PercentTest(unittest.TestCase):
 
 class ReplacementTest(unittest.TestCase):
     def test_pct_jump_resets_and_learns(self):
-        row = feed([(0, 100), (100, 40), (200, 9), (210, 100)])
+        # élettartamot csak ismert betételi naptól tanul (2026.12.13)
+        row = feed([(0, 100), (100, 40), (200, 9), (210, 100)], row={"pink": "x", "changed_at": D0.isoformat()})
         self.assertEqual(row["changed_at"], (D0 + timedelta(days=210)).isoformat())
         self.assertEqual(row["lifetimes"], [210])
         self.assertEqual(len(row["samples"]), 1)
 
     def test_state_low_to_high_is_replacement(self):
-        row = feed([(0, "high"), (90, "middle"), (130, "low"), (140, "high")], kind="state")
+        row = feed([(0, "high"), (90, "middle"), (130, "low"), (140, "high")], kind="state",
+                   row={"pink": "x", "changed_at": D0.isoformat()})
         self.assertEqual(row["changed_at"], (D0 + timedelta(days=140)).isoformat())
         self.assertEqual(row["lifetimes"], [140])
 
@@ -273,10 +275,10 @@ def test_uniform_rows_new_offline_device():
 
 
 def test_cr2032_short_dip_is_damped():
-    """A tároló érzékelője (6), 2026.12.13: 9 nap alatt 67 -> 53%; ez nem 3 hét, hanem hónapok."""
+    """Rövid (3 hétnél rövidebb) előzményben egy hirtelen esés tompítva számít."""
     from f27.battery import forecast
     today = date(2026, 12, 13)
-    samples = [["2026-11-20", 68], ["2026-12-01", 67], ["2026-12-04", 66], ["2026-12-08", 60], ["2026-12-13", 53]]
+    samples = [["2026-12-01", 67], ["2026-12-04", 66], ["2026-12-08", 60], ["2026-12-13", 53]]
     f = forecast({"kind": "pct", "samples": samples}, "CR2032", True, today)
     assert f["level"] == "ok" and f["basis"] == "mért merülés, tompítva" and f["eta_lo"] > 30
     g = forecast({"kind": "pct", "samples": samples, "changed_at": "2025-12-01"}, "CR2032", True, today)
@@ -297,3 +299,22 @@ def test_installed_hint_sets_changed_at():
     latest = {"6": {"online": True, "status": {"battery_percentage": 53}}}
     up, _ = plan(devs, latest, {}, date(2026, 12, 13))
     assert up[0]["changed_at"] == "2025-12-01"
+
+
+def test_cr2032_sustained_drop_not_damped():
+    """A tároló 6-osa, 11.14-12.13: egyenletesen 80 -> 53%; ez valódi ütem, nem tompítjuk."""
+    from f27.battery import forecast
+    today = date(2026, 12, 13)
+    samples = [[(date(2026, 11, 14) + timedelta(days=i)).isoformat(), round(80 - 0.9 * i)] for i in range(30)]
+    f = forecast({"kind": "pct", "samples": samples, "changed_at": "2025-12-01"}, "CR2032", True, today)
+    assert f["basis"] == "mért merülés" and f["level"] == "due30", f
+
+
+def test_no_lifetime_learned_without_known_start():
+    """A 8-as ablak cseréje (2026.12.13): a mérés kezdete óta eltelt 29 nap nem élettartam."""
+    from f27.battery import update, forecast
+    row = {"samples": [["2026-11-14", 5], ["2026-12-12", 1]], "kind": "pct"}
+    row = update(row, "pct", 100, date(2026, 12, 13))
+    assert row["changed_at"] == "2026-12-13" and row["lifetimes"] == []
+    old = dict(row, lifetimes=[29])                       # a táblában maradt régi, hibás tanulás
+    assert forecast(old, "CR2032", True, date(2026, 12, 13))["level"] == "ok"
