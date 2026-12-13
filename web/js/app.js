@@ -379,7 +379,7 @@
     { id: '7', name: 'Konyha ablak', short: 'Konyha' }, { id: '8', name: 'Kis szoba ablak', short: 'Kis szoba' },
     { id: '9', name: 'Nagy szoba bal ablak', short: 'Nagy sz. bal' }, { id: '10', name: 'Nagy szoba jobb ablak', short: 'Nagy sz. jobb' }
   ];
-  var OV_TEMPS = [{ id: '1', name: 'Kis szoba' }, { id: '2', name: 'Nagy szoba' }, { id: '3', name: 'Kályha mögött' }, { id: '4', name: 'Fürdő' }, { id: '12', name: 'Kis szoba polc' }, { id: '13', name: 'Konyha' }];
+  var OV_TEMPS = [{ id: '1', name: 'Kis szoba' }, { id: '2', name: 'Nagy szoba' }, { id: '3', name: 'Kályha mögött' }, { id: '4', name: 'Fürdő' }, { id: '12', name: 'Kis sz. polc' }, { id: '13', name: 'Konyha' }];
   // piktogramok: ajtó / ablak, nyitva / zárva (24x24, körvonal)
   var ICON_DOOR_OPEN = 'M4 21h16M7 21V3h11v18M7 3l6 2.2V21M10.6 12.5h.01';
   var ICON_DOOR_SHUT = 'M4 21h16M6 21V3h12v18M14.5 12h.01';
@@ -890,7 +890,13 @@
         var pct = Math.round((t - 22) * 6);
         add(Math.min(88, 55 + Math.round((t - 23) * 8)), 'orange', id, room + ' ' + fmtNum(t, 1) + ' °C: túlfűtve', room + ' ' + fmtNum(t, 1) + ' °C. Minden 1 °C kb. 6 % fűtési energia: 22 °C-on kb. ' + pct + ' %-kal kevesebb fogyna, a komfort még bőven megvan.');
       } else if (t < 19) {
-        add(78, 'blue', id, room + ' csak ' + fmtNum(t, 1) + ' °C: a vendég fázhat', room + ' csak ' + fmtNum(t, 1) + ' °C. A komfort az első: kapcsold a klímát fűtésre (a legolcsóbb hő), vagy nyisd ki a két szoba közti ajtót.');
+        // üres lakásban (mindkét naptár friss, nincs bent foglalás) nincs kit fázni: csak a fagyvédelem számít
+        var emptyNow = bk && !bk.partial && !bk.cur;
+        if (emptyNow) {
+          if (t < 16) add(60, 'blue', id, room + ' ' + fmtNum(t, 1) + ' °C, üres a lakás: hűl', room + ' ' + fmtNum(t, 1) + ' °C, a lakás üres. 17 °C alatt a kályha-szabályzó fagyvédelemből 1-es fokozatra kapcsol; ha tovább hűl, nézd meg, ég-e a gázkonvektor.');
+        } else {
+          add(78, 'blue', id, room + ' csak ' + fmtNum(t, 1) + ' °C: a vendég fázhat', room + ' csak ' + fmtNum(t, 1) + ' °C. A komfort az első: vegye feljebb a gázkonvektort (a legolcsóbb hő), vagy nyissa ki a két szoba közti ajtót.');
+        }
       }
     });
     // fürdő és bojler
@@ -2311,7 +2317,7 @@
         var c = by[t.id], tv = c && c.online !== false ? c.temp : null, d = src[t.id];
         var h = d && d.status ? humidityOf(d.status, d.meta) : null;
         var k = tv == null ? 'off' : t.id === '3' ? (tv > 30 ? 'stove' : 'ok') : tv < 19 ? 'cold' : tv > 23 ? 'warm' : 'ok';
-        return { id: t.id, name: t.name, t: tv == null ? '--' : fmtNum(tv, 1) + '°', h: h == null ? '' : fmtNum(h, 0) + ' %', hasH: h != null, bat: battOf(c), cls: 'ov-t ' + k, tileCls: 'ov-tile temp ' + k, pick: pick(t.id) };
+        return { id: t.id, name: t.name, t: tv == null ? '--' : fmtNum(tv, 1) + '°', h: h == null ? '' : fmtNum(h, 0) + ' %', hasH: h != null, bat: (function (b) { return b.has && c.battPct >= 30 ? { has: false, txt: '', w: '0%', cls: 'ov-bat' } : b; })(battOf(c)), cls: 'ov-t ' + k, tileCls: 'ov-tile temp ' + k, pick: pick(t.id) };
       });
       var acp = acPower(src);
       var ac = { text: acp.short, tip: acp.text, cls: 'ov-acv' + (acp.kind === 'run' ? ' on' : acp.kind === 'off' ? ' off' : ''), pick: pick('11') };

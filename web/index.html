@@ -617,12 +617,12 @@ button.ov-sec:hover,.ov-pr:hover,.ov-door:hover,.ov-t:hover{background:#fff1c9}
 button.ov-sec.ov-stove.dark:hover{background:#26355a}
 .ov-stove.dark .ov-mis{margin-top:2px}
 .ov-door.open .t{color:#c8321f;font-weight:900}
-.ov-temps{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.ov-temps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .ov-t{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:4px;padding:3px 6px;border-radius:8px;border:2px solid #1e2a44;background:#ffffff}
-.ov-t .n{grid-column:1 / -1;font-size:9.5px;font-weight:900;color:#45507a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ov-t .ov-bat{grid-column:2;grid-row:2;align-self:end}
-.ov-t .v{grid-row:2 / 4;grid-column:1;align-self:center;font-family:"Quest Display","Lilita One","Baloo 2",sans-serif;font-size:16px}
-.ov-t .h{grid-column:2;grid-row:3;font-size:9.5px;font-weight:800;color:#6b7280;text-align:right;line-height:1.1}
+.ov-t .n{grid-column:1;grid-row:1;font-size:9.5px;font-weight:900;color:#45507a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-t .ov-bat{grid-column:2;grid-row:1;align-self:center;font-size:0}.ov-t .ov-bat i{margin-right:2px}
+.ov-t .v{grid-row:2;grid-column:1 / -1;align-self:center;line-height:1.05;font-family:"Quest Display","Lilita One","Baloo 2",sans-serif;font-size:16px}
+.ov-t .h{grid-column:1 / -1;grid-row:3;font-size:9px;font-weight:800;color:#6b7280;text-align:left;line-height:1.1;white-space:nowrap}
 .ov-t.cold{background:#dff1ff}.ov-t.warm{background:#ffe9d6}.ov-t.ok{background:#e7f8ec}.ov-t.stove{background:#ffe1d6}.ov-t.off{background:#f1f3f7}
 .ov-ac{flex-direction:row;align-items:baseline;flex-wrap:wrap;column-gap:8px}
 .ov-acv{font-family:"Quest Display","Lilita One","Baloo 2",sans-serif;font-size:15px;color:#8a8f9c}
@@ -1589,6 +1589,10 @@ Elrendezés visszaállítása
 <sc-for list="{{ov.power.rows}}" as="r"><button class="ov-pr" type="button" onClick="{{r.pick}}" data-ov="{{r.id}}" title="{{r.tip}}"><span class="n">{{r.short}}</span><span class="{{r.tagCls}}">{{r.tag}}</span><span class="bar"><span style="width: {{r.pct}}; background: {{r.color}}"></span></span><span class="w">{{r.wText}}</span></button><sc-if value="{{r.hasSub}}"><button class="ov-sub" type="button" onClick="{{r.openSub}}" title="Bojler-napló: mennyit ment ma, mit jelent, mihez képest">{{r.sub}} ›</button></sc-if></sc-for>
 </div>
 <div class="ov-sec">
+<span class="ov-h">HŐMÉRSÉKLETEK<button class="ov-acchip" type="button" onClick="{{ov.ac.pick}}" data-ov="11" title="{{ov.ac.tip}} (A klíma IR vezérelt, állapota a 9-es kismegszakítóból.)">Klíma: <span class="{{ov.ac.cls}}">{{ov.ac.text}}</span></button></span>
+<div class="ov-temps"><sc-for list="{{ov.temps}}" as="t"><button class="{{t.cls}}" type="button" onClick="{{t.pick}}" data-ov="{{t.id}}"><span class="n">{{t.name}}</span><span class="{{t.bat.cls}}" title="{{t.bat.tip}}"><sc-if value="{{t.bat.has}}"><i aria-hidden="true"><b style="width: {{t.bat.w}}"></b></i>{{t.bat.txt}}</sc-if></span><span class="v">{{t.t}}</span><sc-if value="{{t.hasH}}"><span class="h" title="Páratartalom">pára {{t.h}}</span></sc-if></button></sc-for></div>
+</div>
+<div class="ov-sec">
 <span class="ov-h">NYÍLÁSZÁRÓK<sc-if value="{{ov.doors.anyOpen}}"><b class="ov-red"> · {{ov.doors.openText}}</b></sc-if></span>
 <sc-for list="{{ov.doors.rows}}" as="d"><button class="{{d.cls}}" type="button" onClick="{{d.pick}}" data-ov="{{d.id}}" title="{{d.tip}}"><span class="{{d.icoCls}}" title="{{d.icoTitle}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{d.icon}}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="n">{{d.name}}</span><span class="t">{{d.text}}</span><span class="{{d.bat.cls}}" title="{{d.bat.tip}}"><sc-if value="{{d.bat.has}}"><i aria-hidden="true"><b style="width: {{d.bat.w}}"></b></i>{{d.bat.txt}}</sc-if></span><sc-if value="{{d.hasLine2}}"><span class="l2">{{d.line2}}</span></sc-if><sc-if value="{{d.hasNote}}"><span class="nt">{{d.note}}</span></sc-if></button></sc-for>
 </div>
@@ -1596,10 +1600,6 @@ Elrendezés visszaállítása
 <span class="ov-h">NYITOTT ABLAK + FŰTÉS · ma <b class="ov-red">{{ov.openHeat.head}}</b></span>
 <sc-for list="{{ov.openHeat.rows}}" as="e"><button class="{{e.cls}}" type="button" onClick="{{e.pick}}"><span class="w">{{e.when}}</span><span class="n">{{e.what}}</span><span class="s">{{e.sub}}</span></button></sc-for>
 </div></sc-if>
-<div class="ov-sec">
-<span class="ov-h">HŐMÉRSÉKLETEK<button class="ov-acchip" type="button" onClick="{{ov.ac.pick}}" data-ov="11" title="{{ov.ac.tip}} (A klíma IR vezérelt, állapota a 9-es kismegszakítóból.)">Klíma: <span class="{{ov.ac.cls}}">{{ov.ac.text}}</span></button></span>
-<div class="ov-temps"><sc-for list="{{ov.temps}}" as="t"><button class="{{t.cls}}" type="button" onClick="{{t.pick}}" data-ov="{{t.id}}"><span class="n">{{t.name}}</span><span class="{{t.bat.cls}}" title="{{t.bat.tip}}"><sc-if value="{{t.bat.has}}"><i aria-hidden="true"><b style="width: {{t.bat.w}}"></b></i>{{t.bat.txt}}</sc-if></span><span class="v">{{t.t}}</span><sc-if value="{{t.hasH}}"><span class="h" title="Páratartalom">pára {{t.h}}</span></sc-if></button></sc-for></div>
-</div>
 <sc-if value="{{ov.alerts.has}}"><button class="ov-alert" type="button" onClick="{{ov.alerts.open}}" data-ov="alerts">{{ov.alerts.text}} <span aria-hidden="true">›</span></button></sc-if>
 </div>
 </sc-if>
