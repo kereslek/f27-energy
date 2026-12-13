@@ -15,7 +15,7 @@
     "gateway": ["wg2", "wfcon", "wnykq"]
   },
   "devices": [
-    {"pink": "1",  "role": "thermo",  "room": "kisszoba",  "label": "Hőmérő, kis szoba",          "match": ["hőmérő - kis szoba"], "exact": "F27 - Hőmérő - Kis szoba", "pos": [462, 452]},
+    {"pink": "1",  "role": "thermo",  "room": "kisszoba",  "label": "Hőmérő, kis szoba",          "match": ["hőmérő - kis szoba"], "exact": "F27 - Hőmérő - Kis szoba", "height_m": 1.2, "_note": "a keleti (zöld) falon, a kanapéágy fölötti fekvő tükör alatt, kb. 1,2 m magasan (tartózkodási magasság; ehhez mérjük a 12-es polci hőmérőt)", "pos": [462, 452]},
     {"pink": "2",  "role": "thermo",  "room": "nagyszoba", "label": "Hőmérő, nagy szoba",         "match": ["hőmérő - nagyszoba", "hőmérő - nagy szoba"], "exact": "F27 - Hőmérő - Nagyszoba", "pos": [462, 140]},
     {"pink": "3",  "role": "thermo",  "room": "nagyszoba", "label": "Hőmérő, cserépkályha mögött", "match": ["cserépkályha mögött"], "exact": "F27 - Hőmérő - Cserépkályha mögött", "pos": [380, 312]},
     {"pink": "4",  "role": "thermo",  "room": "furdo",     "label": "Hőmérő, fürdő",              "match": ["hőmérő - fürdőszoba"], "exact": "F27 - Hőmérő - Fürdőszoba", "pos": [312, 360]},

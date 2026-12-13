@@ -58,7 +58,7 @@ Smart Life app, otthon neve: "Ferenc krt.". Minden eszköz Tuya ökoszisztéma.
 
 | Pink | Smart Life név | Típus | Protokoll | Hely |
 |---|---|---|---|---|
-| 1 | F27 - Hőmérő - Kis szoba | haozee hő/pára | Wi-Fi | Kis szoba keleti fala |
+| 1 | F27 - Hőmérő - Kis szoba | haozee hő/pára | Wi-Fi | Kis szoba keleti fala, a kanapéágy fölötti tükör alatt, **kb. 1,2 m magasan** (tartózkodási magasság, a 12-es polci hőmérő viszonyítási pontja) |
 | 2 | F27 - Hőmérő - Nagyszoba | haozee hő/pára | Wi-Fi | Nagy szoba keleti fala |
 | 3 | F27 - Hőmérő - Cserépkályha mögött | haozee hő/pára | Wi-Fi | A kályhatesttől kb. 30 cm-re, a fal és a kályha között: a kettőt összekötő cserép áthidalóra (valószínűleg a régi kémény-csatlakozás) ragasztva (a tulaj, 2026.12.12). Nem a kályhatest felszínét méri, hanem a híd és a mögötte lévő levegő hőfokát, ezért késve és tompítva követi a töltöttséget; a szabályzó 27 és 30 °C-os határai ehhez a helyhez viszonyított, tapasztalati értékek. Gyakorlatilag a kályha "töltöttségi szintmérője". |
 | 4 | F27 - Hőmérő - Fürdőszoba | haozee hő/pára | Wi-Fi | Fürdő |
