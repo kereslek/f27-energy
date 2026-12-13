@@ -131,6 +131,9 @@
     (browser || []).forEach(function (r) { m[r.pink] = r; });
     (table || []).forEach(function (r) {
       var b = m[r.pink];
+      // elemcsere a tábla utolsó számítása óta: az élő szint jóval magasabb, mint a táblában tárolt (a tábla
+      // ritkán frissül, a régi „lemerült” sora nem nyerhet; 2026.12.13, a 8-as ablakérzékelő cseréje után)
+      if (b && typeof b.value === 'number' && typeof r.value === 'number' && b.value >= r.value + 15) return;
       if (!b || (ORDER[r.level] != null ? ORDER[r.level] : 9) <= (ORDER[b.level] != null ? ORDER[b.level] : 9)) m[r.pink] = Object.assign({}, b || {}, r, { src: 'table' });
     });
     return Object.keys(m).map(function (k) { return m[k]; });
