@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var PIN_IDS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', 'P', 'k5', 'k7', 'k8', 'k9', 'G'];
+  var PIN_IDS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', 'P', 'k5', 'k7', 'k8', 'k9', 'G'];
   var PIN_TO_DB = { k5: 'X5', k7: 'X7', k8: 'X8', k9: 'X9' };   // devices.pink a Supabase-ben
   var CONTACTS = ['5', '6', '7', '8', '9', '10'];
   // szöveg szélessége pixelben (SVG-buborékok méretezéséhez)
@@ -245,6 +245,7 @@
     '2': { name: 'Hőmérő, nagy szoba', room: 'Nagy szoba', kind: 'thermo', cat: 'temp' },
     '3': { name: 'Hőmérő, kályha mögött', room: 'Nagy szoba', kind: 'thermo', cat: 'temp' },
     '4': { name: 'Hőmérő, fürdő', room: 'Fürdő', kind: 'thermo', cat: 'temp' },
+    '12': { name: 'Hőmérő, kis szoba polc (konvektor fölött)', room: 'Kis szoba', kind: 'thermo', cat: 'temp', powered: true },
     '5': { name: 'Bejárati ajtó', room: 'Előszoba', kind: 'contact', cat: 'door' },
     '6': { name: 'Tároló ajtó (privát)', room: 'Előszoba', kind: 'contact', cat: 'door' },
     '7': { name: 'Konyha ablak', room: 'Konyha', kind: 'contact', cat: 'door' },
@@ -377,7 +378,7 @@
     { id: '7', name: 'Konyha ablak', short: 'Konyha' }, { id: '8', name: 'Kis szoba ablak', short: 'Kis szoba' },
     { id: '9', name: 'Nagy szoba bal ablak', short: 'Nagy sz. bal' }, { id: '10', name: 'Nagy szoba jobb ablak', short: 'Nagy sz. jobb' }
   ];
-  var OV_TEMPS = [{ id: '1', name: 'Kis szoba' }, { id: '2', name: 'Nagy szoba' }, { id: '3', name: 'Kályha mögött' }, { id: '4', name: 'Fürdő' }];
+  var OV_TEMPS = [{ id: '1', name: 'Kis szoba' }, { id: '2', name: 'Nagy szoba' }, { id: '3', name: 'Kályha mögött' }, { id: '4', name: 'Fürdő' }, { id: '12', name: 'Kis szoba polc' }];
   // piktogramok: ajtó / ablak, nyitva / zárva (24x24, körvonal)
   var ICON_DOOR_OPEN = 'M4 21h16M7 21V3h11v18M7 3l6 2.2V21M10.6 12.5h.01';
   var ICON_DOOR_SHUT = 'M4 21h16M6 21V3h12v18M14.5 12h.01';
@@ -1023,6 +1024,7 @@
       '2': row(52, true, { va_temperature: t(1, 20.5), va_humidity: 44, battery_percentage: 14 }),
       '3': row(18, true, { va_temperature: t(2, 38.4), va_humidity: 25, battery_percentage: 66 }),
       '4': row(95, true, { va_temperature: t(3, 22.3), va_humidity: 63, battery_percentage: 58 }),
+      '12': row(4, true, { va_temperature: 208, va_humidity: 46 }),
       '5': row(41, true, { doorcontact_state: false, battery_percentage: 100 }),
       '6': row(300, true, { doorcontact_state: false, battery_percentage: 92 }),
       '7': row(130, true, { doorcontact_state: false, battery_percentage: 88 }),
@@ -1044,7 +1046,7 @@
   // hiányzik a 006-os migráció) ugyanezekkel a szabályokkal a böngészőben számolja, tartósság nélkül.
   var DRAWER_AUTO_MS = 10000;   // a tulaj kérése: 10 mp
   var AL_DEFAULT = {
-    temps: { '1': { on: true, lo: 19, hi: 24 }, '2': { on: true, lo: 19, hi: 22 }, '3': { on: true, lo: 20, hi: 38 }, '4': { on: false, lo: 19, hi: 25 } },
+    temps: { '1': { on: true, lo: 19, hi: 24 }, '2': { on: true, lo: 19, hi: 22 }, '3': { on: true, lo: 20, hi: 38 }, '4': { on: false, lo: 19, hi: 25 }, '12': { on: false, lo: 17, hi: 25 } },
     minDuration: { minutes: 10 }, openHeat: { on: true, minutes: 10 }, acMaxOpen: { on: true, watts: 900 },
     skipDeadContacts: true, watchKitchen: false, cooldownMin: 60, resolvedMsg: true,
 
@@ -1052,8 +1054,8 @@
     digest: { on: true, time: '20:00' }
   };
   var AL_DIGEST_TIMES = ['18:00', '19:00', '20:00', '21:00'];
-  var AL_THERMO = { '1': 'Kis szoba', '2': 'Nagy szoba', '3': 'Kályha mögött', '4': 'Fürdő' };
-  var AL_RANGE = { '1': [12, 30], '2': [12, 30], '3': [10, 45], '4': [12, 30] };
+  var AL_THERMO = { '1': 'Kis szoba', '2': 'Nagy szoba', '3': 'Kályha mögött', '4': 'Fürdő', '12': 'Kis szoba polc' };
+  var AL_RANGE = { '1': [12, 30], '2': [12, 30], '3': [10, 45], '4': [12, 30], '12': [12, 30] };
   var AL_OPEN = { '5': 'Bejárati ajtó', '7': 'Konyha ablak', '8': 'Kis szoba ablak', '9': 'Nagy szoba bal ablak', '10': 'Nagy szoba jobb ablak' };
   var AL_WINDOWS = ['7', '8', '9', '10'];
   var AL_REFRESH_MS = 2 * 60000;
@@ -1230,6 +1232,14 @@
           if (v != null) t[i] = fmtTemp(v);
         });
         L.t = t;
+        // 12: a kis szoba polcán (konvektor fölött) hő- és páramérő; az értéke hőfok · pára
+        var d12 = live['12'];
+        if (!d12) L.t12 = null;
+        else if (d12.online === false) L.t12 = 'offline';
+        else {
+          var v12 = liveTemp(d12.status || {}, d12.meta), h12 = humidityOf(d12.status || {}, d12.meta);
+          L.t12 = (v12 != null ? fmtTemp(v12) : '?') + (h12 != null ? ' · ' + Math.round(h12) + '%' : '');
+        }
         ['k5', 'k7', 'k8', 'k9'].forEach(function (k) {
           var d = live[dbPink(k)];
           var w = !d || d.online === false ? null : livePower(d.status || {}, d.meta);
@@ -1280,7 +1290,7 @@
 
     renderVals() {
       var v = super.renderVals(), self = this, st = this.state, live = st.live, demo = !live;
-      var valued = { '1': 1, '2': 1, '3': 1, '4': 1, '5': 1, '6': 1, '7': 1, '8': 1, '9': 1, '10': 1, 'P': 1, 'k5': 1, 'k7': 1, 'k8': 1, 'k9': 1, 'G': 1 };
+      var valued = { '1': 1, '2': 1, '3': 1, '4': 1, '12': 1, '5': 1, '6': 1, '7': 1, '8': 1, '9': 1, '10': 1, 'P': 1, 'k5': 1, 'k7': 1, 'k8': 1, 'k9': 1, 'G': 1 };
 
       v.pins.forEach(function (m) {
         var d = live && live[dbPink(m.id)];

@@ -201,7 +201,7 @@ def battery_devices(cfg: dict | None = None) -> dict[str, dict]:
     out = {}
     for d in cfg.get("devices") or []:
         b = roles.get(d.get("role"))
-        if b:
+        if b and not d.get("powered"):
             out[d["pink"]] = {"label": d.get("label") or d["pink"], "chem": b.get("type", "AAA"),
                               "count": b.get("count", 1)}
     return out

@@ -64,6 +64,7 @@ DEFAULT_CONFIG = {
         "2": {"on": True, "lo": 19, "hi": 22},
         "3": {"on": True, "lo": 20, "hi": 38},
         "4": {"on": False, "lo": 19, "hi": 25},
+        "12": {"on": False, "lo": 17, "hi": 25},
     },
     "minDuration": {"minutes": 10},
     "openHeat": {"on": True, "minutes": 10},
@@ -77,7 +78,7 @@ DEFAULT_CONFIG = {
     "digest": {"on": True, "time": "20:00"},
 }
 
-THERMO = {"1": "Kis szoba", "2": "Nagy szoba", "3": "Kályha mögött", "4": "Fürdő"}
+THERMO = {"1": "Kis szoba", "2": "Nagy szoba", "3": "Kályha mögött", "4": "Fürdő", "12": "Kis szoba polc"}
 OPENINGS = {"5": "Bejárati ajtó", "7": "Konyha ablak", "8": "Kis szoba ablak",
             "9": "Nagy szoba bal ablak", "10": "Nagy szoba jobb ablak"}
 WINDOWS = ("7", "8", "9", "10")

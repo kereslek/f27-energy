@@ -41,6 +41,7 @@ DAYS = ("hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "vas�
 CHECKIN, CHECKOUT, HEAT_START = "15:00", "10:00", "12:00"   # mint a térkép STAY-e (web/js/app.js)
 NAMES = {
     "1": "Hőmérő, kis szoba", "2": "Hőmérő, nagy szoba", "3": "Hőmérő, kályha mögött", "4": "Hőmérő, fürdő",
+    "12": "Hőmérő, kis szoba polc",
     "5": "Bejárati ajtó", "6": "Tároló ajtó", "7": "Konyha ablak", "8": "Kis szoba ablak",
     "9": "Nagy szoba bal ablak", "10": "Nagy szoba jobb ablak", "P": "Kályhakapcsoló (LUXION)",
     "X5": "Kör 5: cserépkályha", "X7": "Kör 7: bojler", "X8": "Kör 8: főzőlap és sütő", "X9": "Kör 9: klíma",
@@ -50,7 +51,7 @@ BATTERY_SENSORS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10")
 # Csak a hőmérők: ők rendszeresen jelentenek, a hallgatásuk hiba. A nyílászárók csak nyitáskor és
 # záráskor szólnak, egy zárt, nem használt ablak napokig hallgat, ez nem hír (a tulaj kérése); náluk
 # csak a NYITVA jelzés mellé írjuk oda, ha régi lehet.
-STALE = {"1": 6, "2": 6, "3": 6, "4": 6}   # óra
+STALE = {"1": 6, "2": 6, "3": 6, "4": 6, "12": 3}   # óra (a 12-es USB-tápos, sűrűbben jelent)
 CONTACT_STALE_H = 24
 KIND = {"fired": "Riasztás", "resolved": "Megszűnt", "test": "Próba"}
 # VÉDŐSZABÁLY (a tulaj, 2026.11.15), enyhítve 2026.11.30-án (a tulaj döntése: „b”): egy éjszaka csak akkor
