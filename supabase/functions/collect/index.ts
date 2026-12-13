@@ -191,6 +191,29 @@ export function openHeatStep(cfg: Cfg, snap: Snap, state: Record<string, St>, no
   }
   return { changed, events };
 }
+// Üres lakás (az f27/bookings.py vacant megfelelője, 2026.12.13): mindkét naptár 3 órán belül olvasva,
+// ma éjjelre nincs esemény, ma 11 előtt nem távozik senki, a következő érkezés (15:00) 24 órán túl van.
+// Ilyenkor a nyitott ablak csak egy óra után riaszt (a takarító szellőztet).
+export const VACANT_OPEN_MIN = 60;
+export function vacantNow(rows: { start_date: string; end_date: string }[], sync: { source: string; synced_at: string }[], now: number): boolean {
+  const got: Record<string, number> = {};
+  for (const r of sync || []) { const t = Date.parse(r.synced_at); if (Number.isFinite(t)) got[r.source] = t; }
+  if (!["airbnb", "booking"].every((s) => got[s] != null && now - got[s] >= 0 && now - got[s] < 3 * 3600000)) return false;
+  const day = (t: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Budapest" }).format(new Date(t));
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hour: "2-digit", hourCycle: "h23" }).format(new Date(now)));
+  const today = day(now), yest = day(now - 86400000);
+  const night = (d: string) => rows.some((r) => r.start_date <= d && d < r.end_date);
+  if (night(today)) return false;
+  if (hour < 11 && night(yest)) return false;
+  const next = rows.map((r) => r.start_date).filter((d) => d > today).sort()[0];
+  if (next) {
+    // az érkezés 15:00 budapesti idő; a 24 órás határhoz elég a napok és órák közelítése (DST-tűrés 1 óra)
+    const days = (Date.parse(next + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86400000;
+    const hoursLeft = days * 24 + 15 - hour;
+    if (hoursLeft < 24) return false;
+  }
+  return true;
+}
 function hdr(v: string) {
   return /^[\x20-\x7e]*$/.test(v) ? v : "=?UTF-8?B?" + btoa(String.fromCharCode(...new TextEncoder().encode(v))) + "?=";
 }
@@ -281,7 +304,7 @@ async function fetchLogs(id: string, start: number, end: number): Promise<any[]>
 // ---- egy kör ---------------------------------------------------------------------------------------
 async function run() {
   const now = Date.now(), nowIso = new Date(now).toISOString();
-  const stats = { devices: 0, received: 0, written: 0, log_checked: 0, log_events: 0, log_errors: 0, alerts: 0, pushed: 0, push_errors: 0, tuya_calls: 0 };
+  const stats = { devices: 0, received: 0, written: 0, log_checked: 0, log_events: 0, log_errors: 0, alerts: 0, pushed: 0, push_errors: 0, tuya_calls: 0, vacant: false };
   const devs: Dev[] = ((await rest("GET", "devices?select=pink,role,tuya_device_id,meta")) || []).filter((d: Dev) => d.tuya_device_id);
   stats.devices = devs.length;
   const latest: Record<string, Row> = {};
@@ -335,6 +358,12 @@ async function run() {
     for (const r of rows) if (!snap[r.pink] || r.ts >= snap[r.pink].ts) snap[r.pink] = { ...r, meta: meta[r.pink] };
     const srow = await rest("GET", "alert_settings?select=config&id=eq.1").catch(() => null);
     const cfg = mergeCfg(srow?.[0]?.config);
+    try {
+      const sync = await rest("GET", "calendar_sync?select=source,synced_at");
+      const books = await rest("GET", `bookings?select=start_date,end_date&end_date=gte.${budDate(now - 86400000)}`);
+      stats.vacant = vacantNow(books || [], sync || [], now);
+    } catch (_) { stats.vacant = false; }
+    if (stats.vacant) cfg.minutes = Math.max(cfg.minutes, VACANT_OPEN_MIN);
     const state: Record<string, St> = {};
     for (const s of (await rest("GET", "alert_state?select=rule_key,active,since,last_sent,last_text&rule_key=like.open_heat:*")) || [])
       state[s.rule_key] = s;

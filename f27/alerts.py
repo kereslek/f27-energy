@@ -88,6 +88,14 @@ CONTACT_STALE = timedelta(hours=24)
 HYST_C = 0.3                       # hiszterézis: a már szóló hőfok-riasztás csak 0,3 fokkal a határ túloldalán szűnik meg
 STALE_CLOSE = timedelta(hours=12)  # ha egy aktív riasztás eszköze ennyi ideje nem ad adatot, csendben lezárjuk
 DEAD_BATTERY = 10
+# Üres lakás (a tulaj kérése, 2026.12.13: "nincs bent vendég, nem kell a riasztás"): a komfort-határok
+# (hideg, meleg) hallgatnak, csak a józan biztonsági határok maradnak a három lakószobai hőmérőn
+# (a kályha mögötti, a polci és a konyhai hőmérő eleve torzít), és a nyitott ablak fűtés közben csak
+# egy óra után szól (a takarító szellőztet; ami egy óránál tovább nyitva marad, az ott felejtett ablak).
+VACANT_ROOMS = ("1", "2", "4")
+VACANT_FROST = 10.0                # fagyveszély (csövek, szifon)
+VACANT_HOT = 30.0                  # üres lakásban ennyi csak bennragadt, teljes erővel menő fűtésből lehet
+VACANT_OPEN_MIN = 60
 STOVE_ON_W, AC_ON_W = 300, 100
 TEMP_CODES = ("va_temperature", "temp_current", "temperature")
 BATT_CODES = ("battery_percentage", "va_battery", "battery_value")
@@ -323,7 +331,7 @@ def _last_seen(snap: dict, pink: str) -> datetime | None:
 
 
 def evaluate(cfg: dict, snap: dict, now: datetime, state: dict | None = None,
-             stale: dict | None = None) -> tuple[dict, set]:
+             stale: dict | None = None, vacant: bool = False) -> tuple[dict, set]:
     """Visszaad: (feltételek kulcsonként, ismeretlen kulcsok). Egy feltétel:
     {on, short, title, text(perc), rtext, minutes}. Ismeretlen: a szabály be van
     kapcsolva, de nincs friss adat; ilyenkor az állapota változatlan marad.
@@ -337,9 +345,31 @@ def evaluate(cfg: dict, snap: dict, now: datetime, state: dict | None = None,
         r = state.get(key) or {}
         return bool(r.get("active") or r.get("since"))
     mins = cfg["minDuration"]["minutes"]
+    if vacant:                                     # üres lakás: csak a biztonsági határok, külön kulccsal
+        for pink in VACANT_ROOMS:
+            name = THERMO[pink]
+            v = thermo_value(snap, pink, now)
+            for kind, thr in (("hi", VACANT_HOT), ("lo", VACANT_FROST)):
+                key = f"vacant_{kind}:{pink}"
+                if v is None:
+                    unknown.add(key)
+                    stale[key] = _last_seen(snap, pink)
+                    continue
+                on = v > thr if kind == "hi" else v < thr
+                if not on and was_on(key):
+                    on = v > thr - HYST_C if kind == "hi" else v < thr + HYST_C
+                short = f"{name} {fmt_num(v, 1)} °C"
+                why = "túlmelegedés" if kind == "hi" else "fagyveszély"
+                limit = f"({why}, határ {fmt_thr(thr)} °C, a lakás üres)"
+                conds[key] = {
+                    "on": on, "short": short, "title": f"{TAG} riasztás: {short} ({why})",
+                    "text": (lambda age, s=short, lm=limit: f"{TAG} riasztás: {s} {lm}."),
+                    "rtext": f"{TAG}: megszűnt: {short} {limit}.",
+                    "minutes": mins,
+                }
     for pink, name in THERMO.items():
         t = cfg["temps"][pink]
-        if not t["on"]:
+        if not t["on"] or vacant:
             continue
         v = thermo_value(snap, pink, now)
         for kind in ("hi", "lo"):
@@ -388,9 +418,10 @@ def evaluate(cfg: dict, snap: dict, now: datetime, state: dict | None = None,
                 "on": on, "short": f"{name} nyitva", "title": f"{TAG}: {what} nyitva {verb} közben",
                 "text": (lambda age, w=what, vb=verb, n=name, h=heat:
                          f"{TAG}: {w} nyitva {vb} közben: {n} {age} perce, közben {h}."),
-                "rtext": rtext, "minutes": cfg["openHeat"]["minutes"],
+                "rtext": rtext,
+                "minutes": max(cfg["openHeat"]["minutes"], VACANT_OPEN_MIN) if vacant else cfg["openHeat"]["minutes"],
             }
-    if cfg["acMaxOpen"]["on"]:
+    if cfg["acMaxOpen"]["on"] and not vacant:
         key = "ac_max_open"
         x9 = snap.get("X9")
         w9 = watts_of(x9["status"], x9.get("meta")) if x9 and x9.get("online") is not False else None
@@ -614,6 +645,17 @@ def _missing(res: dict) -> dict:
     return res
 
 
+def vacant_now(sb, now: datetime) -> bool:
+    """Üres-e most a lakás a riasztások szempontjából (f27/bookings.py vacant). Hiba: nem üres."""
+    from .bookings import calendars_fresh, vacant
+    try:
+        day = (now.astimezone(BUDAPEST).date() - timedelta(days=1)).isoformat()
+        rows = sb.select("bookings", "start_date,end_date,kind", end_date=f"gte.{day}")
+        return vacant(rows or [], now, calendars_fresh(sb, now), BUDAPEST)
+    except (SupabaseError, KeyError, TypeError, ValueError):
+        return False
+
+
 def run_alerts(sb: SupabaseRest, now: datetime | None = None, environ=None, senders: dict | None = None) -> dict:
     """Visszaad: {'active', 'sent', 'errors', 'events', 'test', 'note', 'error'}; a note csak darabszám."""
     now = now or datetime.now(timezone.utc)
@@ -649,8 +691,10 @@ def run_alerts(sb: SupabaseRest, now: datetime | None = None, environ=None, send
         res["note"], res["error"] = f"Riasztások: HIBA ({e}).", True
         return res
     snap = snapshot(devs, latest)
+    vac = vacant_now(sb, now)
+    res["vacant"] = vac
     stale: dict = {}
-    conds, unknown = evaluate(cfg, snap, now, state, stale)
+    conds, unknown = evaluate(cfg, snap, now, state, stale, vacant=vac)
     changed, events = step(cfg, conds, unknown, state, now, stale)
     channels = channels_ready(cfg, environ)
     logs = []
@@ -723,6 +767,8 @@ def run_alerts(sb: SupabaseRest, now: datetime | None = None, environ=None, send
     res["active"] = sum(1 for r in final.values() if r.get("active"))
     res["errors"] = len(errs)
     note = f"Riasztások: {res['active']} aktív, {res['sent']} értesítés elküldve, {res['errors']} hiba."
+    if res.get("vacant"):
+        note += " Üres lakás: csak a biztonsági határok."
     if not channels:
         note += " Nincs beállított push csatorna (NTFY_TOPIC)."
     if errs:

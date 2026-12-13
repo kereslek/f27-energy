@@ -44,8 +44,12 @@ def export() -> int:
             "bat": (r.get("status") or {}).get("battery_percentage"),
             "src": (r.get("status") or {}).get("_src")}
            for r in ds if isinstance((r.get("status") or {}).get("doorcontact_state"), bool)]
+    try:                                    # elemtábla (f27/battery.py): a becslések ellenőrzéséhez
+        bat = sb.select("battery_status", "*")
+    except Exception:                       # noqa: BLE001 - régi séma vagy hiányzó tábla: kimarad
+        bat = []
     write_encrypted_json(OUT, {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                               "metrics_hourly": mh, "weather_hourly": wx, "windows": win}, pw)
+                               "metrics_hourly": mh, "weather_hourly": wx, "windows": win, "battery": bat}, pw)
     print(f"Órás sorok: {len(mh)}, időjárás-órák: {len(wx)}, ablakesemények: {len(win)}")
     return 0
 

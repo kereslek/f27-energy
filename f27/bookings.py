@@ -185,6 +185,31 @@ def closed_until(rows: list[dict], d: date, limit: int = 400) -> date | None:
     return None
 
 
+VACANT_HORIZON = timedelta(hours=24)    # ennyivel az érkezés előtt a riasztások újra a vendégnek szólnak
+ARRIVE_H, LEAVE_H = 15, 11              # érkezés 15:00; távozás hivatalosan 10:00, a vendégek gyakran 11 körül
+
+
+def vacant(rows: list[dict], now: datetime, fresh: bool, tz) -> bool:
+    """Üres lakás a riasztásokhoz (a tulaj kérése, 2026.12.13): mindkét naptár friss, ma éjjelre nincs
+    esemény, ma délelőtt nem távozik senki, és a következő érkezés 24 órán túl van. Régi naptárnál
+    mindig hamis (VÉDŐSZABÁLY: amit nem látunk, az nem üres)."""
+    if not fresh:
+        return False
+    loc = now.astimezone(tz)
+    today = loc.date()
+    if night_of(rows, today) is not None:
+        return False
+    if loc.hour < LEAVE_H and night_of(rows, today - timedelta(days=1)) is not None:
+        return False
+    starts = sorted(r["start_date"] for r in rows if r["start_date"] > today.isoformat())
+    if starts:
+        d = date.fromisoformat(starts[0])
+        arrive = datetime(d.year, d.month, d.day, ARRIVE_H, tzinfo=tz)
+        if arrive - now < VACANT_HORIZON:
+            return False
+    return True
+
+
 def mark_synced(sb, source: str, now: datetime) -> None:
     """A naptár sikeres olvasásának ideje (021_calendar_sync.sql); ha a tábla nincs, csendben kimarad."""
     try:
