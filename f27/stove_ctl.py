@@ -48,6 +48,8 @@ OUT = Path("data/stove_ctl.json.enc")
 GAP_S = 3.5
 CHECKOUT_H, CHECKIN_H = 10, 15
 PREHEAT_H = 12                 # előfűtés ennyi órával az érkezés előtt (a tulaj, 2026.12.13)
+ARRIVAL_BAND = (20.5, 21.5)    # a vendéget ilyen nagy szobába fogadjuk (a tulaj, 2026.12.13)
+EMPTY_FLOOR_C = 19.0           # üres lakásban a gáz kb. eddig tartja a nagy szobát (12.07-i kihűlés)
 MIN_OFF_H, MIN_ON_H = 3.0, 4.0
 MAX_ACTIONS_24H = 4
 OVERRIDE_H = 4.0
@@ -139,6 +141,8 @@ def stay_info(rows: list[dict], now: datetime) -> dict:
     if cur:
         out["guest_key"] = f"{cur.get('source')}:{cur['start_date']}:{cur['end_date']}"
         out["checkout"] = at(cur["end_date"], CHECKOUT_H)
+        if at(cur["start_date"], CHECKIN_H) > now:          # 5 órán belül érkezik, még nincs bent
+            out["arrival"] = at(cur["start_date"], CHECKIN_H)
     if nxt:
         out["next_arrival"] = at(nxt["start_date"], CHECKIN_H)
     return out
@@ -207,7 +211,33 @@ def decide(ctx: dict) -> tuple[str, str]:
                 return "on1", f"levezetés közben {t2:.1f} °C, túl hideg: BE"
             return "none", f"levezetés: kijelentkezésig KI marad ({co.astimezone(BUDAPEST):%H:%M})"
 
-    # 4. termosztát előrejelzéssel
+    # 4. érkezés előtti előfűtés: csak ha hideg a lakás; cél a fogadáskor 20,5-21,5 °C a nagy szobában
+    arr = ctx.get("arrival") or (None if ctx.get("guest_key") else ctx.get("next_arrival"))
+    if arr is not None and now < arr and (arr - now).total_seconds() / 3600 <= PREHEAT_H + ctx.get("check_gap_h", 4.0) / 2:
+        lo, hi = ARRIVAL_BAND
+        h = (arr - now).total_seconds() / 3600
+        # várható hőfok az érkezéskor: a mostani trend szerint, de a gáz miatt kb. 19 °C alá nem hűl
+        p_arr = t2 + max(-0.3, min(0.3, tr or 0.0)) * h
+        if t2 >= EMPTY_FLOOR_C:
+            p_arr = max(p_arr, EMPTY_FLOOR_C)
+        when = arr.astimezone(BUDAPEST).strftime("%H:%M")
+        if on:
+            if stage >= 2 and since_last >= 1 and not ctx.get("s3_on") and (pred >= (lo + hi) / 2 or t2 >= lo + 0.3):
+                return "down", f"érkezés {when}: {stage} fokozat, most {t2:.1f} °C, cél {lo}-{hi}: vissza 1-esre"
+            if last.get("kind") == "on" and since_last < MIN_ON_H:
+                return "none", f"érkezés {when}: előfűtés {since_last:.1f} órája, legalább {MIN_ON_H:.0f} óráig marad"
+            if (pred >= hi + 0.3 and p_arr >= hi) or t2 >= hi + 0.5:
+                return "off", f"érkezés {when}: most {t2:.1f}, várható {pred:.1f} °C, cél {lo}-{hi}: elég meleg, KI"
+            return "none", f"érkezés {when}: előfűtés BE marad (most {t2:.1f}, cél {lo}-{hi})"
+        if last.get("kind") == "off" and since_last < MIN_OFF_H:
+            return "none", f"érkezés {when}: KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
+        if ctx.get("windows_open"):
+            return "none", f"érkezés {when}: nyitott ablak, most nem kapcsolok BE"
+        if p_arr < lo:
+            return "on1", f"érkezés {when}: most {t2:.1f} °C, érkezéskor kb. {p_arr:.1f} lenne, cél {lo}-{hi}: előfűtés 1-es fokozattal"
+        return "none", f"érkezés {when}: most {t2:.1f} °C, érkezéskor kb. {p_arr:.1f}, cél {lo}-{hi}: nem kell előfűtés"
+
+    # 5. termosztát előrejelzéssel
     if on:
         # 2-3 fokozatról vissza 1-esre: nem teljes lekapcsolás, ezért már 1 óra után (óránkénti ellenőrzésnél)
         if stage >= 2 and since_last >= 1 and not ctx.get("s3_on") and (pred >= (lo + hi) / 2 or t2 >= lo + 0.3):
@@ -320,6 +350,7 @@ def main() -> int:
                "stage": stage, "s3_on": sw.get("switch_3") is True, "w": w,
                "windows_open": any(v is True for v in win.values()), "fresh": fresh,
                "guest_key": stay["guest_key"], "checkout": stay["checkout"], "next_arrival": stay["next_arrival"],
+               "arrival": stay.get("arrival"),
                "t_out_now": temps[0] if temps else None, "check_gap_h": CHECK_GAP_H,
                "t_out_min": min(temps[:12]) if temps else None,
                "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"])} if last else None,

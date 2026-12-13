@@ -169,3 +169,25 @@ def test_checkout_day_booking_kept():
     assert len(keep_started(rows, {"airbnb:2026-12-17": "2026-12-14"}, "2026-12-13")) == 1
     # az érkezés napján lemondott foglalás sem
     assert len(keep_started(rows, {"airbnb:2026-12-17": "2026-12-13"}, "2026-12-13")) == 1
+
+
+def test_preheat_only_when_cold():
+    """A tulaj (2026.12.13): kb. 12 órával az érkezés előtt 1-es fokozat, de csak ha hideg a lakás;
+    a vendéget 20,5-21,5 °C-os nagy szobába fogadjuk."""
+    e = ctx(guest_key=None, checkout=None, next_arrival=T0 + timedelta(hours=12), stage=0, last_action=None)
+    assert decide(dict(e, t2=19.0, tr2=0.0))[0] == "on1"
+    assert decide(dict(e, t2=21.0, tr2=0.0))[0] == "none"             # elég meleg, nem kell előfűtés
+    assert decide(dict(e, t2=21.0, tr2=-0.1))[0] == "on1"             # 12 óra alatt 19,8-ra hűlne
+    assert decide(dict(e, t2=19.0, windows_open=True))[0] == "none"
+    warm = dict(e, stage=1, t2=22.1, tr2=0.1, last_action={"kind": "on", "at": T0 - timedelta(hours=6)})
+    assert decide(warm)[0] == "off"                                  # túl a fogadási sávon
+    ok = dict(warm, t2=21.0, tr2=0.0)
+    assert decide(ok)[0] == "none"
+
+
+def test_preheat_band_until_arrival_even_with_guest_key():
+    """5 órán belül a foglalás már "bent lévő"-nek számít, de az érkezésig a fogadási sáv (20,5-21,5) dönt."""
+    arr = T0 + timedelta(hours=3)
+    e = ctx(guest_key="booking:2026-12-18:2026-12-20", checkout=T0 + timedelta(days=2), arrival=arr,
+            next_arrival=None, stage=1, t2=21.9, tr2=0.2, last_action={"kind": "on", "at": T0 - timedelta(hours=8)})
+    assert decide(e)[0] == "off"
