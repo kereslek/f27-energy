@@ -292,6 +292,10 @@ A LUXION érintőkapcsoló **közvetlenül** kapcsolja a 3 × 1000 W-ot (kb. 13 
 - **Élő térkép:** GitHub Pages, `web/index.html` (a G3 játékos térkép): a Supabase-ből olvas (bejelentkezés, mentett elrendezések, `device_latest`), RLS védi. A `config.js`-t a Pages build generálja a GitHub Variables-ból (csak publishable kulcs; a build leáll, ha secret kulcsot kap). Használat: `docs/terkep.md`.
 - **Egyszerű alaprajz:** `web/alaprajz.html`, a böngészőben fejti vissza a repó titkosított `data/latest.json.enc`-ét. Demo mód kitalált adattal.
 
+## 15/b. Új helyszín
+
+Új lakás, ház vagy ügyfél bekötése: `docs/uj-helyszin-handover.md` (átadó, kérdőív a tulajnak, állandó szabályok, lépések, tanulságok, sablonok). Az új munkamenet először végigkérdezi a tulajt.
+
 ## 16. ÁLLANDÓ EMLÉKEZTETŐ: további okos eszközök (a tulaj kérése, 2026.11.13)
 
 **Minden munkamenet, és minden ebből a projektből származó eszköz (térkép, esti e-mail, riasztások, scriptek, jövőbeli toolok) időnként emlékeztesse a tulajt:** nézze át, van-e a lakásban (vagy beszerezhető) további okos eszköz, amit érdemes bekötni és elemezni. Ha a tulaj elfelejtené, ez a memó tartja életben. Új munkamenet elején röviden említsd meg, ha régen volt szó róla.
