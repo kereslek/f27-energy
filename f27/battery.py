@@ -200,7 +200,7 @@ def battery_devices(cfg: dict | None = None) -> dict[str, dict]:
     roles = {k: v for k, v in (cfg.get("battery") or {}).items() if not k.startswith("_")}
     out = {}
     for d in cfg.get("devices") or []:
-        b = roles.get(d.get("role"))
+        b = d.get("battery") or roles.get(d.get("role"))   # eszközszintű felülírás (pl. Zigbee hőmérő gombelemmel)
         if b and not d.get("powered"):
             out[d["pink"]] = {"label": d.get("label") or d["pink"], "chem": b.get("type", "AAA"),
                               "count": b.get("count", 1)}

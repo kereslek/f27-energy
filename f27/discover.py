@@ -117,6 +117,12 @@ def match_devices(devices: list[dict], config: list[dict], role_categories: dict
             cands = _soft(cands, lambda d: d.get("category") in allowed)
         if len(cands) > 1 and c.get("exact"):
             cands = _soft(cands, lambda d: norm(d.get("name", "")) == norm(c["exact"]))
+        # azonos nevű régi és új eszköz (2026.12.13: két „F27 - Hőmérő - Konyha”): a konfig `sub` mezője
+        # (Zigbee aleszköz-e) és az online állapot dönt; a régi, offline Wi-Fi-s kiesik
+        if len(cands) > 1 and "sub" in c:
+            cands = _soft(cands, lambda d: bool(d.get("sub")) == bool(c["sub"]))
+        if len(cands) > 1 and c.get("prefer_online"):
+            cands = _soft(cands, lambda d: d.get("online") is True)
         if len(cands) == 1:
             d = cands[0]
             res.mapping[p] = d
@@ -163,6 +169,15 @@ def scales_from_spec(spec: dict) -> dict[str, dict]:
     return out
 
 
+def with_scales(meta: dict, scales: dict | None) -> dict:
+    """A konfig `scales` mezője felülírja (vagy pótolja) a Tuya-specifikáció skáláját: van eszköz, amelyik
+    nem ad specifikációt, és a hőfokot egész fokban küldi (2026.12.13, konyhai Zigbee hőmérő)."""
+    out = {k: dict(v) for k, v in (meta or {}).items()}
+    for code, sc in (scales or {}).items():
+        out[code] = {**out.get(code, {}), "scale": sc}
+    return out
+
+
 def clean(d: dict) -> dict:
     return {k: v for k, v in d.items() if k not in DROP_FIELDS}
 
@@ -206,7 +221,7 @@ def push_devices(sb: SupabaseRest, config: list[dict], res: MatchResult, specs: 
             continue
         rows.append({"pink": c["pink"], "role": c["role"], "room": c.get("room"), "label": c["label"],
                      "tuya_device_id": d["id"], "updated_at": now,
-                     "meta": scales_from_spec(specs.get(d["id"], {}))})
+                     "meta": with_scales(scales_from_spec(specs.get(d["id"], {})), c.get("scales"))})
     # Üres meta (a Tuya specifikáció lekérése hibázott vagy üres) NEM írja felül a korábbi jó skálákat:
     # az ilyen sorok meta nélkül, külön kérésben mennek (így a meglévő meta oszlop érintetlen marad).
     with_meta = [r for r in rows if r["meta"]]

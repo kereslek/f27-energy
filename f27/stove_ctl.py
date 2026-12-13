@@ -312,7 +312,7 @@ def main() -> int:
         last = state.get("last_action")
         acts = [e for e in state["log"] if e.get("action") not in (None, "none") and e.get("done")
                 and now - datetime.fromisoformat(e["t"]) < timedelta(hours=24)]
-        ctx = {"now": now, "t2": t2, "tr2": trend(pts, now), "t3": tval("3"), "t1": tval("1"), "t4": tval("4"), "t12": tval("12"),
+        ctx = {"now": now, "t2": t2, "tr2": trend(pts, now), "t3": tval("3"), "t1": tval("1"), "t4": tval("4"), "t12": tval("12"), "t13": tval("13"),
                "stage": stage, "s3_on": sw.get("switch_3") is True, "w": w,
                "windows_open": any(v is True for v in win.values()), "fresh": fresh,
                "guest_key": stay["guest_key"], "checkout": stay["checkout"], "next_arrival": stay["next_arrival"],

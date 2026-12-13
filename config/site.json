@@ -30,6 +30,7 @@
     {"pink": "2", "name": "Nagy szoba"},
     {"pink": "3", "name": "Kályha mögött"},
     {"pink": "4", "name": "Fürdő"},
-    {"pink": "12", "name": "Kis szoba polc"}
+    {"pink": "12", "name": "Kis szoba polc"},
+    {"pink": "13", "name": "Konyha"}
   ]
 }

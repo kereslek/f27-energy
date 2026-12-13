@@ -59,6 +59,8 @@ def fleet():
         dev(16, "Klíma kismegszakító (9.)", "dlq", F27, {"switch": True, "cur_power": 6420, "total_forward_energy": 9000}),
         dev(17, "Zigbee Gateway", "wg2", F27, {}),
         dev(20, "F27 - Hőmérő - Gázkonvekor feletti polc", "wsdcg", F27, {"va_temperature": 177, "va_humidity": 40}),
+        dict(dev(21, "F27 - Hőmérő - Konyha", "wsdcg", F27, {"va_temperature": 21, "va_humidity": 31, "va_battery": 100}), sub=True),
+        dev(22, "F27 - Hőmérő - Konyha", "wsdcg", F27, {"va_temperature": 210}, online=False),   # régi, 2024 óta offline
         # az F27 otthon párosítatlan eszköze és egy második "klíma" nevű IR-gomb
         dev(18, "TV konnektor", "cz", F27, {"switch_1": True}),
         dev(19, "Klíma régi távirányító", "qt", F27, {}),
@@ -434,7 +436,7 @@ class TestMatch(unittest.TestCase):
         res = D.match_devices(fleet(), CFG["devices"], CFG["role_categories"])
         self.assertTrue(res.home_filter)
         self.assertEqual(res.conflicts, {})
-        self.assertEqual(len(res.mapping), 18)
+        self.assertEqual(len(res.mapping), 19)
         self.assertEqual(res.mapping["11"]["id"], "devid011secret")
         self.assertEqual(res.mapping["X7"]["id"], "devid014secret")
         self.assertEqual(res.mapping["X9"]["id"], "devid016secret")
@@ -501,7 +503,7 @@ class TestDiscover(unittest.TestCase):
             with self._env(sb):
                 rc, out = run_main(D.main)
             self.assertEqual(rc, 0)
-            self.assertEqual(len(sb.db["devices"]), 18)
+            self.assertEqual(len(sb.db["devices"]), 19)
             x5 = sb.db["devices"]["X5"]
             self.assertEqual(x5["tuya_device_id"], "devid013secret")
             self.assertEqual(x5["role"], "breaker")
@@ -509,12 +511,12 @@ class TestDiscover(unittest.TestCase):
             self.assertEqual(x5["meta"]["total_forward_energy"]["scale"], 2)
             self.assertEqual(sb.log["bad_auth"], 0)
             self.assertEqual(self.tuya.state["unsigned"], 0)
-            self.assertIn("Párosítva: 18/18", out)
-            self.assertIn("18 eszköz frissítve (skálákkal)", out)
+            self.assertIn("Párosítva: 19/19", out)
+            self.assertIn("19 eszköz frissítve (skálákkal)", out)
             self.assertTrue((D.DATA / "latest.json.enc").exists())
             assert_public(self, out)
-            # specifikáció csak a párosított eszközökhöz: token + lista + 18
-            self.assertEqual(self.tuya.state["calls"], 20)
+            # specifikáció csak a párosított eszközökhöz: token + lista + 19
+            self.assertEqual(self.tuya.state["calls"], 21)
         finally:
             sb.close()
 
@@ -524,7 +526,7 @@ class TestDiscover(unittest.TestCase):
             with self._env(sb):
                 rc, out = run_main(D.main)
             self.assertEqual(rc, 0)
-            self.assertEqual(len(sb.db["devices"]), 18)
+            self.assertEqual(len(sb.db["devices"]), 19)
             self.assertNotIn("meta", sb.db["devices"]["X5"])
             self.assertIn("002_device_meta.sql", out)
             assert_public(self, out)
@@ -579,12 +581,12 @@ class TestCollect(unittest.TestCase):
 
     def test_first_run_writes_all_then_nothing(self):
         s1 = self.run_at(T0)
-        self.assertEqual(s1["devices"], 18)
-        self.assertEqual(s1["written"], 18)
+        self.assertEqual(s1["devices"], 19)
+        self.assertEqual(s1["written"], 19)
         self.assertEqual(s1["tuya_calls"], 2)          # token + eszközlista
         s2 = self.run_at(T0 + timedelta(minutes=10))
         self.assertEqual(s2["written"], 0)
-        self.assertEqual(s2["unchanged"], 18)
+        self.assertEqual(s2["unchanged"], 19)
 
     def test_change_and_noise(self):
         self.run_at(T0)
@@ -629,7 +631,7 @@ class TestCollect(unittest.TestCase):
     def test_hourly_heartbeat(self):
         self.run_at(T0)
         self.assertEqual(self.run_at(T0 + timedelta(minutes=59))["written"], 0)
-        self.assertEqual(self.run_at(T0 + timedelta(minutes=60))["written"], 18)
+        self.assertEqual(self.run_at(T0 + timedelta(minutes=60))["written"], 19)
 
     def test_energy_daily_and_midnight_budapest(self):
         # 2026.11.08 23:55 budapesti idő = 22:55 UTC (téli idő, UTC+1)
@@ -660,6 +662,9 @@ class TestCollect(unittest.TestCase):
         self.assertTrue(any(before.values()))
         D.push_devices(SupabaseRest(self.sb.url, self.sb.secret), CFG["devices"], res, {})   # a Tuya nem adott specifikációt
         after = {p: r.get("meta") for p, r in self.sb.db["devices"].items()}
+        # a 13-as (konyha) skáláját a konfig adja, az specifikáció nélkül is megmarad
+        self.assertEqual(after.pop("13")["va_temperature"]["scale"], 0)
+        before.pop("13")
         self.assertEqual(after, before)
 
     def test_missing_last_counter_skips_energy(self):
@@ -668,7 +673,7 @@ class TestCollect(unittest.TestCase):
             res = D.match_devices(self.f, CFG["devices"], CFG["role_categories"])
             D.push_devices(SupabaseRest(sb2.url, sb2.secret), CFG["devices"], res, {})
             s = C.collect(TuyaClient("id", "sec", self.tuya.url), SupabaseRest(sb2.url, sb2.secret), now=T0)
-            self.assertEqual(s["written"], 18)
+            self.assertEqual(s["written"], 19)
             self.assertEqual(s["energy"], 0)
             self.assertTrue(any("last_counter" in n for n in s["notes"]))
         finally:
@@ -684,7 +689,7 @@ class TestCollect(unittest.TestCase):
                  AIRBNB_ICAL_URL=ICAL_URL, BOOKING_ICAL_URL=None):
             rc, out = run_main(C.main)
         self.assertEqual(rc, 0)
-        self.assertIn("| Új állapotsor (változás vagy óránkénti életjel) | 18 |", out)
+        self.assertIn("| Új állapotsor (változás vagy óránkénti életjel) | 19 |", out)
         self.assertIn("Időjárás: 95 órás sor frissítve", out)
         self.assertIn("Foglalások: 2 foglalás, 2 lezárt időszak frissítve", out)
         assert_public(self, out)
@@ -821,7 +826,7 @@ class TestContactLogs(unittest.TestCase):
     def test_rate_limit_stops_log_fetch_but_not_the_round(self):
         self.tuya.state["log_fail"] = (40000309, "The log query is too frequent, please try again later!")
         s = C.collect(TuyaClient("id", "sec", self.tuya.url), SupabaseRest(self.sb.url, self.sb.secret), now=T0, cache={})
-        self.assertEqual(s["written"], 18)                                  # a pillanatképek beírva
+        self.assertEqual(s["written"], 19)                                  # a pillanatképek beírva
         self.assertEqual((s["log_errors"], s["log_events"]), (1, 0))
         self.assertEqual(self.tuya.state["log_calls"], 1)                   # az első hiba után abbahagyja
 
@@ -912,7 +917,7 @@ class TestHistory(unittest.TestCase):
         self.sb.db.pop("tuya_log")
         s = self.run_at(T0)
         self.assertIn("007_history.sql", "\n".join(s["notes"]))
-        self.assertEqual(s["written"], 18)
+        self.assertEqual(s["written"], 19)
 
     def test_report_counts_only(self):
         self.tuya.state["logs"][self.X5] = [self.ev("add_ele", 1234, T0 - timedelta(hours=2))]
