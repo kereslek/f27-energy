@@ -57,6 +57,14 @@
       "B": 66269,
       "mode": "Foto",
       "note": "a tulaj fotója (A1 …7754: 55 244,9 körül; B …4809: 66 269,4-5). 2026.09.13 óta A1 5,4, B 17,3 kWh/nap (fűtési szezon)."
+    },
+    {
+      "date": "2026-12-13",
+      "time": "15:15",
+      "A1": 55305.2,
+      "B": 66710.0,
+      "mode": "Foto",
+      "note": "a tulaj fotója (A1 …7754: 055305,2; B …4809: 066710,0-1). 11.28 óta (15,1 nap) A1 60,3 kWh (4,0/nap), B 440,5 kWh (29,2/nap); a B-ből a kályha (X5, Tuya-mérés) 366 kWh, a maradék kb. 74 kWh (4,9/nap) a bojler és ami még a B-n van."
     }
   ],
   "gas": {
@@ -77,6 +85,13 @@
         "m3": 464.23,
         "mode": "Foto",
         "note": "a tulaj fotója: 00464, piros 234. Ellenőrizendő: a számlák szerinti 2025.07-2026.07 év (463 m³) és az utána számlázott kb. 34 m³ alapján ennél többet várnánk."
+      },
+      {
+        "date": "2026-12-13",
+        "time": "15:15",
+        "m3": 520.01,
+        "mode": "Foto",
+        "note": "a tulaj fotója: 00520, piros 010. 11.28 óta 55,8 m³ (3,7 m³/nap; 12.09-11. között a takarító feljebb vette a gázt). A 11.28-i és ez a pont egymással egybevág; a régi diktált havi pontok (2025.08-2026.07 összesen 459 m³) viszont 2026.07.22-re kb. 465 m³-es állást adnának, ami a 11.28-i 464-gyel nem fér össze (júl.-nov. között legalább 60-100 m³ fogyott): a korábbi diktálások valószínűleg túl magasak voltak, a gázt eddig a valósnál többre számlázták."
       }
     ]
   },
@@ -99,6 +114,13 @@
         "m3": 25.64,
         "mode": "Foto",
         "note": "a tulaj fotója: 00025, piros 6-4. Ha 0-ról indult: 109 nap alatt kb. 0,24 m³/nap (hideg víz, a bojleren átmenő meleg vízzel együtt)."
+      },
+      {
+        "date": "2026-12-13",
+        "time": "15:15",
+        "m3": 28.99,
+        "mode": "Foto",
+        "note": "a tulaj fotója: 00028, piros 99. 11.28 óta 3,35 m³ (0,22 m³/nap, kb. 220 l/nap, vendégekkel)."
       }
     ]
   }
