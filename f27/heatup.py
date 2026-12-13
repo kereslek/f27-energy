@@ -40,7 +40,9 @@ def export() -> int:
     wx = paged(sb, "weather_hourly", "ts,temp,wind,radiation,cloud,is_forecast", ts=f"gte.{SINCE}", order="ts.asc")
     ds = paged(sb, "device_status", "pink,ts,status", pink=f"in.({','.join(WINDOWS)})", ts=f"gte.{SINCE}",
                order="ts.asc")
-    win = [{"pink": r["pink"], "ts": r["ts"], "open": (r.get("status") or {}).get("doorcontact_state")}
+    win = [{"pink": r["pink"], "ts": r["ts"], "open": (r.get("status") or {}).get("doorcontact_state"),
+            "bat": (r.get("status") or {}).get("battery_percentage"),
+            "src": (r.get("status") or {}).get("_src")}
            for r in ds if isinstance((r.get("status") or {}).get("doorcontact_state"), bool)]
     write_encrypted_json(OUT, {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                "metrics_hourly": mh, "weather_hourly": wx, "windows": win}, pw)
