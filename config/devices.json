@@ -20,7 +20,7 @@
     {"pink": "3",  "role": "thermo",  "room": "nagyszoba", "label": "Hőmérő, cserépkályha mögött", "match": ["cserépkályha mögött"], "exact": "F27 - Hőmérő - Cserépkályha mögött", "pos": [380, 312]},
     {"pink": "4",  "role": "thermo",  "room": "furdo",     "label": "Hőmérő, fürdő",              "match": ["hőmérő - fürdőszoba"], "exact": "F27 - Hőmérő - Fürdőszoba", "pos": [312, 360]},
     {"pink": "5",  "role": "contact", "room": "eloszoba",  "label": "Bejárati ajtó",              "match": ["bejárati ajtó"], "exact": "F27 - bejárati ajtó", "pos": [302, 594]},
-    {"pink": "6",  "role": "contact", "room": "tarolo",    "label": "Tároló ajtó (privát)",              "match": ["tároló helyiség"], "exact": "F27 - tároló helyiség", "pos": [312, 494]},
+    {"pink": "6",  "role": "contact", "room": "tarolo",    "label": "Tároló ajtó (privát)",              "match": ["tároló helyiség"], "exact": "F27 - tároló helyiség", "pos": [312, 494], "battery_installed": "2025-12-01", "_battery_note": "A tulaj (2026.12.13): ebben még soha nem cserélt elemet, az első bekapcsolás óta, legalább egy éve ugyanaz az elem megy; a pontos nap nem ismert. Ha kicseréli, a csereészlelés felülírja."},
     {"pink": "7",  "role": "contact", "room": "konyha",    "label": "Konyha ablak",               "match": ["konyha ablak"], "exact": "F27 - Konyha ablak", "pos": [218, 592]},
     {"pink": "8",  "role": "contact", "room": "kisszoba",  "label": "Kis szoba ablak",            "match": ["kis szoba - ablak"], "exact": "F27 - Kis szoba - ablak", "pos": [405, 592]},
     {"pink": "9",  "role": "contact", "room": "nagyszoba", "label": "Nagy szoba bal ablak",       "match": ["nagy szoba - bal ablak"], "exact": "F27 - Nagy szoba - bal ablak", "pos": [327, 48]},

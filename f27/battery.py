@@ -41,6 +41,11 @@ CHEM = {
     "CR2032": {"life_days": 365, "dead_pct": 10, "knee_pct": 30, "knee_factor": 2.5,
                "_note": "CR2032 lítium gombelem Zigbee érzékelőben: sokáig lapos, a végén zuhan"},
 }
+# A térd fölött a mért (30 napos) merülés legfeljebb ennyiszerese lehet a hosszú távú ütemnek. A gombelem
+# százaléka feszültségből számolt: hidegben, sok nyitás után napokra leesik, aztán visszajön. A tároló
+# érzékelője (6) 9 nap alatt 67-ről 53%-ra esett, a nyers meredekség 3 hétre jósolta a lemerülést, pedig
+# a tulaj szerint legalább egy éve megy ugyanazzal az elemmel (2026.12.13).
+RATE_CAP = 2.0
 STATE_RANK = {"low": 0, "middle": 1, "high": 2}
 DUE30, DUE14 = 30, 14
 MAX_SAMPLES = 200
@@ -144,6 +149,11 @@ def forecast(row: dict, chem: str, online: bool | None, today: date) -> dict:
         slope = _theil_sen(pts) if len(pts) >= 2 and pts[-1][0] - pts[0][0] >= 3 else None
         if slope is not None and slope < 0:
             rate, basis, spread = -slope, "mért merülés", 0.3
+            if p > knee:
+                # hosszú távú ütem: ismert betételi naptól 100%-ról indulva, különben az elemprofil
+                base = (100.0 - p) / age if age is not None and age >= 60 else 90.0 / life
+                if rate > RATE_CAP * base:
+                    rate, basis = RATE_CAP * base, "mért merülés, tompítva"
         else:
             # nincs még mérhető esés: az elemprofil átlagos üteme (90 százalékpont / élettartam)
             rate, basis, spread = 90.0 / life, ("tanult élettartam" if learned else "elemprofil"), 0.5
@@ -203,7 +213,7 @@ def battery_devices(cfg: dict | None = None) -> dict[str, dict]:
         b = d.get("battery") or roles.get(d.get("role"))   # eszközszintű felülírás (pl. Zigbee hőmérő gombelemmel)
         if b and not d.get("powered"):
             out[d["pink"]] = {"label": d.get("label") or d["pink"], "chem": b.get("type", "AAA"),
-                              "count": b.get("count", 1)}
+                              "count": b.get("count", 1), "installed": d.get("battery_installed")}
     return out
 
 
@@ -223,6 +233,8 @@ def plan(devs: dict, latest: dict, rows: dict, today: date) -> tuple[list[dict],
             row = dict(rows.get(pink) or {"pink": pink})     # offline, elemjelzés nélkül: "offline" szint, push nélkül
         else:
             row = update(rows.get(pink) or {"pink": pink}, r[0], r[1], today)
+        if not row.get("changed_at") and info.get("installed"):
+            row["changed_at"] = info["installed"]            # a tulaj tudja, mikor tette be (pl. a 6-os, 2026.12.13)
         fc = forecast(row, info["chem"], cur.get("online"), today)
         notified = dict(row.get("notified") or {})
         if fc["level"] == "due14" and "due14" not in notified:          # 14 napon belül: egyetlen push

@@ -248,7 +248,7 @@
     '12': { name: 'Hőmérő, kis szoba polc (konvektor fölött)', room: 'Kis szoba', kind: 'thermo', cat: 'temp', powered: true },
     '13': { name: 'Hőmérő, konyha (hűtő fölötti polc, Zigbee)', room: 'Konyha', kind: 'thermo', cat: 'temp' },
     '5': { name: 'Bejárati ajtó', room: 'Előszoba', kind: 'contact', cat: 'door' },
-    '6': { name: 'Tároló ajtó (privát)', room: 'Előszoba', kind: 'contact', cat: 'door' },
+    '6': { name: 'Tároló ajtó (privát)', room: 'Előszoba', kind: 'contact', cat: 'door', batInstalled: '2025-12-01' },
     '7': { name: 'Konyha ablak', room: 'Konyha', kind: 'contact', cat: 'door' },
     '8': { name: 'Kis szoba ablak', room: 'Kis szoba', kind: 'contact', cat: 'door' },
     '9': { name: 'Nagy szoba bal ablak', room: 'Nagy szoba', kind: 'contact', cat: 'door' },
@@ -1917,7 +1917,7 @@
       if (this._batMemo && this._batMemo.b === b && this._batMemo.live === live && this._batMemo.day === day) return this._batMemo.rows;
       var latest = {};
       Object.keys(live || {}).forEach(function (k) { if (k !== '__any') latest[k] = live[k]; });
-      var devs = batPinks().map(function (k) { return { pink: k, role: DEVINFO[k].kind, label: DEVINFO[k].name }; });
+      var devs = batPinks().map(function (k) { return { pink: k, role: DEVINFO[k].kind, label: DEVINFO[k].name, installed: DEVINFO[k].batInstalled }; });
       var rows = window.F27Battery.merge(b.rows, window.F27Battery.build(devs, latest, b.hist, Date.now()));
       this._batMemo = { b: b, live: live, day: day, rows: rows };
       return rows;

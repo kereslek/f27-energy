@@ -21,6 +21,7 @@
     AAA: { life: 150, dead: 10, knee: 40, kf: 1.6 },
     CR2032: { life: 365, dead: 10, knee: 30, kf: 2.5 }
   };
+  var RATE_CAP = 2;
   var CHEM_BY_ROLE = { thermo: 'AAA', contact: 'CR2032', pir: 'CR2032' };
   var RANK = { low: 0, middle: 1, high: 2 };
   var JUMP = 25, DAY = 864e5;
@@ -82,8 +83,15 @@
       var win = pc > p.knee ? 30 : 14;
       var pts = s.filter(function (x) { return today - dnum(x[0]) <= win; }).map(function (x) { return [dnum(x[0]) - today, x[1]]; });
       var slope = pts.length >= 2 && pts[pts.length - 1][0] - pts[0][0] >= 3 ? theilSen(pts) : null, rate, spread;
-      if (slope != null && slope < 0) { rate = -slope; basis = 'mért merülés'; spread = 0.3; }
-      else { rate = 90 / life; basis = 'elemprofil'; spread = 0.5; }
+      if (slope != null && slope < 0) {
+        rate = -slope; basis = 'mért merülés'; spread = 0.3;
+        // a térd fölött legfeljebb a hosszú távú ütem kétszerese (f27/battery.py RATE_CAP): a gombelem
+        // százaléka hidegben, sok nyitás után napokra leesik (a 6-os, 2026.12.13)
+        if (pc > p.knee) {
+          var base = age != null && age >= 60 ? (100 - pc) / age : 90 / life;
+          if (rate > RATE_CAP * base) { rate = RATE_CAP * base; basis = 'mért merülés, tompítva'; }
+        }
+      } else { rate = 90 / life; basis = 'elemprofil'; spread = 0.5; }
       var days = pc > p.knee ? (pc - p.knee) / rate + (p.knee - p.dead) / (rate * p.kf)
         : (pc - p.dead) / (rate * (basis === 'mért merülés' ? 1 : p.kf));
       lo = days * (1 - spread); hi = days * (1 + spread);
@@ -118,6 +126,7 @@
       var lt = (latest || {})[d.pink], row = by[d.pink] || { samples: [], changed: null, kind: null };
       var r = lt && reading(lt.status);
       if (r) update(row, r.kind, r.v, today);
+      if (!row.changed && d.installed) row.changed = d.installed;   // a tulaj tudja, mikor tette be
       var fc = forecast(row, chem, lt ? lt.online : null, today);
       if (!lt && fc.level === 'unknown') return;           // még sosem jelentkezett: nincs mit mondani
       out.push({ pink: d.pink, label: d.label || d.pink, level: fc.level, eta_lo: fc.eta_lo, eta_hi: fc.eta_hi,

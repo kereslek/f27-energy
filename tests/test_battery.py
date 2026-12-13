@@ -26,12 +26,14 @@ class ReadingTest(unittest.TestCase):
 
 class PercentTest(unittest.TestCase):
     def test_linear_drain_above_knee(self):
-        # 1 %/nap 90-ről: a térdig (30) 60 nap, alatta 2,5-szer gyorsabb: (30-10)/2.5 = 8 -> kb. 58 nap mostantól
+        # 1 %/nap 90-ről, 10 napig: a térd fölött a mért ütem legfeljebb a profil kétszerese (RATE_CAP,
+        # 2 * 90/365 = 0,49 %/nap), mert a gombelem rövid esése gyakran visszajön (2026.12.13)
         row = feed([(d, 90 - d) for d in range(0, 11)])
         fc = B.forecast(row, "CR2032", True, D0 + timedelta(days=10))
-        self.assertEqual(fc["basis"], "mért merülés")
+        self.assertEqual(fc["basis"], "mért merülés, tompítva")
         self.assertEqual(fc["level"], "ok")
-        self.assertTrue(40 <= fc["eta_lo"] <= 60 <= fc["eta_hi"], fc)
+        self.assertTrue(80 <= fc["eta_lo"] <= 138 <= fc["eta_hi"], fc)
+
 
     def test_below_knee_uses_recent_rate(self):
         row = feed([(0, 40), (5, 38), (10, 30), (13, 22)])
@@ -268,3 +270,30 @@ def test_uniform_rows_new_offline_device():
     assert set(out[0]) == set(out[1]) == set(full)
     assert out[1]["samples"] == [] and out[1]["lifetimes"] == [] and out[1]["kind"] is None
     assert out[0]["samples"] == [1]
+
+
+def test_cr2032_short_dip_is_damped():
+    """A tároló érzékelője (6), 2026.12.13: 9 nap alatt 67 -> 53%; ez nem 3 hét, hanem hónapok."""
+    from f27.battery import forecast
+    today = date(2026, 12, 13)
+    samples = [["2026-11-20", 68], ["2026-12-01", 67], ["2026-12-04", 66], ["2026-12-08", 60], ["2026-12-13", 53]]
+    f = forecast({"kind": "pct", "samples": samples}, "CR2032", True, today)
+    assert f["level"] == "ok" and f["basis"] == "mért merülés, tompítva" and f["eta_lo"] > 30
+    g = forecast({"kind": "pct", "samples": samples, "changed_at": "2025-12-01"}, "CR2032", True, today)
+    assert g["eta_lo"] > f["eta_lo"] and g["eta_lo"] >= 60
+
+
+def test_cr2032_below_knee_not_damped():
+    from f27.battery import forecast
+    today = date(2026, 12, 13)
+    samples = [["2026-12-01", 29], ["2026-12-07", 22], ["2026-12-13", 15]]
+    f = forecast({"kind": "pct", "samples": samples}, "CR2032", True, today)
+    assert f["basis"] == "mért merülés" and f["level"] == "due14"
+
+
+def test_installed_hint_sets_changed_at():
+    from f27.battery import plan
+    devs = {"6": {"label": "Tároló", "chem": "CR2032", "count": 1, "installed": "2025-12-01"}}
+    latest = {"6": {"online": True, "status": {"battery_percentage": 53}}}
+    up, _ = plan(devs, latest, {}, date(2026, 12, 13))
+    assert up[0]["changed_at"] == "2025-12-01"
