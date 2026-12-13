@@ -329,6 +329,16 @@ def main() -> int:
         entry.update({k: (v.isoformat(timespec="seconds") if isinstance(v, datetime) else v)
                       for k, v in ctx.items() if k not in ("now", "last_action", "override")})
         entry.update({"switches": sw, "windows": win, "action": action, "reason": reason, "done": False})
+        # hőmérők frissessége (diagnosztika): online, utolsó jelentés óta eltelt perc, pára
+        seen = {}
+        for p in ("1", "2", "3", "4", "12", "13"):
+            d = snap.get(p)
+            if d:
+                lr = last_report(d)
+                st = d.get("status") or {}
+                seen[p] = {"online": d.get("online"), "age_min": None if lr is None else round((now - lr).total_seconds() / 60),
+                           "hum": st.get("va_humidity", st.get("humidity_value"))}
+        entry["seen"] = seen
         if mode in ("dontes", "be2") and action != "none":
             codes = {"on1": [("switch_1", True)], "off3": [("switch_3", False)],
                      "on2": [(c, True) for c in ("switch_1", "switch_2") if sw.get(c) is not True],
