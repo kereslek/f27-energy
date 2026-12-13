@@ -25,7 +25,9 @@ A döntés (a tulajjal egyeztetve, 2026.12.11; a határok a naplóból finomodna
     csak 20 °C alatt BE). A beavatkozás hőfokát vendégenként (foglalásonként) feljegyezzük: tanulunk.
   * Távozás előtti levezetés (wind-down): ha holnap vagy ma van kijelentkezés (10:00), a kályha
     lead_h(kint) órával előtte KI-megy, és onnan a kijelentkezésig nem kapcsol BE (csak 19,5 °C alatt).
-  * Üres lakás (friss naptár, nincs bent vendég, és 36 órán belül nincs érkezés): KI (17 °C alatt BE).
+  * Üres lakás (friss naptár, nincs bent vendég, és 12 órán belül nincs érkezés): KI (17 °C alatt BE).
+    Előfűtés: kb. 12 órával az érkezés előtt (a tulaj, 2026.12.13), a 4 órás ellenőrzés miatt a
+    következő körig hátralévő idő felével korábban is indulhat.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ from .tuya import TuyaClient
 OUT = Path("data/stove_ctl.json.enc")
 GAP_S = 3.5
 CHECKOUT_H, CHECKIN_H = 10, 15
-PREHEAT_H = 36
+PREHEAT_H = 12                 # előfűtés ennyi órával az érkezés előtt (a tulaj, 2026.12.13)
 MIN_OFF_H, MIN_ON_H = 3.0, 4.0
 MAX_ACTIONS_24H = 4
 OVERRIDE_H = 4.0
@@ -182,9 +184,9 @@ def decide(ctx: dict) -> tuple[str, str]:
     # 2. üres lakás
     if ctx.get("fresh") and not ctx.get("guest_key"):
         na = ctx.get("next_arrival")
-        if na is None or (na - now).total_seconds() / 3600 > PREHEAT_H:
+        if na is None or (na - now).total_seconds() / 3600 > PREHEAT_H + ctx.get("check_gap_h", 4.0) / 2:
             if on:
-                return "off", "üres lakás, 36 órán belül nincs érkezés"
+                return "off", f"üres lakás, {PREHEAT_H} órán belül nincs érkezés"
             if t2 < 17.0:
                 return "on1", f"üres lakás, de {t2:.1f} °C: fagyvédő temperálás"
             return "none", "üres lakás, a kályha KI marad"

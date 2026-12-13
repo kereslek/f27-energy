@@ -97,7 +97,15 @@ def test_ki_refuses_stale_calendar(monkeypatch, tmp_path):
 
 
 def test_auto_turns_on_for_new_booking(monkeypatch, tmp_path):
-    assert run(monkeypatch, tmp_path, "auto", SAME_DAY, False) == (0, [True])
+    # ma 15:00-kor érkezik: 11:30-kor (3,5 óra) még nem, 12:02-kor (kb. 3 óra) BE (a tulaj, 2026.12.13)
+    assert run(monkeypatch, tmp_path, "auto", SAME_DAY, False)[1] == []
+    noon = datetime(2026, 12, 7, 11, 2, tzinfo=timezone.utc)
+    assert run(monkeypatch, tmp_path, "auto", SAME_DAY, False, now=noon) == (0, [True])
+
+
+def test_auto_on_when_guest_already_inside(monkeypatch, tmp_path):
+    inside = [{"source": "booking", "kind": "reservation", "start_date": "2026-12-06", "end_date": "2026-12-09"}]
+    assert run(monkeypatch, tmp_path, "auto", inside, False) == (0, [True])
 
 
 def test_auto_idle_when_empty(monkeypatch, tmp_path):

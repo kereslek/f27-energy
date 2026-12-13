@@ -80,8 +80,10 @@ def test_empty_flat():
     e = ctx(guest_key=None, checkout=None, next_arrival=T0 + timedelta(hours=60))
     assert decide(e)[0] == "off"
     assert decide(dict(e, stage=0, t2=16.0))[0] == "on1"
-    soon = dict(e, next_arrival=T0 + timedelta(hours=20), stage=0, t2=20.0, tr2=-0.2)
-    assert decide(soon)[0] == "on1"                                                  # előfűtés
+    far = dict(e, next_arrival=T0 + timedelta(hours=20), stage=0, t2=20.0, tr2=-0.2)
+    assert decide(far)[0] == "none"                                                  # még korai (12 óra, a tulaj)
+    soon = dict(far, next_arrival=T0 + timedelta(hours=13))
+    assert decide(soon)[0] == "on1"                                                  # előfűtés (12 óra + a kör fele)
 
 
 def test_night_band():

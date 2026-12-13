@@ -55,6 +55,7 @@ PINK = "X7"
 HEAT_W = 1000.0
 POLL_S, POLL_MAX_S = 5, 75
 GAP_S = 3.5                    # két kapcsolás között legalább 3 mp
+BOILER_LEAD_H = 3.0            # a bojler ennyi órával a 15:00-s bejelentkezés előtt kapcsol BE (a tulaj, 2026.12.13)
 PREHEAT_H = 36                 # ennyi órán belüli érkezésnél jöhet előfűtés, és nem kapcsolunk le
 STOVE_MAX = 2                  # távolról legfeljebb ennyi kályhafokozat (2 kW); a 3. soha
 HARD_STOP_S = 150              # eddig a pontig mindenképp visszaállítunk
@@ -81,6 +82,10 @@ def booking_view(sb, now: datetime) -> dict:
     return {"today": today.isoformat(), "fresh": calendars_fresh(sb, now),
             "arrival_h": None if arr is None else round(arr, 1),
             "tonight": night_of(rows, today) is not None,
+            # ma érkező vendég: hány óra a 15:00-s bejelentkezésig (None, ha ma nincs érkezés)
+            "arrive_today_h": next((round((datetime(today.year, today.month, today.day, 15, tzinfo=BUDAPEST)
+                                           - now).total_seconds() / 3600, 1)
+                                    for r in rows if r["start_date"] == today.isoformat()), None),
             "next10": [{k: r[k] for k in ("source", "kind", "start_date", "end_date")}
                        for r in rows if r["start_date"] <= horizon]}
 
@@ -154,8 +159,14 @@ def calendar_mode(action: str) -> int:
             else:
                 want = False
         elif action == "auto":
-            need = bv["tonight"] or not bv["fresh"]
-            if not need:
+            # a tulaj (2026.12.13): elég 3 órával a bejelentkezés előtt BE (a vendég nem rögtön zuhanyozik);
+            # ha a vendég már bent van (nem ma érkezik), vagy a naptár nem friss: BE
+            ah = bv.get("arrive_today_h")
+            early = bv["tonight"] and ah is not None and ah > BOILER_LEAD_H
+            need = (bv["tonight"] and not early) or not bv["fresh"]
+            if early and bv["fresh"]:
+                decision = f"nem kapcsol még (ma {ah:.1f} óra múlva érkezik, {BOILER_LEAD_H:.0f} órával előtte BE)"
+            elif not need:
                 decision = "nem kapcsol (ma éjjelre nincs esemény, a naptár friss)"
             elif s["switch"] is True:
                 decision = "nem kapcsol (már BE van)"
