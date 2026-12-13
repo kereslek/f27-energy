@@ -333,13 +333,14 @@ def main() -> int:
         entry.update({"switches": sw, "windows": win, "action": action, "reason": reason, "done": False})
         # hőmérők frissessége (diagnosztika): online, utolsó jelentés óta eltelt perc, pára
         seen = {}
-        for p in ("1", "2", "3", "4", "12", "13"):
+        for p in ("1", "2", "3", "4", "12", "13", "5", "6", "7", "8", "9", "10"):
             d = snap.get(p)
             if d:
                 lr = last_report(d)
                 st = d.get("status") or {}
                 seen[p] = {"online": d.get("online"), "age_min": None if lr is None else round((now - lr).total_seconds() / 60),
-                           "hum": st.get("va_humidity", st.get("humidity_value"))}
+                           "hum": st.get("va_humidity", st.get("humidity_value")),
+                           "bat": st.get("battery_percentage", st.get("va_battery", st.get("battery_state")))}
         entry["seen"] = seen
         if mode in ("dontes", "be2") and action != "none":
             codes = {"on1": [("switch_1", True)], "off3": [("switch_3", False)],
