@@ -248,7 +248,9 @@ def main() -> int:
             if not d or d.get("online") is False:
                 return None
             t = last_report(d)
-            return None if t is None or now - t > timedelta(hours=3) else temp_of(d["status"], d.get("meta"))
+            # a 12-es és a 13-as csak változáskor jelent (a konyhai egész fokonként): online állapotban a régebbi érték is él
+            max_h = 24 if p in ("12", "13") else 3
+            return None if t is None or now - t > timedelta(hours=max_h) else temp_of(d["status"], d.get("meta"))
         hist = sb.select("device_status", "pink,ts,status", pink="in.(2)",
                          ts=f"gte.{(now - timedelta(hours=4)).isoformat()}", order="ts.asc", limit="500")
         meta2 = (dev.get("2") or {}).get("meta")

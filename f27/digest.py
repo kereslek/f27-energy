@@ -51,7 +51,7 @@ BATTERY_SENSORS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "13")
 # Csak a hőmérők: ők rendszeresen jelentenek, a hallgatásuk hiba. A nyílászárók csak nyitáskor és
 # záráskor szólnak, egy zárt, nem használt ablak napokig hallgat, ez nem hír (a tulaj kérése); náluk
 # csak a NYITVA jelzés mellé írjuk oda, ha régi lehet.
-STALE = {"1": 6, "2": 6, "3": 6, "4": 6, "12": 3, "13": 6}   # óra (a 12-es USB-tápos, sűrűbben jelent)
+STALE = {"1": 6, "2": 6, "3": 6, "4": 6, "12": 24, "13": 24}   # óra (a 12-es és a 13-as csak változáskor jelent, nyugodt lakásban órákig hallgat)
 CONTACT_STALE_H = 24
 KIND = {"fired": "Riasztás", "resolved": "Megszűnt", "test": "Próba"}
 # VÉDŐSZABÁLY (a tulaj, 2026.11.15), enyhítve 2026.11.30-án (a tulaj döntése: „b”): egy éjszaka csak akkor
