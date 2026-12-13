@@ -1,0 +1,6 @@
+{
+  "_comment": "A gázkonvektor (Lampart Gála Elegance 50, kis szoba) gombjának kézi állításai, ahogy a tulaj vagy a takarító jelzi. A gomb: gyújtás (csillag), 1-7 fokozat (7 a legmelegebb). Okos vezérlés nincs; ez a napló a 12-es (polc, közvetlenül a konvektor fölött) és az 1-es (kis szoba keleti fala) hőmérő különbségéből tanuló konvektor-felismerés kalibrálásához kell.",
+  "events": [
+    {"t": "2026-12-13T15:10:00+01:00", "setting": 4, "by": "tulaj", "note": "üres lakás a 12.18-i érkezésig; előtte ismeretlen (a takarító 12.09-én feljebb vette)"}
+  ]
+}
