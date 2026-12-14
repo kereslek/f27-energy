@@ -280,8 +280,10 @@ def main() -> int:
             if not d or d.get("online") is False:
                 return None
             t = last_report(d)
-            # a 12-es és a 13-as csak változáskor jelent (a konyhai egész fokonként): online állapotban a régebbi érték is él
-            max_h = 24 if p in ("12", "13") else 3
+            # a hőmérők csak változáskor jelentenek: online állapotban a régebbi érték is él. A 12-es és a 13-as
+            # akár egy napig hallgat; a nagy szoba hőmérője (2) nyugodt üres lakásban 4-5 órát (2026.12.14:
+            # 279 perc), ezért a többinél 12 óra, különben az előfűtés döntése elmaradna
+            max_h = 24 if p in ("12", "13") else 12
             return None if t is None or now - t > timedelta(hours=max_h) else temp_of(d["status"], d.get("meta"))
         hist = sb.select("device_status", "pink,ts,status", pink="in.(2)",
                          ts=f"gte.{(now - timedelta(hours=4)).isoformat()}", order="ts.asc", limit="500")
