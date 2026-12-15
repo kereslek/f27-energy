@@ -232,15 +232,37 @@ def parse_ts(s) -> datetime | None:
 
 
 def last_report(dev: dict) -> datetime | None:
-    upd = (dev.get("status") or {}).get("_upd")
+    """Utolsó jelentés. Alapból a Tuya update_time-ja (_upd). Hálózati (nem elemes) eszköznél ez nem mindig
+    frissül adatküldéskor (a 12-es polci hőmérő 12.13 óta "hallgatott", közben a hőfoka és a párája
+    változott, 2026.12.15), ezért ott a sor saját ideje is számít, a frissebb dönt. Elemesnél marad a
+    Tuya-idő, hogy a csendben elhaló érzékelő ne tűnjön frissnek az óránkénti életjel-soroktól."""
+    st = dev.get("status") or {}
+    upd = st.get("_upd")
+    ts = parse_ts(dev.get("ts"))
     if isinstance(upd, (int, float)) and not isinstance(upd, bool) and upd > 0:
-        return datetime.fromtimestamp(upd, timezone.utc)
-    return parse_ts(dev.get("ts"))
+        t = datetime.fromtimestamp(upd, timezone.utc)
+        return ts if dev.get("pink") in powered_pinks() and ts is not None and ts > t else t
+    return ts
+
+
+_POWERED: set | None = None
+
+
+def powered_pinks() -> set:
+    """A konfigban hálózati tápúnak jelölt eszközök (devices.json: "powered": true)."""
+    global _POWERED
+    if _POWERED is None:
+        try:
+            cfg = json.loads(open(SITE.devices_config, encoding="utf-8").read())
+            _POWERED = {d["pink"] for d in cfg.get("devices") or [] if d.get("powered")}
+        except (OSError, ValueError, KeyError):
+            _POWERED = set()
+    return _POWERED
 
 
 def snapshot(devices: list[dict], latest: list[dict]) -> dict:
     meta = {d.get("pink"): d.get("meta") for d in devices or []}
-    return {r["pink"]: {"online": r.get("online"), "status": r.get("status") or {}, "ts": r.get("ts"),
+    return {r["pink"]: {"pink": r["pink"], "online": r.get("online"), "status": r.get("status") or {}, "ts": r.get("ts"),
                         "meta": meta.get(r["pink"])} for r in latest or [] if r.get("pink")}
 
 

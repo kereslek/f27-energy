@@ -641,3 +641,16 @@ class TestPublicOutput(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_last_report_powered_uses_row_time():
+    """A 12-es (hálózati tápú) hőmérő Tuya-ideje állhat, miközben adatot küld: ott a sor ideje is számít;
+    elemes eszköznél marad a Tuya-idő (2026.12.15)."""
+    from datetime import datetime, timezone
+    from f27 import alerts as A
+    old = int(datetime(2026, 12, 13, 14, tzinfo=timezone.utc).timestamp())
+    row = "2026-12-15T20:00:00+00:00"
+    p12 = {"pink": "12", "status": {"_upd": old}, "ts": row}
+    p1 = {"pink": "1", "status": {"_upd": old, "battery_state": "high"}, "ts": row}
+    assert A.last_report(p12) == datetime(2026, 12, 15, 20, tzinfo=timezone.utc)
+    assert A.last_report(p1) == datetime(2026, 12, 13, 14, tzinfo=timezone.utc)

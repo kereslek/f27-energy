@@ -1099,10 +1099,15 @@
     return Object.keys(c.temps).filter(function (p) { return c.temps[p].on; }).length + (c.openHeat.on ? 1 : 0) + (c.acMaxOpen.on ? 1 : 0);
   }
   function alThr(v) { return Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : fmtNum(v, 1); }
+  // utolsó jelentés (f27/alerts.py last_report): hálózati eszköznél a sor ideje is számít, mert a Tuya
+  // update_time-ja nem mindig frissül adatküldéskor (12-es polci hőmérő, 2026.12.15)
   function alLast(d) {
-    var u = d && d.status && d.status._upd;
-    if (typeof u === 'number' && u > 0) return u * 1000;
+    var st = (d && d.status) || {}, u = st._upd;
     var t = d && d.ts ? Date.parse(d.ts) : NaN;
+    if (typeof u === 'number' && u > 0) {
+      var powered = !['battery_percentage', 'va_battery', 'battery_value', 'battery_state'].some(function (c) { return c in st; });
+      return powered && isFinite(t) && t > u * 1000 ? t : u * 1000;
+    }
     return isFinite(t) ? t : null;
   }
   function alThermo(src, p, now) {
@@ -1371,7 +1376,7 @@
         var ir = info.kind === 'ir';
         var has = !!d || (ir && !!gw);
         var online = ir ? (gw ? gw.online !== false : null) : d ? d.online !== false : null;
-        var upd = ir ? null : typeof stt._upd === 'number' ? stt._upd * 1000 : (d && d.ts ? Date.parse(d.ts) : null);
+        var upd = ir ? null : alLast(d);
         var age = upd != null && isFinite(upd) ? now - upd : null;
         var batt = batteryOf(stt);
         var value = 'nincs adat', valCls = 'muted', open = null;
