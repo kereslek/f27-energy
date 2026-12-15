@@ -38,7 +38,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .alerts import snapshot, temp_of, open_of, watts_of, last_report
+from .alerts import snapshot, temp_of, open_of, watts_of, last_report, parse_ts
 from .bookings import BUDAPEST, calendars_fresh
 from .crypto import password_from_env, read_encrypted_json, write_encrypted_json
 from .supa import SupabaseRest
@@ -279,7 +279,10 @@ def main() -> int:
             d = snap.get(p)
             if not d or d.get("online") is False:
                 return None
-            t = last_report(d)
+            # a Tuya "utolsó jelentés" ideje (update_time) nem minden eszköznél frissül adatküldéskor: a 12-es
+            # polci hőmérő hőfoka és párája 12.13 óta változik, a Tuya-ideje mégis áll (2026.12.15). Ezért a
+            # sor saját ideje (device_latest.ts, változáskor és óránként íródik) is számít, a frissebb dönt
+            t = max([x for x in (last_report(d), parse_ts(d.get("ts"))) if x is not None], default=None)
             # a hőmérők csak változáskor jelentenek: online állapotban a régebbi érték is él. A 12-es és a 13-as
             # akár egy napig hallgat; a nagy szoba hőmérője (2) nyugodt üres lakásban 4-5 órát (2026.12.14:
             # 279 perc), ezért a többinél 12 óra, különben az előfűtés döntése elmaradna
@@ -373,7 +376,9 @@ def main() -> int:
             if d:
                 lr = last_report(d)
                 st = d.get("status") or {}
+                rt = parse_ts(d.get("ts"))
                 seen[p] = {"online": d.get("online"), "age_min": None if lr is None else round((now - lr).total_seconds() / 60),
+                           "row_age_min": None if rt is None else round((now - rt).total_seconds() / 60),
                            "hum": st.get("va_humidity", st.get("humidity_value")),
                            "bat": st.get("battery_percentage", st.get("va_battery", st.get("battery_state")))}
         entry["seen"] = seen
