@@ -3216,7 +3216,7 @@
       bar.appendChild(b);
       return b;
     }
-    zoomOutBtn = mk('−', 'Kicsinyítés (Ctrl + görgő vagy -)', function () { zoomBy(1 / 1.25); });
+    zoomOutBtn = mk('−', 'Kicsinyítés (Ctrl + görgő vagy -)', function () { zoomBy(window.innerWidth <= 700 ? 1 / 1.6 : 1 / 1.25); });
     zoomLabel = document.createElement('span');
     zoomLabel.className = 'zl';
     zoomLabel.setAttribute('aria-live', 'polite');
@@ -3237,6 +3237,12 @@
     mk('', 'Teljes nézet (0)', resetView,
       '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>');
     document.body.appendChild(bar);
+    // telefonon nagyítva jól látható visszaút a teljes nézethez (a sarok-ikont nem mindenki ismeri)
+    var zr = document.createElement('button');
+    zr.type = 'button'; zr.className = 'zreset'; zr.setAttribute('aria-label', 'Bezárás: vissza a teljes nézethez');
+    zr.innerHTML = '<span aria-hidden="true">✕</span> Teljes nézet';
+    zr.addEventListener('click', resetView);
+    document.body.appendChild(zr);
   }
 
   function initViewControls(app) {
