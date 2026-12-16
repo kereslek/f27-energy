@@ -3545,3 +3545,22 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();
+
+// ---- új verzió: a telepítés version.txt-t ír; ha a nyitva hagyott oldal régebbi, szólunk (✕ / Esc zárja)
+(function () {
+  var meta = document.querySelector('meta[name="app-version"]'), mine = meta && meta.content, shut = false;
+  if (!mine || mine === 'dev') return;
+  function el() { return document.getElementById('newver'); }
+  function check() {
+    if (shut || document.hidden) return;
+    fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (v) {
+      v = (v || '').trim(); if (v && v !== mine && el()) el().hidden = false;
+    }).catch(function () {});
+  }
+  setInterval(check, 5 * 60 * 1000); document.addEventListener('visibilitychange', check); setTimeout(check, 20000);
+  document.addEventListener('click', function (e) {
+    if (e.target.id === 'b-newver') location.reload();
+    else if (e.target.id === 'b-newverx') { shut = true; el().hidden = true; }
+  });
+  window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && el() && !el().hidden) { shut = true; el().hidden = true; } });
+})();

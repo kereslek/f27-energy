@@ -2,6 +2,7 @@
 <html lang="hu">
 <head>
 <meta charset="utf-8">
+<meta name="app-version" content="dev">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <link rel="icon" href="favicon.ico" sizes="48x48">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -12,7 +13,11 @@
 <meta name="description" content="F27 Energy Quest: a lakás izometrikus térképe, húzható bútorokkal és eszközökkel, mentett elrendezésekkel.">
 <title>F27 Energy Quest</title>
 <link rel="preload" href="fonts/QuestDisplay-Regular.woff2" as="font" type="font/woff2" crossorigin>
-<style>@font-face{font-family:"Quest Display";src:url("fonts/QuestDisplay-Regular.woff2") format("woff2");font-display:swap}</style>
+<style>@font-face{font-family:"Quest Display";src:url("fonts/QuestDisplay-Regular.woff2") format("woff2");font-display:swap}#newver{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9000;display:flex;align-items:center;gap:10px;background:#1e2a44;color:#fff7e6;border:3px solid #ffd23f;border-radius:14px;padding:8px 10px 8px 14px;font:800 14px "Nunito",sans-serif;box-shadow:0 6px 0 rgba(0,0,0,.25)}
+#newver[hidden]{display:none}
+#newver .rl{background:#ffd23f;color:#1e2a44;border:0;border-radius:10px;padding:6px 12px;font:900 13px "Nunito",sans-serif;cursor:pointer}
+#newver .x{background:transparent;border:0;color:#fff7e6;font:900 18px sans-serif;cursor:pointer;padding:2px 6px}
+</style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&amp;family=Baloo+2:wght@800&amp;family=Lilita+One&amp;family=Nunito:wght@600;700;800;900&amp;display=swap">
 <style>
@@ -798,6 +803,7 @@ button.ov-sec.ov-stove.dark:hover{background:#26355a}
 </style>
 </head>
 <body>
+<div id="newver" role="dialog" aria-label="Új verzió" hidden><span>Frissült a dashboard.</span><button type="button" class="rl" id="b-newver">Újratöltés</button><button type="button" class="x" id="b-newverx" aria-label="Bezárás: új verzió">✕</button></div>
 <div id="stage"></div>
 <div id="devlayer"></div>
 <!-- A G3 sablon: a js/minidc.js értelmezi ({{ }} értékek, sc-for, sc-if, onX események). -->
