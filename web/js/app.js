@@ -290,6 +290,9 @@
   // egy nem használt főzőlap vagy egy érintetlen kályhakapcsoló napokig hallgathat, és ez nem hiba.
   // Az ő egészségük kizárólag a Tuya online jelzője (online === false: "Nem elérhető").
   var STALE_MIN = { thermo: 6 * 60, contact: 24 * 60 };
+  // Eszközönkénti kivétel: a 12-es (USB-s) és a 13-as (Zigbee, egész fokot küld) csak változáskor jelent;
+  // nyugodt, üres lakásban 20 °C-on állva a 13-as 30+ órát is hallgat, miközben online (2026.12.14-16 mérés).
+  var STALE_PIN = { '12': 24 * 60, '13': 48 * 60 };
 
   // ---- Fogyasztás panel: a mért körök és a kályha fokozata ---------------------------------
   // Árak a briefből (bruttó, 2026): B kör keret felett 60,9 Ft/kWh (a kályha szinte mindig ott jár),
@@ -1410,7 +1413,7 @@
         if (has && online === false) { badges.push({ t: 'Nem elérhető', c: 'red' }); warn = red = true; }
         if (batt && batt.pct < 10) { badges.push({ t: 'Elem lemerült', c: 'red' }); warn = red = true; }
         else if (batt && batt.pct < 20) { badges.push({ t: 'Elem merül', c: 'orange' }); warn = true; }
-        var lim = STALE_MIN[info.kind];
+        var lim = STALE_PIN[id] != null ? STALE_PIN[id] : STALE_MIN[info.kind];
         // nyílászáró: csak NYITVA jelzésnél számít a hallgatás (zárt, nem használt ablak napokig hallgat, ez nem hiba)
         var stale = has && lim != null && age != null && age > lim * 60000 && (info.kind !== 'contact' || !!open);
         if (stale) { badges.push({ t: 'Régóta hallgat', c: 'orange' }); warn = true; }
