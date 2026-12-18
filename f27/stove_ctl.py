@@ -57,6 +57,14 @@ STAGE3_H = 3.0
 WINDOWS = ("7", "8", "9", "10")
 LOG_KEEP = 2000
 CHECK_GAP_H = 4.0                # a munkamenet ellenőrzései kb. 4 óránként futnak
+# Éjszakai szünet (a tulaj, 2026.12.18): a feltöltött kályha (a 3-as hőmérő legalább PAUSE_T3) órákig ad
+# meleget, a hatás 3-5 óra késéssel jön. Az esti körben (21-01 óra) KI, ha a nagy szoba már legalább a
+# szünet alsó határán van; a hajnali kör a reggeli (nappali) sávhoz méri, és visszakapcsol, ha kell.
+PAUSE_HOURS = (21, 22, 23, 0)    # az esti kör (22:52) helyi órája
+PAUSE_T3 = 29.0                  # a kályhatest legalább ennyi: van tárolt hő
+PAUSE_MIN_C = 20.5               # a nagy szoba legalább ennyi (fagyos éjszakán +0,5)
+PAUSE_NO_BELOW = -5.0            # ennél hidegebb előrejelzésnél nincs szünet
+CHARGED_T3 = 31.0                # nappal: feltöltött kályha és emelkedő szoba esetén már a sáv teteje előtt KI
 
 
 def band(t: datetime) -> tuple[float, float]:
@@ -246,6 +254,16 @@ def decide(ctx: dict) -> tuple[str, str]:
             return "none", f"BE {since_last:.1f} órája, legalább {MIN_ON_H:.0f} óráig marad"
         if (pred >= hi + 0.3 and (t3 is None or t3 >= 30)) or t2 >= hi + 0.8:
             return "off", f"várható {pred:.1f} °C 3 óra múlva (most {t2:.1f}, trend {tr if tr is None else round(tr, 2)}), sáv {lo}-{hi}, kályha mögött {t3}"
+        # feltöltött kályha, emelkedő szoba: a késés miatt a meleg még órákig jön, ne fűtsünk túl
+        if t3 is not None and t3 >= CHARGED_T3 and (tr or 0) > 0 and pred >= hi - 0.2:
+            return "off", f"feltöltött kályha (mögötte {t3:.1f} °C), a szoba emelkedik: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}: KI, a tárolt hő kitart"
+        # éjszakai szünet: az esti körben KI, ha van tárolt hő és a szoba elég meleg; hajnalban újra dönt
+        tmin = ctx.get("t_out_min")
+        if stage == 1 and now.astimezone(BUDAPEST).hour in PAUSE_HOURS and t3 is not None and t3 >= PAUSE_T3 \
+                and (tmin is None or tmin > PAUSE_NO_BELOW):
+            need = PAUSE_MIN_C + (0.5 if tmin is not None and tmin < 0 else 0.0)
+            if t2 >= need:
+                return "off", f"éjszakai szünet: kályha mögött {t3:.1f} °C (tárolt hő), nagy szoba {t2:.1f} °C, kint min. {tmin}: KI, hajnalban újra döntök"
         return "none", f"BE marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
     if last.get("kind") == "off" and since_last < MIN_OFF_H:
         return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
