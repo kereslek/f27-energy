@@ -65,6 +65,15 @@ PAUSE_T3 = 29.0                  # a kályhatest legalább ennyi: van tárolt h�
 PAUSE_MIN_C = 20.5               # a nagy szoba legalább ennyi (fagyos éjszakán +0,5)
 PAUSE_NO_BELOW = -5.0            # ennél hidegebb előrejelzésnél nincs szünet
 CHARGED_T3 = 31.0                # nappal: feltöltött kályha és emelkedő szoba esetén már a sáv teteje előtt KI
+FROST_C = 16.0                   # üres lakásban ez alatt temperál (a tulaj, 2026.12.18; korábban 17)
+# Gázkonvektor felismerése (a tulaj ötlete, 2026.12.18): a konvektornak nincs mérője, de a fölötte lévő polcon
+# (12-es hőmérő, kb. 2,4 m) a feltekert gáz gyorsan látszik, a kis szoba hőmérője (1-es, 1,2 m, messzebb) lassan.
+# Minta (12.13 15:00, 4-esre vétel): a polc 1 óra alatt +1,1 °C, a kis szoba 0, a kettő különbsége 0,3 -> 1,6.
+GAS_RISE = 0.8                   # a polc legalább ennyit emelkedett az utolsó 4 órában...
+GAS_GAP_RISE = 0.6               # ...és közben a polc - kis szoba különbség is ennyivel nőtt
+GAS_GAP_OVER = 1.0               # vagy a különbség ennyivel a 24 órás alapszint fölött
+GAS_SUN_W = 150.0                # erős napsütésnél (W/m²) a polc magától is melegszik: szigorúbb küszöb
+GAS_HOLD_H = 12.0                # a felismert "gáz feljebb" állapot legfeljebb ennyi óráig él, ha nem erősítik meg
 
 
 def band(t: datetime) -> tuple[float, float]:
@@ -78,6 +87,59 @@ def lead_h(t_out: float | None) -> float:
     később, mert a lakás gyorsabban hűl. Első közelítés (2026.12.11): 6 + 0,25 * kint, 5 és 9 óra között."""
     t = 3.0 if t_out is None else t_out
     return max(5.0, min(9.0, 6.0 + 0.25 * t))
+
+
+def _median(xs: list[float]) -> float | None:
+    xs = sorted(xs)
+    return None if not xs else (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2)
+
+
+def at_or_before(pts: list[tuple[datetime, float]], t: datetime) -> float | None:
+    """A t időpontban érvényes érték (a hőmérő csak változáskor jelent: az utolsó korábbi sor)."""
+    v = None
+    for ts, x in pts:
+        if ts <= t:
+            v = x
+        else:
+            break
+    return v
+
+
+def gas_signal(h12: list[tuple[datetime, float]], h1: list[tuple[datetime, float]], now: datetime,
+               radiation: float | None = None, hours: float = 4.0) -> dict:
+    """A gázkonvektor feltekerésének jele a polci (12) és a kis szobai (1) hőmérőből.
+    Visszaad: boost (bool), rise (a polc emelkedése az ablak minimumától), gap (polc - kis szoba most),
+    gap_rise (a különbség növekedése a minimum óta), base (a különbség 24 órás mediánja, az ablak előtt)."""
+    h12, h1 = sorted(h12), sorted(h1)
+    if not h12 or not h1:
+        return {"boost": False, "why": "nincs adat"}
+    t12, t1 = h12[-1][1], h1[-1][1]
+    start = now - timedelta(hours=hours)
+    win = [(t, v) for t, v in h12 if t >= start]
+    before = at_or_before(h12, start)
+    if before is not None:
+        win.insert(0, (start, before))
+    if not win:
+        return {"boost": False, "why": "nincs friss polc-adat"}
+    tmin, vmin = min(win, key=lambda x: x[1])
+    rise = t12 - vmin
+    g0 = None if at_or_before(h1, tmin) is None else vmin - at_or_before(h1, tmin)
+    gap = t12 - t1
+    gap_rise = None if g0 is None else gap - g0
+    gaps = []
+    for t, v in h12:
+        if now - timedelta(hours=28) <= t < start:
+            o1 = at_or_before(h1, t)
+            if o1 is not None:
+                gaps.append(v - o1)
+    base = _median(gaps)
+    k = 1.5 if radiation is not None and radiation >= GAS_SUN_W else 1.0
+    jump = rise >= GAS_RISE * k and gap_rise is not None and gap_rise >= GAS_GAP_RISE * k
+    high = base is not None and gap >= base + GAS_GAP_OVER * k
+    return {"boost": bool(jump or high), "rise": round(rise, 2), "gap": round(gap, 2),
+            "gap_rise": None if gap_rise is None else round(gap_rise, 2),
+            "base": None if base is None else round(base, 2), "sun": radiation,
+            "why": "ugrás" if jump else "magas különbség" if high else "nincs jel"}
 
 
 def trend(points: list[tuple[datetime, float]], now: datetime, hours: float = 3.0) -> float | None:
@@ -199,8 +261,8 @@ def decide(ctx: dict) -> tuple[str, str]:
         if na is None or (na - now).total_seconds() / 3600 > PREHEAT_H + ctx.get("check_gap_h", 4.0) / 2:
             if on:
                 return "off", f"üres lakás, {PREHEAT_H} órán belül nincs érkezés"
-            if t2 < 17.0:
-                return "on1", f"üres lakás, de {t2:.1f} °C: fagyvédő temperálás"
+            if t2 < FROST_C:
+                return "on1", f"üres lakás, de {t2:.1f} °C: fagyvédő temperálás ({FROST_C:.0f} °C alatt)"
             return "none", "üres lakás, a kályha KI marad"
 
     # 3. távozás előtti levezetés
@@ -228,6 +290,8 @@ def decide(ctx: dict) -> tuple[str, str]:
         p_arr = t2 + max(-0.3, min(0.3, tr or 0.0)) * h
         if t2 >= EMPTY_FLOOR_C:
             p_arr = max(p_arr, EMPTY_FLOOR_C)
+        if ctx.get("gas_high"):
+            p_arr += 0.5           # feltekert gáz: a nagy szoba a kétszárnyú ajtón át is melegszik
         when = arr.astimezone(BUDAPEST).strftime("%H:%M")
         if on:
             if stage >= 2 and since_last >= 1 and not ctx.get("s3_on") and (pred >= (lo + hi) / 2 or t2 >= lo + 0.3):
@@ -257,11 +321,14 @@ def decide(ctx: dict) -> tuple[str, str]:
         # feltöltött kályha, emelkedő szoba: a késés miatt a meleg még órákig jön, ne fűtsünk túl
         if t3 is not None and t3 >= CHARGED_T3 and (tr or 0) > 0 and pred >= hi - 0.2:
             return "off", f"feltöltött kályha (mögötte {t3:.1f} °C), a szoba emelkedik: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}: KI, a tárolt hő kitart"
+        # feltekert gázkonvektor: a gáz olcsóbb hője is jön, a kályha korábban leállhat
+        if ctx.get("gas_high") and t3 is not None and t3 >= 28 and pred >= lo + 0.3 and since_last >= MIN_ON_H:
+            return "off", f"a gázkonvektort feljebb tekerték (polc {ctx.get('t12')} °C), a szoba {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}: a kályha KI, a gáz fűt"
         # éjszakai szünet: az esti körben KI, ha van tárolt hő és a szoba elég meleg; hajnalban újra dönt
         tmin = ctx.get("t_out_min")
         if stage == 1 and now.astimezone(BUDAPEST).hour in PAUSE_HOURS and t3 is not None and t3 >= PAUSE_T3 \
                 and (tmin is None or tmin > PAUSE_NO_BELOW):
-            need = PAUSE_MIN_C + (0.5 if tmin is not None and tmin < 0 else 0.0)
+            need = PAUSE_MIN_C + (0.5 if tmin is not None and tmin < 0 else 0.0) - (0.3 if ctx.get("gas_high") else 0.0)
             if t2 >= need:
                 return "off", f"éjszakai szünet: kályha mögött {t3:.1f} °C (tárolt hő), nagy szoba {t2:.1f} °C, kint min. {tmin}: KI, hajnalban újra döntök"
         return "none", f"BE marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
@@ -269,6 +336,8 @@ def decide(ctx: dict) -> tuple[str, str]:
         return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
     if ctx.get("windows_open"):
         return "none", "nyitott ablak: most nem kapcsolok BE"
+    if ctx.get("gas_high") and t2 >= lo - 0.5:
+        return "none", f"a gázkonvektort feljebb tekerték (polc {ctx.get('t12')} °C): a kályha vár, most {t2:.1f}, sáv {lo}-{hi}"
     if pred <= lo or (t3 is not None and t3 <= 27 and t2 <= hi):
         return "on1", f"várható {pred:.1f} °C 3 óra múlva (most {t2:.1f}), sáv {lo}-{hi}, kályha mögött {t3}"
     return "none", f"KI marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
@@ -325,8 +394,17 @@ def main() -> int:
             anchor = older[-1] if older else None
         t2 = tval("2")
         pts = series(hpts, anchor, now, t2)
-        wx = sb.select("weather_hourly", "ts,temp", ts=f"gte.{(now - timedelta(hours=1)).isoformat()}",
+        wx = sb.select("weather_hourly", "ts,temp,radiation", ts=f"gte.{(now - timedelta(hours=1)).isoformat()}",
                        order="ts.asc", limit="24")
+        # gázkonvektor-jel: a polci (12) és a kis szobai (1) hőmérő 28 órás előzménye
+        gh = sb.select("device_status", "pink,ts,status", pink="in.(1,12)",
+                       ts=f"gte.{(now - timedelta(hours=28)).isoformat()}", order="ts.asc", limit="1000")
+        gser = {"1": [], "12": []}
+        for r in gh:
+            v = temp_of(r.get("status") or {}, (dev.get(r["pink"]) or {}).get("meta"))
+            t = parse_ts(r.get("ts"))
+            if v is not None and t is not None:
+                gser[r["pink"]].append((t, v))
         temps = [w["temp"] for w in wx if w.get("temp") is not None]
         rows = sb.select("bookings", "source,kind,start_date,end_date",
                          end_date=f"gte.{(now.astimezone(BUDAPEST).date() - timedelta(days=1)).isoformat()}",
@@ -366,6 +444,18 @@ def main() -> int:
         if ov and ov.get("guest_key") != stay["guest_key"]:
             state.pop("override", None)
             ov = None
+        rad = next((w.get("radiation") for w in wx if w.get("radiation") is not None), None)
+        gs = gas_signal(gser["12"], gser["1"], now, rad)
+        gstate = state.get("gas") or {}
+        if gs.get("boost"):
+            gstate = {"since": gstate.get("since") or now.isoformat(timespec="seconds"),
+                      "seen": now.isoformat(timespec="seconds"), "sig": gs}
+        elif gstate.get("seen") and (now - datetime.fromisoformat(gstate["seen"]) > timedelta(hours=GAS_HOLD_H)
+                                     or (gs.get("base") is not None and gs.get("gap") is not None
+                                         and gs["gap"] < gs["base"] + 0.4)):
+            gstate = {}            # a különbség visszaállt vagy régen volt jel: a gáz valószínűleg visszavéve
+        state["gas"] = gstate
+        entry["gas"] = gs
         last = state.get("last_action")
         acts = [e for e in state["log"] if e.get("action") not in (None, "none") and e.get("done")
                 and now - datetime.fromisoformat(e["t"]) < timedelta(hours=24)]
@@ -377,7 +467,7 @@ def main() -> int:
                "t_out_now": temps[0] if temps else None, "check_gap_h": CHECK_GAP_H,
                "t_out_min": min(temps[:12]) if temps else None,
                "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"])} if last else None,
-               "actions_24h": len(acts),
+               "actions_24h": len(acts), "gas_high": bool(gstate),
                "override": dict(ov, at=datetime.fromisoformat(ov["at"])) if ov else None}
         if mode == "be2":
             # a tulaj kérése: 2 fokozat (a Switch 1 mellé a Switch 2); a szabályzó ezt a saját állításának veszi

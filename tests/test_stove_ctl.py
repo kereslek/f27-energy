@@ -2,7 +2,7 @@
 levezetés a kijelentkezés előtt, üres lakás. Csak a döntést nézi, kapcsolás nincs."""
 from datetime import datetime, timedelta, timezone
 
-from f27.stove_ctl import decide, lead_h, trend, stay_info, band, BUDAPEST
+from f27.stove_ctl import decide, lead_h, trend, stay_info, band, gas_signal, BUDAPEST
 
 T0 = datetime(2026, 12, 12, 10, 0, tzinfo=BUDAPEST).astimezone(timezone.utc)   # 11:00 helyi + 5 h -> nappali sáv
 
@@ -80,7 +80,8 @@ def test_lead_hours_follow_weather():
 def test_empty_flat():
     e = ctx(guest_key=None, checkout=None, next_arrival=T0 + timedelta(hours=60))
     assert decide(e)[0] == "off"
-    assert decide(dict(e, stage=0, t2=16.0))[0] == "on1"
+    assert decide(dict(e, stage=0, t2=15.8))[0] == "on1"                             # 16 °C alatt temperál
+    assert decide(dict(e, stage=0, t2=16.5))[0] == "none"                            # 16-17 °C: már nem
     far = dict(e, next_arrival=T0 + timedelta(hours=20), stage=0, t2=20.0, tr2=-0.2)
     assert decide(far)[0] == "none"                                                  # még korai (12 óra, a tulaj)
     soon = dict(far, next_arrival=T0 + timedelta(hours=13))
@@ -219,3 +220,40 @@ def test_charged_stove_stops_before_overheat():
     assert decide(ctx(t2=22.1, tr2=0.15, t3=32.0, last_action=last))[0] == "off"
     assert decide(ctx(t2=22.1, tr2=0.15, t3=29.0, last_action=last))[0] == "none"   # még nincs feltöltve
     assert decide(ctx(t2=22.1, tr2=-0.05, t3=32.0, last_action=last))[0] == "none"  # nem emelkedik
+
+
+def _h(start, vals, step_min=60):
+    return [(start + timedelta(minutes=i * step_min), v) for i, v in enumerate(vals)]
+
+
+def test_gas_signal_real_pattern():
+    # 12.13: a tulaj 15:10-kor 4-esre vette a gázt: a polc (12) 1 óra alatt +1,1, a kis szoba (1) nem mozdult
+    now = datetime(2026, 12, 13, 16, 0, tzinfo=BUDAPEST).astimezone(timezone.utc)
+    s0 = now - timedelta(hours=27)
+    h12 = _h(s0, [18.6] * 25 + [18.7, 19.8, 19.9])
+    h1 = _h(s0, [18.4] * 25 + [18.4, 18.2, 18.2])
+    g = gas_signal(h12, h1, now)
+    assert g["boost"] and g["why"] == "ugrás"
+    # nyugodt nap (12.17): nincs jel
+    now2 = datetime(2026, 12, 17, 18, 0, tzinfo=BUDAPEST).astimezone(timezone.utc)
+    s1 = now2 - timedelta(hours=27)
+    q12 = _h(s1, [20.8, 20.9, 20.8, 20.7] * 7)
+    q1 = _h(s1, [18.4, 18.5] * 14)
+    assert not gas_signal(q12, q1, now2)["boost"]
+    # lassú, napos délután (12.14: +1,7 6 óra alatt, a kis szoba is +0,6): napsütésnél szigorúbb
+    s2 = now2 - timedelta(hours=27)
+    sun12 = _h(s2, [20.2] * 23 + [20.5, 20.8, 21.0, 21.2, 21.3])
+    sun1 = _h(s2, [18.4] * 23 + [18.5, 18.6, 18.7, 18.8, 18.9])
+    assert not gas_signal(sun12, sun1, now2, radiation=250)["boost"]
+
+
+def test_gas_high_changes_decisions():
+    last = {"kind": "on", "at": T0 - timedelta(hours=6)}
+    # nappal, feltöltött kályha, a gáz is fűt: a kályha KI már a sáv alján + 0,3-nál
+    assert decide(ctx(t2=21.7, tr2=0.05, t3=29.0, last_action=last, gas_high=True))[0] == "off"
+    assert decide(ctx(t2=21.7, tr2=0.05, t3=29.0, last_action=last))[0] == "none"
+    # KI állapotban: a gáz fűt, a kályha vár (hacsak nem túl hideg)
+    off = {"kind": "off", "at": T0 - timedelta(hours=5)}
+    assert decide(ctx(stage=0, t2=21.2, tr2=-0.1, t3=26.0, last_action=off, gas_high=True))[0] == "none"
+    assert decide(ctx(stage=0, t2=21.2, tr2=-0.1, t3=26.0, last_action=off))[0] == "on1"
+    assert decide(ctx(stage=0, t2=20.5, tr2=-0.2, t3=26.0, last_action=off, gas_high=True))[0] == "on1"
