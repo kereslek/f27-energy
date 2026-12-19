@@ -52,17 +52,21 @@ grant select, update on public.night_cfg to authenticated;
 -- Esténként: lefekvés = az utolsó mozgás 18:00 és másnap 05:00 között; kelés = az első mozgás 05:00 és 12:00 között.
 -- Az M1 a lépcső tetején van (a felső szint és a lépcső): a lenti hálóban alvók és Pamutka éjszakai sétái is
 -- torzíthatnak, de mindkettő a biztonságos irányba (későbbi lefekvés, korábbi kelés: kevesebb kikapcsolás).
+-- Kelésnek csak az a reggeli mozgás számít, amelyet 20 percen belül legalább két további jelzés követ (ember mozog,
+-- nem Pamutka suhan át egyszer a lépcső tetején); a lefekvés az utolsó esti mozgás.
 create or replace view public.habits_nights with (security_invoker = true) as
 with m as (
-  select (ts at time zone 'Europe/Budapest') as l
+  select ts, (ts at time zone 'Europe/Budapest') as l
   from public.device_status
   where pink = 'M1' and status->>'pir' = 'pir' and ts > now() - interval '120 days'
+), c as (
+  select l, (select count(*) from m m2 where m2.ts > m.ts and m2.ts <= m.ts + interval '20 minutes') as foll from m
 ), n as (
-  select case when extract(hour from l) < 12 then (l - interval '1 day')::date else l::date end as night, l from m
+  select case when extract(hour from l) < 12 then (l - interval '1 day')::date else l::date end as night, l, foll from c
 )
 select night,
        max(l) filter (where extract(hour from l) >= 18 or extract(hour from l) < 5) as bedtime,
-       min(l) filter (where extract(hour from l) between 5 and 11) as wake,
+       min(l) filter (where extract(hour from l) between 5 and 11 and foll >= 2) as wake,
        count(*) filter (where extract(hour from l) < 5) as night_events,
        extract(isodow from night + 1)::int as morning_dow
 from n group by night;
