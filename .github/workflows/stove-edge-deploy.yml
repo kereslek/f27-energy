@@ -1,0 +1,180 @@
+name: Kályha-szabályzó telepítése (Supabase)
+
+# Kézzel indítható TELEPÍTÉS és KEZELÉS (CLAUDE.md 20. fejezet: az Actions csak építésre, tesztre, telepítésre).
+# A kályha-szabályzó (supabase/functions/stove) a Supabase-ben fut félóránként (pg_cron + pg_net), nem itt.
+# Módok:
+#   telepit  = tábla (023), titok (STOVE_CRON_KEY), függvény, próbakör (száraz), félórás időzítő; a mód marad
+#              (első telepítéskor "szaraz")
+#   mod      = a szabályzó módja: szaraz (csak dönt és naplóz) / dontes (kapcsol is) / ki (nem fut)
+#   allapot  = csak olvas: mód, időzítő, az utolsó körök döntésének szava (érték nélkül)
+#   be2      = a tulaj kifejezett kérése: 2 fokozat (a szabályzó ezt a saját állításának veszi)
+#   leallit  = az időzítő törlése és mód "ki"
+# A log publikus: kulcs, mérés, hőfok nem kerül bele, csak a döntés szava és darabszámok.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "telepit / mod / allapot / be2 / leallit"
+        required: true
+        default: allapot
+        type: choice
+        options: [telepit, mod, allapot, be2, leallit]
+      stove_mode:
+        description: "csak a 'mod'-hoz: szaraz / dontes / ki"
+        required: false
+        default: szaraz
+        type: choice
+        options: [szaraz, dontes, ki]
+      confirm:
+        description: "a 'mod: dontes'-hez és a 'be2'-höz írd be: IGEN"
+        default: "-"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stove-edge
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      MODE: ${{ inputs.mode }}
+      STOVE_MODE: ${{ inputs.stove_mode }}
+      CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: supabase/setup-cli@v1
+        if: inputs.mode == 'telepit'
+        with:
+          version: latest
+      - name: Projekt azonosító
+        run: |
+          REF=$(echo "$SUPABASE_URL" | sed -E 's#^https://([a-z0-9]{20})\.supabase\.co/?$#\1#')
+          [ ${#REF} -eq 20 ] || { echo "::error::A Supabase URL nem https://<ref>.supabase.co alakú"; exit 1; }
+          echo "REF=$REF" >> "$GITHUB_ENV"
+      - name: Engedély ellenőrzése
+        run: |
+          if { [ "$MODE" = "mod" ] && [ "$STOVE_MODE" = "dontes" ]; } || [ "$MODE" = "be2" ]; then
+            [ "$CONFIRM" = "IGEN" ] || { echo "::error::Ehhez a confirm mezőbe IGEN kell. Semmi nem történt."; exit 1; }
+          fi
+      - name: 1. Tábla (023_stove_ctl.sql)
+        if: inputs.mode == 'telepit'
+        run: SQL_FILE=supabase/migrations/023_stove_ctl.sql python -m f27.migrate
+      - name: 2. Titok és függvény
+        if: inputs.mode == 'telepit'
+        run: |
+          KEY=$(openssl rand -hex 24); echo "::add-mask::$KEY"; echo "CRON_KEY=$KEY" >> "$GITHUB_ENV"
+          F=$(mktemp); echo "STOVE_CRON_KEY=$KEY" > "$F"
+          supabase secrets set --project-ref "$REF" --env-file "$F" --yes > /dev/null
+          rm -f "$F"
+          supabase functions deploy stove --project-ref "$REF" --no-verify-jwt --use-api --yes
+      - name: 3. Mód (első telepítéskor száraz)
+        if: inputs.mode == 'telepit'
+        run: |
+          python - <<'PY'
+          import os
+          from f27.migrate import run_sql
+          ref, tok = os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"]
+          run_sql(ref, tok, """insert into edge_state(key, value) values ('stove_mode', '{"mode":"szaraz"}'::jsonb)
+                               on conflict (key) do nothing""")
+          print("Mód:", run_sql(ref, tok, "select value->>'mode' as mode from edge_state where key = 'stove_mode'"))
+          PY
+      - name: 4. Próbakör (száraz, közvetlen hívás)
+        if: inputs.mode == 'telepit'
+        run: |
+          sleep 5
+          R=$(curl -sS -X POST "https://${REF}.supabase.co/functions/v1/stove" -H "Content-Type: application/json" \
+              -H "x-cron-key: ${CRON_KEY}" -d '{"mode":"szaraz"}' || true)
+          echo "$R" | python -c "
+          import json,sys
+          try: j=json.load(sys.stdin)
+          except Exception: print('A függvény nem adott JSON-választ.'); sys.exit(1)
+          print('Próbakör:', 'OK' if j.get('ok') else 'HIBA', {k: j.get(k) for k in ('mode','action','done','error') if k in j})
+          sys.exit(0 if j.get('ok') else 1)"
+      - name: 5. Félórás időzítő
+        if: inputs.mode == 'telepit'
+        run: |
+          F=supabase/_cron_tmp.sql
+          cat > "$F" <<SQL
+          create extension if not exists pg_cron;
+          create extension if not exists pg_net with schema extensions;
+          select cron.unschedule(jobid) from cron.job where jobname = 'f27-stove-tick';
+          select cron.schedule('f27-stove-tick', '7,37 * * * *', \$cron\$
+            select net.http_post(
+              url := 'https://${REF}.supabase.co/functions/v1/stove',
+              headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-key', '${CRON_KEY}'),
+              body := '{}'::jsonb,
+              timeout_milliseconds := 90000)
+          \$cron\$);
+          SQL
+          SQL_FILE="$F" python -m f27.migrate
+          rm -f "$F"
+          echo "Időzítő: félóránként (xx:07, xx:37)."
+      - name: Mód beállítása
+        if: inputs.mode == 'mod'
+        run: |
+          python - <<'PY'
+          import json, os
+          from f27.migrate import run_sql
+          ref, tok, m = os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"], os.environ["STOVE_MODE"]
+          v = json.dumps({"mode": m})
+          run_sql(ref, tok, f"""insert into edge_state(key, value, updated_at) values ('stove_mode', '{v}'::jsonb, now())
+                                on conflict (key) do update set value = excluded.value, updated_at = now()""")
+          print("Mód:", m)
+          PY
+      - name: Be2 (a tulaj kérése, egyszeri hívás az időzítő kulcsával)
+        if: inputs.mode == 'be2'
+        run: |
+          python - <<'PY'
+          import os
+          from f27.migrate import run_sql
+          ref, tok = os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"]
+          # a kulcs az időzítő parancsában van: az adatbázison belül olvassuk ki, a logba nem kerül
+          r = run_sql(ref, tok, f"""select net.http_post(
+              url := 'https://{ref}.supabase.co/functions/v1/stove',
+              headers := jsonb_build_object('Content-Type', 'application/json',
+                         'x-cron-key', substring(command from 'x-cron-key'', ''([0-9a-f]+)''')),
+              body := '{{"mode":"be2","confirm":"IGEN"}}'::jsonb,
+              timeout_milliseconds := 90000) as req
+            from cron.job where jobname = 'f27-stove-tick'""")
+          print("Be2 kérés elküldve." if r else "Nincs időzítő: előbb telepíteni kell.")
+          PY
+      - name: Állapot (csak olvas)
+        if: inputs.mode == 'allapot' || inputs.mode == 'mod' || inputs.mode == 'be2'
+        run: |
+          sleep 2
+          python - <<'PY'
+          import os
+          from f27.migrate import run_sql
+          ref, tok = os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"]
+          def q(sql):
+              try:
+                  return run_sql(ref, tok, sql) or []
+              except Exception as e:
+                  return [{"hiba": type(e).__name__}]
+          print("Mód:", q("select value->>'mode' as mode from edge_state where key = 'stove_mode'"))
+          print("Időzítő:", q("select count(*) as n from cron.job where jobname = 'f27-stove-tick'"))
+          print("Utolsó körök:", q("""select to_char(t at time zone 'Europe/Budapest', 'MM-DD HH24:MI') as ido, action, done,
+                                     (entry ? 'error') as hiba from stove_log order by t desc limit 6"""))
+          PY
+      - name: Leállítás
+        if: inputs.mode == 'leallit'
+        run: |
+          python - <<'PY'
+          import os
+          from f27.migrate import run_sql
+          ref, tok = os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"]
+          run_sql(ref, tok, "select cron.unschedule(jobid) from cron.job where jobname = 'f27-stove-tick'")
+          run_sql(ref, tok, """insert into edge_state(key, value, updated_at) values ('stove_mode', '{"mode":"ki"}'::jsonb, now())
+                               on conflict (key) do update set value = excluded.value, updated_at = now()""")
+          print("A Supabase-es kályha-szabályzó leállítva (mód: ki).")
+          PY

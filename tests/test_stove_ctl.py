@@ -70,7 +70,7 @@ def test_wind_down_before_checkout():
     assert decide(ctx(now=now, checkout=co, stage=0, t2=19.2))[0] == "on1"
     early = co - timedelta(hours=10)
     assert decide(ctx(now=early, checkout=co, t2=21.3, tr2=0.0, t3=27.0))[0] == "none"   # éjjeli sávban rendben
-    assert decide(ctx(now=early, checkout=co, t2=21.3, tr2=0.0, t3=31.0))[0] == "off"    # éjszakai szünet
+    assert decide(ctx(now=early, checkout=co, t2=21.3, tr2=0.0, t3=31.0))[0] == "pause"  # éjszakai szünet
 
 
 def test_lead_hours_follow_weather():
@@ -199,20 +199,27 @@ def test_night_pause():
     ev = datetime(2026, 12, 18, 22, 52, tzinfo=BUDAPEST).astimezone(timezone.utc)
     last = {"kind": "on", "at": ev - timedelta(hours=16)}
     # feltöltött kályha, elég meleg szoba: szünet
-    assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=30.0, last_action=last))[0] == "off"
+    assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=30.0, last_action=last))[0] == "pause"
     # hideg szoba vagy üres kályhatest: nincs szünet
     assert decide(ctx(now=ev, t2=20.2, tr2=0.1, t3=30.0, last_action=last))[0] == "none"
     assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=27.0, last_action=last))[0] == "none"
     # fagyos éjszaka: magasabb küszöb; nagyon hideg: nincs szünet
     assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=30.0, t_out_min=-2.0, last_action=last))[0] == "none"
-    assert decide(ctx(now=ev, t2=21.1, tr2=0.1, t3=30.0, t_out_min=-2.0, last_action=last))[0] == "off"
+    assert decide(ctx(now=ev, t2=21.1, tr2=0.1, t3=30.0, t_out_min=-2.0, last_action=last))[0] == "pause"
     assert decide(ctx(now=ev, t2=21.4, tr2=0.0, t3=30.0, t_out_min=-6.0, last_action=last))[0] == "none"
     # délután nincs szünet
     assert decide(ctx(t2=21.0, tr2=0.1, t3=30.0, last_action=last))[0] == "none"
     # hajnalban (02:52) a reggeli sávhoz mér, és visszakapcsol
     dawn = datetime(2026, 12, 19, 2, 52, tzinfo=BUDAPEST).astimezone(timezone.utc)
-    off = {"kind": "off", "at": ev}
+    off = {"kind": "off", "at": ev, "pause": True}
     assert decide(ctx(now=dawn, stage=0, t2=20.6, tr2=-0.1, t3=27.5, last_action=off))[0] == "on1"
+    # félórás ütemnél: 21:30-kor még nincs szünet; a szünet 02:30-ig tart, ha nem túl hideg
+    ev2 = datetime(2026, 12, 18, 21, 30, tzinfo=BUDAPEST).astimezone(timezone.utc)
+    assert decide(ctx(now=ev2, t2=20.8, tr2=0.1, t3=30.0, last_action=last))[0] == "none"
+    at1 = datetime(2026, 12, 19, 1, 30, tzinfo=BUDAPEST).astimezone(timezone.utc)
+    p22 = {"kind": "off", "at": datetime(2026, 12, 18, 22, 0, tzinfo=BUDAPEST).astimezone(timezone.utc), "pause": True}
+    assert decide(ctx(now=at1, stage=0, t2=20.4, tr2=-0.2, t3=28.0, last_action=p22))[0] == "none"
+    assert decide(ctx(now=at1, stage=0, t2=19.3, tr2=-0.2, t3=28.0, last_action=p22))[0] == "on1"
 
 
 def test_charged_stove_stops_before_overheat():

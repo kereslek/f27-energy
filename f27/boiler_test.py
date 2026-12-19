@@ -90,6 +90,15 @@ def booking_view(sb, now: datetime) -> dict:
                        for r in rows if r["start_date"] <= horizon]}
 
 
+def edge_stove_live(sb) -> bool:
+    """Igaz, ha a Supabase-es kályha-szabályzó éles módban fut (edge_state "stove_mode" = dontes)."""
+    try:
+        rows = sb.select("edge_state", "value", key="eq.stove_mode")
+    except Exception:  # noqa: BLE001 - hiányzó tábla vagy hálózati hiba: óvatosan "élesnek" vesszük
+        return True
+    return bool(rows) and (rows[0].get("value") or {}).get("mode") == "dontes"
+
+
 def calendar_mode(action: str) -> int:
     """ki / auto / terv: legfeljebb egy kapcsolás, a naptár alapján (lásd a modul leírását)."""
     t0 = time.time()
@@ -197,6 +206,10 @@ def calendar_mode(action: str) -> int:
             on = [c for c in ("switch_3", "switch_2", "switch_1") if k["on"].get(c) is True]
             if action == "terv":
                 log["stove_decision"] = "csak olvasás"
+            elif edge_stove_live(sb):
+                # 2026.12.19 óta a kályhát a Supabase-es szabályzó ("stove" függvény) viszi: ide nem nyúlunk,
+                # különben az a saját beállításától eltérő állást kézi beavatkozásnak venné
+                log["stove_decision"] = "nem kapcsol (a kályhát a Supabase-es szabályzó viszi)"
             elif action == "kalyha_be":
                 n = max(1, min(STOVE_MAX, int(os.environ.get("STOVE_STAGES") or STOVE_MAX)))
                 todo = [c for c in ("switch_1", "switch_2")[:n] if k["on"].get(c) is not True]

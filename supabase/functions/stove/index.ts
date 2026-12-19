@@ -1,0 +1,546 @@
+// "stove": a kályha-szabályzó a Supabase-ben (a tulaj kérése, 2026.12.19: ne függjön a munkamenettől).
+//
+// Az f27/stove_ctl.py egy az egyben átírva (a döntés: decide; a tesztek: tests/edge/stove_test.ts, a Python
+// tesztjeivel azonos esetek). pg_cron félóránként hívja (x-cron-key fejléccel). Egy kör = egy döntés,
+// legfeljebb EGY kapcsolási művelet, a 9. fejezet szabályaival:
+//   * BE csak a Switch 1 (1 kW); a 2. és a 3. fokozatot SOHA nem kapcsolja be (a "be2" csak a tulaj kérésére,
+//     külön hívással, a telepítő workflow-ból);
+//   * KI: a BE álló fokozatokat egyenként (3, 2, 1), 3,5 mp-re;
+//   * kímélés: KI után 3, BE után 4 óra, 24 órán belül legfeljebb 4 művelet; a vendég kézi kapcsolását tiszteli.
+// Mód (edge_state "stove_mode"): "ki" = nem fut, "szaraz" = csak dönt és naplóz, "dontes" = kapcsol is.
+// Állapot: edge_state "stove"; napló: stove_log tábla (csak titkos kulccsal). Kapcsolásról és hibáról push (ntfy).
+// Titkok (a projektben már megvannak a "collect" miatt): TUYA_*, SITE_SECRET, NTFY_*, SITE_TAG; saját: STOVE_CRON_KEY.
+
+const env = (k: string, d = "") => (globalThis as any).Deno?.env.get(k) ?? d;
+const SB_URL = env("SUPABASE_URL");
+const SB_KEY = env("SITE_SECRET") || env("SUPABASE_SERVICE_ROLE_KEY");
+const TUYA_ID = env("TUYA_ACCESS_ID");
+const TUYA_SECRET = env("TUYA_ACCESS_SECRET");
+const TUYA_EP = (env("TUYA_ENDPOINT") || "https://openapi.tuyaeu.com").replace(/\/$/, "");
+const CRON_KEY = env("STOVE_CRON_KEY");
+const TAG = env("SITE_TAG") || "F27";
+
+// ---- állandók (az f27/stove_ctl.py-val azonosak) ------------------------------------------------------
+const H = 3600000;
+export const GAP_MS = 3500;
+const CHECKOUT_H = 10, CHECKIN_H = 15;
+export const PREHEAT_H = 12;
+const ARRIVAL_BAND: [number, number] = [20.5, 21.5];
+const EMPTY_FLOOR_C = 19.0;
+const MIN_OFF_H = 3.0, MIN_ON_H = 4.0;
+const MAX_ACTIONS_24H = 4;
+const OVERRIDE_H = 4.0, STAGE3_H = 3.0;
+const WINDOWS = ["7", "8", "9", "10"];
+const LOG_KEEP_DAYS = 120;
+export const CHECK_GAP_H = 0.5;                 // félóránként fut
+const PAUSE_HOURS = [22, 23, 0], PAUSE_RESUME_H = 2.5, PAUSE_T3 = 29.0, PAUSE_MIN_C = 20.5, PAUSE_NO_BELOW = -5.0;
+const CHARGED_T3 = 31.0, FROST_C = 16.0;
+const GAS_RISE = 0.8, GAS_GAP_RISE = 0.6, GAS_GAP_OVER = 1.0, GAS_SUN_W = 150.0, GAS_HOLD_H = 12.0;
+const POWERED = new Set(["12"]);                // hálózati tápú hőmérő (config/devices.json "powered")
+const SYNC_FRESH_MS = 3 * H;
+
+// ---- budapesti idő --------------------------------------------------------------------------------------
+const FMT = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit",
+  day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+export function bp(ms: number) {
+  const p: Record<string, string> = {};
+  for (const x of FMT.formatToParts(new Date(ms))) p[x.type] = x.value;
+  return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour % 24, mi: +p.minute, s: +p.second };
+}
+const pad = (n: number) => String(n).padStart(2, "0");
+function offsetMs(ms: number) {
+  const p = bp(ms);
+  return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi, p.s) - Math.floor(ms / 1000) * 1000;
+}
+/** A budapesti "YYYY-MM-DD hh:00" pillanata (ms). */
+export function bpAt(day: string, hour: number, minute = 0): number {
+  const [y, m, d] = day.split("-").map(Number);
+  const naive = Date.UTC(y, m - 1, d, hour, minute);
+  let t = naive - offsetMs(naive);
+  t = naive - offsetMs(t);
+  return t;
+}
+export const bpDate = (ms: number) => { const p = bp(ms); return `${p.y}-${pad(p.m)}-${pad(p.d)}`; };
+const bpHM = (ms: number) => { const p = bp(ms); return `${pad(p.h)}:${pad(p.mi)}`; };
+const f1 = (x: number) => x.toFixed(1);
+
+// ---- tiszta segédek (tesztelhetők) ----------------------------------------------------------------------
+export function band(ms: number): [number, number] {
+  const h = bp(ms).h;
+  return h >= 22 || h < 6 ? [20.5, 21.5] : [21.5, 22.5];
+}
+export function leadH(tOut: number | null | undefined): number {
+  const t = tOut == null ? 3.0 : tOut;
+  return Math.max(5.0, Math.min(9.0, 6.0 + 0.25 * t));
+}
+export type Pt = [number, number];       // [ms, érték]
+export function trend(points: Pt[], now: number, hours = 3.0): number | null {
+  const pts = points.filter(([t, v]) => now - t <= hours * H && v != null);
+  if (pts.length < 2 || pts[pts.length - 1][0] - pts[0][0] < H) return null;
+  const xs = pts.map(([t]) => (t - pts[0][0]) / H), ys = pts.map(([, v]) => v);
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  const den = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+  return den === 0 ? null : xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / den;
+}
+export function series(hist: Pt[], anchor: number | null, now: number, t2: number | null, hours = 3.0): Pt[] {
+  const pts = [...hist].sort((a, b) => a[0] - b[0]);
+  const start = now - hours * H;
+  if (anchor != null && (!pts.length || pts[0][0] > start)) pts.unshift([start, anchor]);
+  if (t2 != null && (!pts.length || now - pts[pts.length - 1][0] > 60000)) pts.push([now, t2]);
+  return pts;
+}
+type Bk = { source?: string; kind?: string; start_date: string; end_date: string };
+export function keepStarted(rows: Bk[], known: Record<string, string>, today: string): Bk[] {
+  const have = new Set(rows.map((r) => `${r.source}:${r.end_date}`));
+  const out = [...rows];
+  for (const [k, start] of Object.entries(known)) {
+    const i = k.lastIndexOf(":"), src = k.slice(0, i), end = k.slice(i + 1);
+    if (!have.has(k) && start < today && today <= end) out.push({ source: src, kind: "kept", start_date: start, end_date: end });
+  }
+  return out;
+}
+export function mergeStays(rows: Bk[], known: Record<string, string>): Bk[] {
+  return rows.map((r) => {
+    const k = `${r.source}:${r.end_date}`, first = known[k];
+    if (first && first < r.start_date) return { ...r, start_date: first };
+    known[k] = r.start_date;
+    return r;
+  });
+}
+export type Stay = { guest_key: string | null; checkout: number | null; next_arrival: number | null; arrival?: number };
+export function stayInfo(rows: Bk[], now: number): Stay {
+  let cur: Bk | null = null, nxt: Bk | null = null;
+  for (const r of [...rows].sort((a, b) => (a.start_date < b.start_date ? -1 : a.start_date > b.start_date ? 1 : 0))) {
+    const a = bpAt(r.start_date, CHECKIN_H), b = bpAt(r.end_date, CHECKOUT_H);
+    if (a - 5 * H <= now && now < b) cur = cur || r;
+    else if (a > now && (nxt == null || a < bpAt(nxt.start_date, CHECKIN_H))) nxt = r;
+  }
+  const out: Stay = { guest_key: null, checkout: null, next_arrival: null };
+  if (cur) {
+    out.guest_key = `${cur.source}:${cur.start_date}:${cur.end_date}`;
+    out.checkout = bpAt(cur.end_date, CHECKOUT_H);
+    if (bpAt(cur.start_date, CHECKIN_H) > now) out.arrival = bpAt(cur.start_date, CHECKIN_H);
+  }
+  if (nxt) out.next_arrival = bpAt(nxt.start_date, CHECKIN_H);
+  return out;
+}
+function median(xs: number[]): number | null {
+  const s = [...xs].sort((a, b) => a - b), n = s.length;
+  return !n ? null : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+export function atOrBefore(pts: Pt[], t: number): number | null {
+  let v: number | null = null;
+  for (const [ts, x] of pts) { if (ts <= t) v = x; else break; }
+  return v;
+}
+const r2 = (x: number) => Math.round(x * 100) / 100;
+export function gasSignal(h12in: Pt[], h1in: Pt[], now: number, radiation: number | null = null, hours = 4.0) {
+  const h12 = [...h12in].sort((a, b) => a[0] - b[0]), h1 = [...h1in].sort((a, b) => a[0] - b[0]);
+  if (!h12.length || !h1.length) return { boost: false, why: "nincs adat" } as Record<string, any>;
+  const t12 = h12[h12.length - 1][1], t1 = h1[h1.length - 1][1];
+  const start = now - hours * H;
+  const win = h12.filter(([t]) => t >= start);
+  const before = atOrBefore(h12, start);
+  if (before != null) win.unshift([start, before]);
+  if (!win.length) return { boost: false, why: "nincs friss polc-adat" } as Record<string, any>;
+  let [tmin, vmin] = win[0];
+  for (const [t, v] of win) if (v < vmin) { tmin = t; vmin = v; }
+  const rise = t12 - vmin;
+  const o0 = atOrBefore(h1, tmin);
+  const g0 = o0 == null ? null : vmin - o0;
+  const gap = t12 - t1;
+  const gapRise = g0 == null ? null : gap - g0;
+  const gaps: number[] = [];
+  for (const [t, v] of h12) {
+    if (now - 28 * H <= t && t < start) { const o1 = atOrBefore(h1, t); if (o1 != null) gaps.push(v - o1); }
+  }
+  const base = median(gaps);
+  const k = radiation != null && radiation >= GAS_SUN_W ? 1.5 : 1.0;
+  const jump = rise >= GAS_RISE * k && gapRise != null && gapRise >= GAS_GAP_RISE * k;
+  const high = base != null && gap >= base + GAS_GAP_OVER * k;
+  return { boost: jump || high, rise: r2(rise), gap: r2(gap), gap_rise: gapRise == null ? null : r2(gapRise),
+    base: base == null ? null : r2(base), sun: radiation, why: jump ? "ugrás" : high ? "magas különbség" : "nincs jel" } as Record<string, any>;
+}
+
+export type Last = { kind: string; at: number; pause?: boolean } | null;
+export type Ctx = {
+  now: number; t2: number | null; tr2: number | null; t3: number | null; t12?: number | null;
+  stage: number; s3_on: boolean; windows_open: boolean; fresh: boolean; guest_key: string | null;
+  checkout: number | null; next_arrival: number | null; arrival?: number | null; t_out_min: number | null;
+  last_action: Last; actions_24h: number; override: { kind: string; at: number; guest_key: string | null } | null;
+  gas_high?: boolean; check_gap_h?: number;
+};
+
+/** A döntés (az f27/stove_ctl.py decide pontos megfelelője). */
+export function decide(c: Ctx): [string, string] {
+  const now = c.now, t2 = c.t2, tr = c.tr2, t3 = c.t3;
+  const stage = c.stage || 0, on = stage > 0, gapH = c.check_gap_h ?? 4.0;
+  if (t2 == null) return ["none", "nincs friss nagyszoba-hőfok, nem döntök"];
+  let [lo, hi] = band(now + 5 * H);
+  const pred = t2 + Math.max(-0.4, Math.min(0.4, tr ?? 0)) * 3;
+  const ov = c.override, last = c.last_action;
+  const sinceLast = last?.at ? (now - last.at) / H : 99;
+  const capped = (c.actions_24h || 0) >= MAX_ACTIONS_24H;
+
+  // 1. kézi beavatkozás tisztelete
+  if (ov && ov.guest_key === c.guest_key) {
+    const age = (now - ov.at) / H;
+    if (ov.kind === "on") {
+      if (c.s3_on && age >= STAGE3_H && t2 >= lo && !capped)
+        return ["off3", `a vendég 3 fokozatra tette ${f1(age)} órája; a 3. fokozat lejjebb (a szoba ${f1(t2)} °C)`];
+      if (age < OVERRIDE_H) return ["none", `a vendég kézzel BE-kapcsolta ${f1(age)} órája: 4 óráig nem nyúlok hozzá`];
+      if (on && t2 < 23.5) return ["none", `a vendég kérte a fűtést; ${f1(t2)} °C még nem indokolja a lekapcsolást (23,5 °C fölött igen)`];
+    } else if (ov.kind === "off") {
+      if (age < OVERRIDE_H) return ["none", `a vendég kézzel KI-kapcsolta ${f1(age)} órája: 4 óráig nem nyúlok hozzá`];
+      if (!on && t2 >= 20.0) return ["none", `a vendég nem kért fűtést; ${f1(t2)} °C mellett nem kapcsolom vissza (20 °C alatt igen)`];
+    }
+  }
+  if (capped) return ["none", `24 órán belül már ${c.actions_24h} kapcsolás volt, kímélem a kapcsolót`];
+
+  // 2. üres lakás
+  if (c.fresh && !c.guest_key) {
+    const na = c.next_arrival;
+    if (na == null || (na - now) / H > PREHEAT_H + gapH / 2) {
+      if (on) return ["off", `üres lakás, ${PREHEAT_H} órán belül nincs érkezés`];
+      if (t2 < FROST_C) return ["on1", `üres lakás, de ${f1(t2)} °C: fagyvédő temperálás (${FROST_C} °C alatt)`];
+      return ["none", "üres lakás, a kályha KI marad"];
+    }
+  }
+
+  // 3. távozás előtti levezetés
+  const co = c.checkout;
+  if (co && now < co) {
+    let lh = leadH(c.t_out_min);
+    const na = c.next_arrival;
+    if (na != null && (na - co) / H <= 8) lh = Math.min(lh, 3.0);
+    if ((co - now) / H <= lh + gapH / 2) {
+      if (on && sinceLast >= 1) return ["off", `levezetés: kijelentkezés ${bpHM(co)}, ${f1(lh)} órával előtte KI (kint min. ${c.t_out_min})`];
+      if (!on && t2 < 19.5) return ["on1", `levezetés közben ${f1(t2)} °C, túl hideg: BE`];
+      return ["none", `levezetés: kijelentkezésig KI marad (${bpHM(co)})`];
+    }
+  }
+
+  // 4. érkezés előtti előfűtés
+  const arr = c.arrival || (c.guest_key ? null : c.next_arrival);
+  if (arr != null && now < arr && (arr - now) / H <= PREHEAT_H + gapH / 2) {
+    [lo, hi] = ARRIVAL_BAND;
+    const h = (arr - now) / H;
+    let pArr = t2 + Math.max(-0.3, Math.min(0.3, tr ?? 0)) * h;
+    if (t2 >= EMPTY_FLOOR_C) pArr = Math.max(pArr, EMPTY_FLOOR_C);
+    if (c.gas_high) pArr += 0.5;
+    const when = bpHM(arr);
+    if (on) {
+      if (stage >= 2 && sinceLast >= 1 && !c.s3_on && (pred >= (lo + hi) / 2 || t2 >= lo + 0.3))
+        return ["down", `érkezés ${when}: ${stage} fokozat, most ${f1(t2)} °C, cél ${lo}-${hi}: vissza 1-esre`];
+      if (last?.kind === "on" && sinceLast < MIN_ON_H)
+        return ["none", `érkezés ${when}: előfűtés ${f1(sinceLast)} órája, legalább ${MIN_ON_H} óráig marad`];
+      if ((pred >= hi + 0.3 && pArr >= hi) || t2 >= hi + 0.5)
+        return ["off", `érkezés ${when}: most ${f1(t2)}, várható ${f1(pred)} °C, cél ${lo}-${hi}: elég meleg, KI`];
+      return ["none", `érkezés ${when}: előfűtés BE marad (most ${f1(t2)}, cél ${lo}-${hi})`];
+    }
+    if (last?.kind === "off" && sinceLast < MIN_OFF_H)
+      return ["none", `érkezés ${when}: KI ${f1(sinceLast)} órája, legalább ${MIN_OFF_H} óráig marad`];
+    if (c.windows_open) return ["none", `érkezés ${when}: nyitott ablak, most nem kapcsolok BE`];
+    if (pArr < lo) return ["on1", `érkezés ${when}: most ${f1(t2)} °C, érkezéskor kb. ${f1(pArr)} lenne, cél ${lo}-${hi}: előfűtés 1-es fokozattal`];
+    return ["none", `érkezés ${when}: most ${f1(t2)} °C, érkezéskor kb. ${f1(pArr)}, cél ${lo}-${hi}: nem kell előfűtés`];
+  }
+
+  // 5. termosztát előrejelzéssel
+  if (on) {
+    if (stage >= 2 && sinceLast >= 1 && !c.s3_on && (pred >= (lo + hi) / 2 || t2 >= lo + 0.3))
+      return ["down", `${stage} fokozat: várható ${f1(pred)} °C (most ${f1(t2)}), sáv ${lo}-${hi}: vissza 1-esre`];
+    if (last?.kind === "on" && sinceLast < MIN_ON_H) return ["none", `BE ${f1(sinceLast)} órája, legalább ${MIN_ON_H} óráig marad`];
+    if ((pred >= hi + 0.3 && (t3 == null || t3 >= 30)) || t2 >= hi + 0.8)
+      return ["off", `várható ${f1(pred)} °C 3 óra múlva (most ${f1(t2)}, trend ${tr == null ? tr : r2(tr)}), sáv ${lo}-${hi}, kályha mögött ${t3}`];
+    if (t3 != null && t3 >= CHARGED_T3 && (tr ?? 0) > 0 && pred >= hi - 0.2)
+      return ["off", `feltöltött kályha (mögötte ${f1(t3)} °C), a szoba emelkedik: most ${f1(t2)}, várható ${f1(pred)}, sáv ${lo}-${hi}: KI, a tárolt hő kitart`];
+    if (c.gas_high && t3 != null && t3 >= 28 && pred >= lo + 0.3 && sinceLast >= MIN_ON_H)
+      return ["off", `a gázkonvektort feljebb tekerték (polc ${c.t12} °C), a szoba ${f1(t2)}, várható ${f1(pred)}, sáv ${lo}-${hi}: a kályha KI, a gáz fűt`];
+    const tmin = c.t_out_min;
+    if (stage === 1 && PAUSE_HOURS.includes(bp(now).h) && t3 != null && t3 >= PAUSE_T3 && (tmin == null || tmin > PAUSE_NO_BELOW)) {
+      const need = PAUSE_MIN_C + (tmin != null && tmin < 0 ? 0.5 : 0) - (c.gas_high ? 0.3 : 0);
+      if (t2 >= need)
+        return ["pause", `éjszakai szünet: kályha mögött ${f1(t3)} °C (tárolt hő), nagy szoba ${f1(t2)} °C, kint min. ${tmin}: KI, hajnalban újra döntök`];
+    }
+    return ["none", `BE marad: most ${f1(t2)}, várható ${f1(pred)}, sáv ${lo}-${hi}`];
+  }
+  if (last?.kind === "off" && sinceLast < MIN_OFF_H) return ["none", `KI ${f1(sinceLast)} órája, legalább ${MIN_OFF_H} óráig marad`];
+  const loc = bp(now);
+  const inNight = loc.h >= 22 || loc.h + loc.mi / 60 < PAUSE_RESUME_H;
+  if (last?.pause && inNight && sinceLast < 6 && t2 >= 19.5) return ["none", `éjszakai szünet tart (02:30-ig), a nagy szoba ${f1(t2)} °C`];
+  if (c.windows_open) return ["none", "nyitott ablak: most nem kapcsolok BE"];
+  if (c.gas_high && t2 >= lo - 0.5) return ["none", `a gázkonvektort feljebb tekerték (polc ${c.t12} °C): a kályha vár, most ${f1(t2)}, sáv ${lo}-${hi}`];
+  if (pred <= lo || (t3 != null && t3 <= 27 && t2 <= hi))
+    return ["on1", `várható ${f1(pred)} °C 3 óra múlva (most ${f1(t2)}), sáv ${lo}-${hi}, kályha mögött ${t3}`];
+  return ["none", `KI marad: most ${f1(t2)}, várható ${f1(pred)}, sáv ${lo}-${hi}`];
+}
+
+// ---- eszközadatok (az f27/alerts.py megfelelői) ------------------------------------------------------
+function scale(meta: any, code: string): number | null {
+  const s = meta?.[code]?.scale;
+  const n = Number(s);
+  return s != null && Number.isFinite(n) ? Math.trunc(n) : null;
+}
+export function tempOf(st: Record<string, any>, meta: any): number | null {
+  for (const code of ["va_temperature", "temp_current", "temperature"]) {
+    const v = st?.[code];
+    if (typeof v !== "number") continue;
+    const sc = scale(meta, code);
+    if (sc != null) return v / 10 ** sc;
+    return Number.isInteger(v) && Math.abs(v) > 60 ? v / 10 : v;
+  }
+  return null;
+}
+export function wattsOf(st: Record<string, any>, meta: any): number | null {
+  if (st?.switch === false) return 0;
+  const v = st?.cur_power;
+  if (typeof v !== "number") return null;
+  const sc = scale(meta, "cur_power");
+  return v / 10 ** (sc == null ? 1 : sc);
+}
+const openOf = (st: Record<string, any>) => { const v = st?.doorcontact_state ?? st?.contact_state; return v == null ? null : !!v; };
+const parseTs = (s: any) => { const t = Date.parse(String(s || "")); return Number.isFinite(t) ? t : null; };
+export function lastReport(d: { pink?: string; status?: Record<string, any>; ts?: string }): number | null {
+  const u = d.status?._upd, ts = parseTs(d.ts);
+  if (typeof u === "number" && u > 0) {
+    const t = u * 1000;
+    return d.pink && POWERED.has(d.pink) && ts != null && ts > t ? ts : t;
+  }
+  return ts;
+}
+
+// ---- Supabase REST, Tuya, push -------------------------------------------------------------------------
+async function rest(method: string, path: string, body?: unknown, prefer = "") {
+  const h: Record<string, string> = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, Accept: "application/json" };
+  if (body !== undefined) h["Content-Type"] = "application/json";
+  if (prefer) h["Prefer"] = prefer;
+  const r = await fetch(`${SB_URL}/rest/v1/${path}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`adatbázis ${r.status}`);
+  return t ? JSON.parse(t) : null;
+}
+const getState = async (key: string) => (await rest("GET", `edge_state?select=value&key=eq.${key}`))?.[0]?.value ?? null;
+const setState = (key: string, value: unknown) =>
+  rest("POST", "edge_state?on_conflict=key", [{ key, value, updated_at: new Date().toISOString() }], "resolution=merge-duplicates,return=minimal");
+
+const enc = new TextEncoder();
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+async function hmac(s: string) {
+  const k = await crypto.subtle.importKey("raw", enc.encode(TUYA_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", k, enc.encode(s))).toUpperCase();
+}
+let token = "", tokenExp = 0;
+async function tuya(method: string, url: string, body?: unknown, withToken = true) {
+  const data = body === undefined ? "" : JSON.stringify(body);
+  const t = String(Date.now()), nonce = crypto.randomUUID().replace(/-/g, "");
+  const sts = [method, await sha256(data), "", url].join("\n");
+  const sign = await hmac(TUYA_ID + (withToken ? token : "") + t + nonce + sts);
+  const h: Record<string, string> = { client_id: TUYA_ID, t, nonce, sign_method: "HMAC-SHA256", sign, "Content-Type": "application/json" };
+  if (withToken) h.access_token = token;
+  const r = await fetch(TUYA_EP + url, { method, headers: h, body: data || undefined });
+  const p = await r.json();
+  if (!p.success) throw new Error(`Tuya ${p.code ?? r.status}`);
+  return p.result;
+}
+async function ensureToken() {
+  if (!token) {                                        // a "collect" függvény tokenje közös (edge_state)
+    const s = await getState("tuya_token").catch(() => null);
+    if (s?.token && Number(s.exp) > Date.now() + 120000) { token = s.token; tokenExp = Number(s.exp); }
+  }
+  if (token && Date.now() < tokenExp - 120000) return;
+  token = "";
+  const res = await tuya("GET", "/v1.0/token?grant_type=1", undefined, false);
+  token = res.access_token; tokenExp = Date.now() + Number(res.expire_time || 7200) * 1000;
+  await setState("tuya_token", { token, exp: tokenExp });
+}
+const statusOf = async (id: string) => {
+  const out: Record<string, any> = {};
+  for (const s of (await tuya("GET", `/v1.0/iot-03/devices/${id}/status`)) || []) out[s.code] = s.value;
+  return out;
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function push(title: string, msg: string, high = false) {
+  const topic = env("NTFY_TOPIC").trim();
+  if (!topic) return;
+  const b64 = btoa(String.fromCharCode(...enc.encode(title)));
+  await fetch((env("NTFY_URL").trim() || "https://ntfy.sh").replace(/\/$/, "") + "/" + encodeURIComponent(topic), {
+    method: "POST", body: msg,
+    headers: { Title: /^[\x20-\x7e]*$/.test(title) ? title : `=?UTF-8?B?${b64}?=`, Priority: high ? "high" : "default",
+      Tags: high ? "warning" : "fire", "Content-Type": "text/plain; charset=utf-8" },
+  }).then((r) => r.text()).catch(() => {});
+}
+
+// ---- egy kör --------------------------------------------------------------------------------------------
+type State = Record<string, any>;
+export async function run(mode: string) {
+  const now = Date.now();
+  const iso = (ms: number | null | undefined) => (ms == null ? null : new Date(ms).toISOString());
+  const state: State = (await getState("stove")) || {};
+  state.guests ||= {}; state.stays ||= {};
+  const entry: Record<string, any> = { t: new Date(now).toISOString(), mode, src: "edge" };
+  try {
+    const devs: any[] = await rest("GET", "devices?select=pink,tuya_device_id,meta");
+    const dev: Record<string, any> = Object.fromEntries(devs.map((d) => [d.pink, d]));
+    const latest: any[] = await rest("GET", "device_latest?select=pink,ts,online,status");
+    const snap: Record<string, any> = {};
+    for (const r of latest) snap[r.pink] = { ...r, meta: dev[r.pink]?.meta };
+    const tval = (p: string) => {
+      const d = snap[p];
+      if (!d || d.online === false) return null;
+      const lr = lastReport(d), ts = parseTs(d.ts);
+      const t = Math.max(lr ?? -Infinity, ts ?? -Infinity);
+      const maxH = p === "12" || p === "13" ? 24 : 12;
+      return !Number.isFinite(t) || now - t > maxH * H ? null : tempOf(d.status || {}, d.meta);
+    };
+    // a nagy szoba trendje
+    const since4 = new Date(now - 4 * H).toISOString(), since3 = new Date(now - 3 * H).toISOString();
+    const hist: any[] = await rest("GET", `device_status?select=pink,ts,status&pink=eq.2&ts=gte.${since4}&order=ts.asc&limit=500`);
+    const meta2 = dev["2"]?.meta;
+    const hpts: Pt[] = [];
+    for (const r of hist) {
+      const v = tempOf(r.status || {}, meta2), t = lastReport({ ...r });
+      if (v != null && t != null && now - t <= 3 * H) hpts.push([t, v]);
+    }
+    const prev: any[] = await rest("GET", `device_status?select=pink,ts,status&pink=eq.2&ts=lt.${since3}&order=ts.desc&limit=1`);
+    let anchor = prev.length ? tempOf(prev[0].status || {}, meta2) : null;
+    if (hist.length && anchor == null) {
+      const older = hist.filter((r) => (lastReport({ ...r }) ?? now) < now - 3 * H).map((r) => tempOf(r.status || {}, meta2)).filter((v) => v != null) as number[];
+      anchor = older.length ? older[older.length - 1] : null;
+    }
+    const t2 = tval("2");
+    const pts = series(hpts, anchor, now, t2);
+    // időjárás
+    const wx: any[] = await rest("GET", `weather_hourly?select=ts,temp,radiation&ts=gte.${new Date(now - H).toISOString()}&order=ts.asc&limit=24`);
+    const temps = wx.map((w) => w.temp).filter((v) => v != null) as number[];
+    const rad = wx.find((w) => w.radiation != null)?.radiation ?? null;
+    // gázkonvektor-jel
+    const gh: any[] = await rest("GET", `device_status?select=pink,ts,status&pink=in.(1,12)&ts=gte.${new Date(now - 28 * H).toISOString()}&order=ts.asc&limit=1000`);
+    const gser: Record<string, Pt[]> = { "1": [], "12": [] };
+    for (const r of gh) {
+      const v = tempOf(r.status || {}, dev[r.pink]?.meta), t = parseTs(r.ts);
+      if (v != null && t != null) gser[r.pink].push([t, v]);
+    }
+    // foglalások
+    const today = bpDate(now);
+    const yday = bpDate(now - 24 * H);
+    let rows: Bk[] = await rest("GET", `bookings?select=source,kind,start_date,end_date&end_date=gte.${yday}&order=start_date.asc&limit=200`);
+    const known: Record<string, string> = state.stays;
+    rows = mergeStays(rows, known);
+    rows = keepStarted(rows, known, today);
+    const cut = bpDate(now - 14 * 24 * H);
+    for (const k of Object.keys(known)) if (k.slice(k.lastIndexOf(":") + 1) < cut) delete known[k];
+    const stay = stayInfo(rows, now);
+    const sync: any[] = await rest("GET", "calendar_sync?select=source,synced_at").catch(() => []);
+    const got: Record<string, number> = {};
+    for (const r of sync || []) { const t = parseTs(r.synced_at); if (t != null) got[r.source] = t; }
+    const fresh = ["airbnb", "booking"].every((s) => got[s] != null && now - got[s] >= 0 && now - got[s] < SYNC_FRESH_MS);
+    // élő kapcsolóállás és mért W a Tuyából
+    await ensureToken();
+    const pid = dev["P"]?.tuya_device_id, xid = dev["X5"]?.tuya_device_id;
+    const st = await statusOf(pid);
+    const sw: Record<string, any> = { switch_1: st.switch_1, switch_2: st.switch_2, switch_3: st.switch_3 };
+    const stage = Object.values(sw).filter((v) => v === true).length;
+    const xs = xid ? await statusOf(xid) : null;
+    const w = xs ? wattsOf(xs, dev["X5"]?.meta) : null;
+    const win: Record<string, boolean | null> = {};
+    for (const p of WINDOWS) win[p] = openOf(snap[p]?.status || {});
+    // kézi beavatkozás
+    const mine = state.set;
+    let ov = state.override;
+    if (mine && mine.stage !== stage && (!ov || ov.stage !== stage)) {
+      const kind = stage > (mine.stage || 0) ? "on" : "off";
+      ov = { kind, at: new Date(now).toISOString(), stage, from: mine.stage, t2, guest_key: stay.guest_key };
+      state.override = ov;
+      const g = (state.guests[stay.guest_key || "?"] ||= { on_at: [], off_at: [] });
+      g[kind === "on" ? "on_at" : "off_at"].push({ t: ov.at, t2, stage });
+      entry.override_detected = ov;
+    }
+    if (ov && ov.guest_key !== stay.guest_key) { delete state.override; ov = null; }
+    // gáz
+    const gs = gasSignal(gser["12"], gser["1"], now, rad);
+    let gst = state.gas || {};
+    if (gs.boost) gst = { since: gst.since || new Date(now).toISOString(), seen: new Date(now).toISOString(), sig: gs };
+    else if (gst.seen && (now - Date.parse(gst.seen) > GAS_HOLD_H * H || (gs.base != null && gs.gap != null && gs.gap < gs.base + 0.4))) gst = {};
+    state.gas = gst;
+    entry.gas = gs;
+    // az utolsó 24 óra műveletei
+    const acts: any[] = await rest("GET", `stove_log?select=t&done=eq.true&t=gte.${new Date(now - 24 * H).toISOString()}`).catch(() => []);
+    const last = state.last_action;
+    const ctx: Ctx = {
+      now, t2, tr2: trend(pts, now), t3: tval("3"), t12: tval("12"), stage, s3_on: sw.switch_3 === true,
+      windows_open: Object.values(win).some((v) => v === true), fresh, guest_key: stay.guest_key,
+      checkout: stay.checkout, next_arrival: stay.next_arrival, arrival: stay.arrival ?? null,
+      t_out_min: temps.length ? Math.min(...temps.slice(0, 12)) : null,
+      last_action: last ? { kind: last.kind, at: Date.parse(last.at), pause: !!last.pause } : null,
+      actions_24h: acts.length, gas_high: Object.keys(gst).length > 0, check_gap_h: CHECK_GAP_H,
+      override: ov ? { kind: ov.kind, at: Date.parse(ov.at), guest_key: ov.guest_key } : null,
+    };
+    let action: string, reason: string;
+    if (mode === "be2") [action, reason] = stage < 2 ? ["on2", "a tulaj kérése: 2 fokozat"] : ["none", "már legalább 2 fokozaton"];
+    else [action, reason] = decide(ctx);
+    Object.assign(entry, {
+      t2, tr2: ctx.tr2, t3: ctx.t3, t1: tval("1"), t4: tval("4"), t12: ctx.t12, t13: tval("13"), stage, s3_on: ctx.s3_on, w,
+      windows_open: ctx.windows_open, fresh, guest_key: stay.guest_key, checkout: iso(stay.checkout),
+      next_arrival: iso(stay.next_arrival), arrival: iso(stay.arrival), t_out_now: temps.length ? temps[0] : null,
+      check_gap_h: CHECK_GAP_H, t_out_min: ctx.t_out_min, actions_24h: acts.length, gas_high: ctx.gas_high,
+      switches: sw, windows: win, action, reason, done: false,
+    });
+    if ((mode === "dontes" || mode === "be2") && action !== "none") {
+      const offCodes = ["switch_3", "switch_2", "switch_1"].filter((c) => sw[c] === true).map((c) => [c, false]);
+      const codes: [string, boolean][] = ({
+        on1: [["switch_1", true]], off3: [["switch_3", false]], off: offCodes, pause: offCodes,
+        on2: ["switch_1", "switch_2"].filter((c) => sw[c] !== true).map((c) => [c, true]),
+        down: ["switch_3", "switch_2"].filter((c) => sw[c] === true).map((c) => [c, false]),
+      } as Record<string, any>)[action] || [];
+      for (let i = 0; i < codes.length; i++) {
+        if (i) await sleep(GAP_MS);
+        await tuya("POST", `/v1.0/iot-03/devices/${pid}/commands`, { commands: [{ code: codes[i][0], value: codes[i][1] }] });
+      }
+      await sleep(5000);
+      const st2 = await statusOf(pid);
+      const stage2 = ["switch_1", "switch_2", "switch_3"].filter((c) => st2[c] === true).length;
+      Object.assign(entry, { done: true, stage_after: stage2 });
+      const kind = ({ on1: "on", on2: "on", down: "down" } as Record<string, string>)[action] || "off";
+      state.last_action = { kind, at: new Date(now).toISOString(), pause: action === "pause" };
+      state.set = { stage: stage2, at: new Date(now).toISOString() };
+      if (action !== "off3") delete state.override;
+      const word = ({ on1: "BE (1-es fokozat)", on2: "2-es fokozat", off: "KI", pause: "KI (éjszakai szünet)", down: "vissza 1-esre", off3: "3. fokozat KI" } as Record<string, string>)[action];
+      await push(`${TAG} kályha: ${word}`, `${reason}\nNagy szoba ${t2 == null ? "?" : f1(t2)} °C, kályha mögött ${ctx.t3 == null ? "?" : f1(ctx.t3)} °C. Most ${stage2} fokozat.`);
+    } else if (!mine) {
+      state.set = { stage, at: new Date(now).toISOString() };
+    }
+  } catch (e) {
+    const msg = String((e as Error)?.message || e).slice(0, 120);
+    Object.assign(entry, { error: "hiba", msg, action: entry.action || "none" });
+    const prevErr = await getState("stove_error").catch(() => null);
+    if (!prevErr || now - Date.parse(prevErr.ts) > 6 * H) await push(`${TAG} kályha-szabályzó: HIBA`, msg + (msg.includes("28841002") ? "\nA Tuya-előfizetés lejárt: hosszabbítás kell." : ""), true);
+    await setState("stove_error", { ts: new Date(now).toISOString(), msg }).catch(() => {});
+  }
+  await rest("POST", "stove_log", [{ t: entry.t, done: !!entry.done, action: entry.action || "none", entry }], "return=minimal");
+  await rest("DELETE", `stove_log?t=lt.${new Date(now - LOG_KEEP_DAYS * 24 * H).toISOString()}`).catch(() => {});
+  await setState("stove", state);
+  return entry;
+}
+
+const handler = async (req: Request) => {
+  const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
+  if (req.method !== "POST" || !CRON_KEY || req.headers.get("x-cron-key") !== CRON_KEY) return json({ ok: false }, 401);
+  let body: any = {};
+  try { body = await req.json(); } catch (_) { body = {}; }
+  try {
+    const cfg = (await getState("stove_mode")) || { mode: "szaraz" };
+    // a hívás kérhet egyszeri módot (szaraz, vagy a tulaj kérésére be2); a "ki" mód mindent tilt
+    let mode = cfg.mode || "szaraz";
+    if (mode === "ki") return json({ ok: true, mode, skipped: true });
+    if (body.mode === "szaraz") mode = "szaraz";
+    if (body.mode === "be2" && body.confirm === "IGEN") mode = "be2";
+    const e = await run(mode);
+    // csak a döntés szava és darabszámok (a válasz a workflow publikus logjába kerülhet)
+    return json({ ok: !e.error, mode, action: e.action, done: !!e.done, error: e.error ? String(e.msg || "").slice(0, 40) : undefined });
+  } catch (e) {
+    return json({ ok: false, error: String((e as Error)?.message || e).slice(0, 60) }, 500);
+  }
+};
+if ((globalThis as any).Deno?.serve && env("STOVE_TEST") !== "1") (globalThis as any).Deno.serve(handler);
+export { handler };

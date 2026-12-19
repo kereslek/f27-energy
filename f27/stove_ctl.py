@@ -60,7 +60,8 @@ CHECK_GAP_H = 4.0                # a munkamenet ellenőrzései kb. 4 óránként
 # Éjszakai szünet (a tulaj, 2026.12.18): a feltöltött kályha (a 3-as hőmérő legalább PAUSE_T3) órákig ad
 # meleget, a hatás 3-5 óra késéssel jön. Az esti körben (21-01 óra) KI, ha a nagy szoba már legalább a
 # szünet alsó határán van; a hajnali kör a reggeli (nappali) sávhoz méri, és visszakapcsol, ha kell.
-PAUSE_HOURS = (21, 22, 23, 0)    # az esti kör (22:52) helyi órája
+PAUSE_HOURS = (22, 23, 0)        # ekkor kezdődhet a szünet (helyi óra; félórás és 4 órás ütemnél is)
+PAUSE_RESUME_H = 2.5             # a szünet legalább 02:30-ig tart (csak 19,5 °C alatt kapcsol vissza előbb)
 PAUSE_T3 = 29.0                  # a kályhatest legalább ennyi: van tárolt hő
 PAUSE_MIN_C = 20.5               # a nagy szoba legalább ennyi (fagyos éjszakán +0,5)
 PAUSE_NO_BELOW = -5.0            # ennél hidegebb előrejelzésnél nincs szünet
@@ -220,7 +221,7 @@ def stay_info(rows: list[dict], now: datetime) -> dict:
 
 def decide(ctx: dict) -> tuple[str, str]:
     """A döntés tiszta függvényként (tesztelhető). Visszaad: (action, reason); action:
-    'none' | 'on1' | 'off' | 'off3' | 'down' (2-3 fokozatról vissza 1-esre). ctx kulcsai: now, t2, tr2, t3, stage, s3_on, windows_open,
+    'none' | 'on1' | 'off' | 'pause' (éjszakai szünet, mint az off) | 'off3' | 'down' (2-3 fokozatról vissza 1-esre). ctx kulcsai: now, t2, tr2, t3, stage, s3_on, windows_open,
     fresh, guest_key, checkout, next_arrival, t_out_min, last_action (dict: kind, at),
     actions_24h, override (dict: kind 'on'|'off', at, guest_key) vagy None."""
     now = ctx["now"]
@@ -330,10 +331,14 @@ def decide(ctx: dict) -> tuple[str, str]:
                 and (tmin is None or tmin > PAUSE_NO_BELOW):
             need = PAUSE_MIN_C + (0.5 if tmin is not None and tmin < 0 else 0.0) - (0.3 if ctx.get("gas_high") else 0.0)
             if t2 >= need:
-                return "off", f"éjszakai szünet: kályha mögött {t3:.1f} °C (tárolt hő), nagy szoba {t2:.1f} °C, kint min. {tmin}: KI, hajnalban újra döntök"
+                return "pause", f"éjszakai szünet: kályha mögött {t3:.1f} °C (tárolt hő), nagy szoba {t2:.1f} °C, kint min. {tmin}: KI, hajnalban újra döntök"
         return "none", f"BE marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
     if last.get("kind") == "off" and since_last < MIN_OFF_H:
         return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
+    loc = now.astimezone(BUDAPEST)
+    in_night = loc.hour >= 22 or loc.hour + loc.minute / 60 < PAUSE_RESUME_H
+    if last.get("pause") and in_night and since_last < 6 and t2 >= 19.5:
+        return "none", f"éjszakai szünet tart (02:30-ig), a nagy szoba {t2:.1f} °C"
     if ctx.get("windows_open"):
         return "none", "nyitott ablak: most nem kapcsolok BE"
     if ctx.get("gas_high") and t2 >= lo - 0.5:
@@ -343,11 +348,55 @@ def decide(ctx: dict) -> tuple[str, str]:
     return "none", f"KI marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
 
 
+def sync_edge(direction: str) -> int:
+    """Állapot és napló a Supabase-es szabályzó ("stove" függvény) és a titkosított fájl között.
+    feltolt: a fájl állapota (utolsó művelet, kézi beavatkozás, vendégek, foglalások, gázjel) az edge_state
+    "stove" sorába, a napló utolsó 14 napja a stove_log táblába (egyszer, az áthelyezéskor);
+    naplo: a stove_log utolsó 30 napja és az állapot vissza a fájlba, hogy a munkamenet olvashassa."""
+    sb, pw = SupabaseRest.from_env(), password_from_env()
+    state = read_encrypted_json(OUT, pw) if OUT.exists() else {}
+    if direction == "feltolt":
+        st = {k: v for k, v in state.items() if k != "log"}
+        sb.upsert("edge_state", [{"key": "stove", "value": st, "updated_at": datetime.now(timezone.utc).isoformat()}], "key")
+        cut = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+        rows = [{"t": e["t"], "done": bool(e.get("done")), "action": e.get("action") or "none", "entry": e}
+                for e in state.get("log", []) if e.get("t", "") >= cut]
+        first = sb.select("stove_log", "t", order="t.asc", limit="1")
+        if first:                          # csak a Supabase-es körök előtti sorok (újrafuttatva sincs dupla)
+            t0 = parse_ts(first[0]["t"])
+            rows = [r for r in rows if parse_ts(r["t"]) < t0]
+        for i in range(0, len(rows), 200):
+            sb.insert("stove_log", rows[i:i + 200])
+        print(f"Feltöltve: állapot, {len(rows)} naplósor.")
+        return 0
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    log, off = [], 0
+    while True:
+        part = sb.select("stove_log", "entry", t=f"gte.{since}", order="t.asc", offset=str(off), limit="1000")
+        log += [r["entry"] for r in part]
+        if len(part) < 1000:
+            break
+        off += 1000
+    edge = sb.select("edge_state", "key,value", key="in.(stove,stove_mode)")
+    vals = {r["key"]: r["value"] for r in edge}
+    out = dict(vals.get("stove") or {}, log=log, mode=vals.get("stove_mode"))
+    write_encrypted_json(OUT, out, pw)
+    print(f"Letöltve: {len(log)} naplósor.")
+    return 0
+
+
 def main() -> int:
     mode = (os.environ.get("STOVE_MODE") or "dontes").strip().lower()
+    if mode in ("feltolt", "naplo"):
+        return sync_edge(mode)
     if mode not in ("dontes", "szaraz", "be2"):
         print("Ismeretlen mód.")
         return 1
+    if mode in ("dontes", "be2"):
+        from .boiler_test import edge_stove_live
+        if edge_stove_live(SupabaseRest.from_env()):
+            print("A kályhát a Supabase-es szabályzó viszi (éles mód): itt nem kapcsolok. Be2: a Kályha-szabályzó telepítése (Supabase), be2.")
+            return 1
     if mode in ("dontes", "be2") and (os.environ.get("STOVE_CONFIRM") or "").strip().upper() != "IGEN":
         print("Nincs megerősítve (confirm = IGEN kell). Semmi nem történt.")
         return 1
@@ -466,7 +515,8 @@ def main() -> int:
                "arrival": stay.get("arrival"),
                "t_out_now": temps[0] if temps else None, "check_gap_h": CHECK_GAP_H,
                "t_out_min": min(temps[:12]) if temps else None,
-               "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"])} if last else None,
+               "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"]),
+                               "pause": bool(last.get("pause"))} if last else None,
                "actions_24h": len(acts), "gas_high": bool(gstate),
                "override": dict(ov, at=datetime.fromisoformat(ov["at"])) if ov else None}
         if mode == "be2":
@@ -494,7 +544,9 @@ def main() -> int:
             codes = {"on1": [("switch_1", True)], "off3": [("switch_3", False)],
                      "on2": [(c, True) for c in ("switch_1", "switch_2") if sw.get(c) is not True],
                      "down": [(c, False) for c in ("switch_3", "switch_2") if sw.get(c) is True],
-                     "off": [(c, False) for c in ("switch_3", "switch_2", "switch_1") if sw.get(c) is True]}[action]
+                     "off": [(c, False) for c in ("switch_3", "switch_2", "switch_1") if sw.get(c) is True]}
+            codes["pause"] = codes["off"]
+            codes = codes[action]
             for i, (c, v) in enumerate(codes):
                 if i:
                     time.sleep(GAP_S)
@@ -504,7 +556,7 @@ def main() -> int:
             stage2 = sum(1 for c in ("switch_1", "switch_2", "switch_3") if st2.get(c) is True)
             entry.update({"done": True, "stage_after": stage2})
             kind = {"on1": "on", "on2": "on", "down": "down"}.get(action, "off")
-            state["last_action"] = {"kind": kind, "at": now.isoformat(timespec="seconds")}
+            state["last_action"] = {"kind": kind, "at": now.isoformat(timespec="seconds"), "pause": action == "pause"}
             state["set"] = {"stage": stage2, "at": now.isoformat(timespec="seconds")}
             state.pop("override", None) if action != "off3" else None
         elif mine is None:

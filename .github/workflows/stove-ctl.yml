@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "dontes = dönt és kapcsol (ha kell); szaraz = csak dönt és naplóz; be2 = a tulaj kérése: 2 fokozat (Switch 2 BE)"
+        description: "dontes = dönt és kapcsol (ha kell); szaraz = csak dönt és naplóz; be2 = a tulaj kérése: 2 fokozat (Switch 2 BE); naplo = a Supabase-es szabályzó naplója a fájlba; feltolt = állapot a Supabase-be (áthelyezés)"
         type: choice
-        options: [szaraz, dontes, be2]
+        options: [szaraz, dontes, be2, naplo, feltolt]
         default: szaraz
       confirm:
         description: "dontes és be2 módhoz írd be: IGEN"

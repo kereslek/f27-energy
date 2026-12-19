@@ -1,0 +1,192 @@
+// A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
+// azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import { band, bpAt, Ctx, decide, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+  from "../../supabase/functions/stove/index.ts";
+
+const H = 3600000;
+const B = (day: string, h: number, mi = 0) => bpAt(day, h, mi);
+const T0 = B("2026-12-12", 10);
+function ctx(kw: Partial<Ctx> = {}): Ctx {
+  return { now: T0, t2: 22.0, tr2: 0.0, t3: 31.0, stage: 1, s3_on: false, windows_open: false, fresh: true,
+    guest_key: "booking:2026-12-11:2026-12-13", checkout: B("2026-12-13", 10), next_arrival: null, t_out_min: 2.0,
+    last_action: null, actions_24h: 0, override: null, ...kw };
+}
+const a = (c: Ctx) => decide(c)[0];
+
+Deno.test("budapesti idő", () => {
+  assertEquals(new Date(B("2026-12-12", 10)).toISOString(), "2026-12-12T09:00:00.000Z");
+  assertEquals(new Date(B("2026-07-01", 10)).toISOString(), "2026-07-01T08:00:00.000Z");   // nyári idő
+});
+Deno.test("túl meleg: KI", () => {
+  assertEquals(a(ctx({ t2: 22.9, tr2: 0.1, t3: 33 })), "off");
+  assertEquals(a(ctx({ t2: 23.4, tr2: -0.1, t3: 25 })), "off");
+});
+Deno.test("kellemes: marad", () => assertEquals(a(ctx({ t2: 22.0, tr2: 0.05 })), "none"));
+Deno.test("hűl: BE", () => {
+  assertEquals(a(ctx({ stage: 0, t2: 21.9, tr2: -0.2, t3: 29 })), "on1");
+  assertEquals(a(ctx({ stage: 0, t2: 22.2, tr2: 0.0, t3: 26.5 })), "on1");
+});
+Deno.test("kímélés és korlát", () => {
+  assertEquals(a(ctx({ t2: 23.0, tr2: 0.2, t3: 33, last_action: { kind: "on", at: T0 - 2 * H } })), "none");
+  assertEquals(a(ctx({ stage: 0, t2: 21.0, tr2: -0.3, last_action: { kind: "off", at: T0 - H } })), "none");
+  assertEquals(a(ctx({ t2: 23.5, actions_24h: 4 })), "none");
+});
+Deno.test("nyitott ablaknál nincs BE", () => assertEquals(a(ctx({ stage: 0, t2: 21.0, tr2: -0.3, windows_open: true })), "none"));
+Deno.test("vendég kézi kapcsolása", () => {
+  const gk = "booking:2026-12-11:2026-12-13";
+  let ov = { kind: "on", at: T0 - 2 * H, guest_key: gk };
+  assertEquals(a(ctx({ t2: 23.2, tr2: 0.2, t3: 34, override: ov })), "none");
+  ov = { ...ov, at: T0 - 6 * H };
+  assertEquals(a(ctx({ t2: 23.2, tr2: 0.2, t3: 34, override: ov })), "none");
+  assertEquals(a(ctx({ t2: 23.6, tr2: 0.2, t3: 34, override: ov })), "off");
+  const off = { kind: "off", at: T0 - 6 * H, guest_key: gk };
+  assertEquals(a(ctx({ stage: 0, t2: 20.5, tr2: -0.3, override: off })), "none");
+  assertEquals(a(ctx({ stage: 0, t2: 19.8, tr2: -0.3, override: off })), "on1");
+  assertEquals(a(ctx({ t2: 23.2, tr2: 0.2, t3: 34, override: { ...ov, guest_key: "airbnb:x:y" } })), "off");
+});
+Deno.test("3. fokozat 3 óra után le", () => {
+  const ov = { kind: "on", at: T0 - 3.5 * H, guest_key: "booking:2026-12-11:2026-12-13" };
+  assertEquals(a(ctx({ stage: 3, s3_on: true, t2: 22.0, override: ov })), "off3");
+  assertEquals(a(ctx({ stage: 3, s3_on: true, t2: 22.0, override: { ...ov, at: T0 - 2 * H } })), "none");
+});
+Deno.test("levezetés kijelentkezés előtt", () => {
+  const co = B("2026-12-13", 10), now = co - 5 * H;
+  assertEquals(a(ctx({ now, checkout: co, t2: 21.5, t_out_min: 2.0 })), "off");
+  assertEquals(a(ctx({ now, checkout: co, stage: 0, t2: 20.5, tr2: -0.3 })), "none");
+  assertEquals(a(ctx({ now, checkout: co, stage: 0, t2: 19.2 })), "on1");
+  const early = co - 10 * H;
+  assertEquals(a(ctx({ now: early, checkout: co, t2: 21.3, tr2: 0.0, t3: 27.0 })), "none");
+  assertEquals(a(ctx({ now: early, checkout: co, t2: 21.3, tr2: 0.0, t3: 31.0 })), "pause");
+});
+Deno.test("levezetési idő az időjárás szerint", () => {
+  assertEquals([leadH(-6), leadH(2), leadH(8), leadH(20)], [5.0, 6.5, 8.0, 9.0]);
+});
+Deno.test("üres lakás", () => {
+  const e = ctx({ guest_key: null, checkout: null, next_arrival: T0 + 60 * H });
+  assertEquals(a(e), "off");
+  assertEquals(a({ ...e, stage: 0, t2: 15.8 }), "on1");
+  assertEquals(a({ ...e, stage: 0, t2: 16.5 }), "none");
+  const far = { ...e, next_arrival: T0 + 20 * H, stage: 0, t2: 20.0, tr2: -0.2 };
+  assertEquals(a(far), "none");
+  assertEquals(a({ ...far, next_arrival: T0 + 13 * H }), "on1");
+  // félórás ütemnél (check_gap_h 0,5) kb. 12 óra 15 perccel előtte
+  assertEquals(a({ ...far, next_arrival: T0 + 13 * H, check_gap_h: 0.5 }), "none");
+  assertEquals(a({ ...far, next_arrival: T0 + 12.2 * H, check_gap_h: 0.5 }), "on1");
+});
+Deno.test("éjszakai sáv", () => {
+  assertEquals(band(B("2026-12-12", 23)), [20.5, 21.5]);
+  assertEquals(band(B("2026-12-12", 18)), [21.5, 22.5]);
+});
+Deno.test("trend és foglalás", () => {
+  const pts: Pt[] = [[T0 - 2 * H, 22.0], [T0 - H, 21.8], [T0, 21.6]];
+  assert(Math.abs((trend(pts, T0) as number) + 0.2) < 1e-9);
+  assertEquals(trend(pts.slice(-1), T0), null);
+  const rows = [{ source: "booking", start_date: "2026-12-11", end_date: "2026-12-13" },
+    { source: "airbnb", start_date: "2026-12-13", end_date: "2026-12-17" }];
+  const s = stayInfo(rows, T0);
+  assertEquals(s.guest_key, "booking:2026-12-11:2026-12-13");
+  assertEquals(s.checkout, B("2026-12-13", 10));
+  assertEquals(s.next_arrival, B("2026-12-13", 15));
+});
+Deno.test("ugyanaznapi vendégcsere: rövid levezetés", () => {
+  const co = B("2026-12-13", 10), na = B("2026-12-13", 15);
+  assertEquals(a(ctx({ now: co - 7 * H, checkout: co, next_arrival: na, t2: 21.3 })), "none");
+  assertEquals(a(ctx({ now: co - 4 * H, checkout: co, next_arrival: na, t2: 21.8 })), "off");
+  assertEquals(a(ctx({ now: co + 4 * H, checkout: null, next_arrival: na, guest_key: "airbnb:2026-12-13:2026-12-17",
+    stage: 0, t2: 20.4, tr2: -0.2, t3: 24 })), "on1");
+});
+Deno.test("csendes hőmérő trendje", () => {
+  let pts = series([], 21.6, T0, 21.1);
+  assert((trend(pts, T0) as number) < 0);
+  pts = series([[T0 - H, 21.3]], 21.5, T0, 21.1);
+  assertEquals(pts.length, 3);
+  assertEquals(series([], null, T0, null), []);
+});
+Deno.test("a Booking-export csúszó érkezése", () => {
+  const known: Record<string, string> = {};
+  mergeStays([{ source: "booking", start_date: "2026-12-11", end_date: "2026-12-13" }], known);
+  const rows = mergeStays([{ source: "booking", start_date: "2026-12-12", end_date: "2026-12-13" }], known);
+  assertEquals(rows[0].start_date, "2026-12-11");
+  const s = stayInfo(rows, B("2026-12-12", 6, 53));
+  assertEquals(s.guest_key, "booking:2026-12-11:2026-12-13");
+});
+Deno.test("2-es fokozatról vissza 1-esre éjjel", () => {
+  const night = B("2026-12-12", 22, 52);
+  const last = { kind: "on", at: night - 6 * H };
+  assertEquals(a(ctx({ now: night, stage: 2, t2: 21.1, last_action: last, checkout: null, guest_key: "g" })), "down");
+  assertEquals(a(ctx({ now: night, stage: 2, t2: 20.6, last_action: last, checkout: null, guest_key: "g" })), "none");
+  assertEquals(a(ctx({ now: night, stage: 2, t2: 21.3, checkout: null, guest_key: "g", last_action: { kind: "on", at: night - 2 * H } })), "down");
+  assertEquals(a(ctx({ now: night, stage: 2, t2: 21.3, checkout: null, guest_key: "g", last_action: { kind: "on", at: night - 0.5 * H } })), "none");
+});
+Deno.test("kijelentkezés napján a megkezdett foglalás marad", () => {
+  const known = { "booking:2026-12-13": "2026-12-11", "airbnb:2026-12-17": "2026-12-13" };
+  const rows = [{ source: "booking", start_date: "2026-12-18", end_date: "2026-12-20" }];
+  const s = stayInfo(keepStarted(rows, known, "2026-12-13"), B("2026-12-13", 0, 23));
+  assertEquals(s.guest_key, "booking:2026-12-11:2026-12-13");
+  assertEquals(keepStarted(rows, { "airbnb:2026-12-17": "2026-12-14" }, "2026-12-13").length, 1);
+  assertEquals(keepStarted(rows, { "airbnb:2026-12-17": "2026-12-13" }, "2026-12-13").length, 1);
+});
+Deno.test("előfűtés csak hideg lakásnál", () => {
+  const e = ctx({ guest_key: null, checkout: null, next_arrival: T0 + 12 * H, stage: 0 });
+  assertEquals(a({ ...e, t2: 19.0 }), "on1");
+  assertEquals(a({ ...e, t2: 21.0 }), "none");
+  assertEquals(a({ ...e, t2: 21.0, tr2: -0.1 }), "on1");
+  assertEquals(a({ ...e, t2: 19.0, windows_open: true }), "none");
+  const warm = { ...e, stage: 1, t2: 22.1, tr2: 0.1, last_action: { kind: "on", at: T0 - 6 * H } };
+  assertEquals(a(warm), "off");
+  assertEquals(a({ ...warm, t2: 21.0, tr2: 0.0 }), "none");
+});
+Deno.test("az érkezésig a fogadási sáv dönt", () => {
+  assertEquals(a(ctx({ guest_key: "booking:2026-12-18:2026-12-20", checkout: T0 + 48 * H, arrival: T0 + 3 * H,
+    next_arrival: null, stage: 1, t2: 21.9, tr2: 0.2, last_action: { kind: "on", at: T0 - 8 * H } })), "off");
+});
+Deno.test("éjszakai szünet", () => {
+  const ev = B("2026-12-18", 22, 52);
+  const last = { kind: "on", at: ev - 16 * H };
+  assertEquals(a(ctx({ now: ev, t2: 20.8, tr2: 0.1, t3: 30.0, last_action: last })), "pause");
+  assertEquals(a(ctx({ now: ev, t2: 20.2, tr2: 0.1, t3: 30.0, last_action: last })), "none");
+  assertEquals(a(ctx({ now: ev, t2: 20.8, tr2: 0.1, t3: 27.0, last_action: last })), "none");
+  assertEquals(a(ctx({ now: ev, t2: 20.8, tr2: 0.1, t3: 30.0, t_out_min: -2.0, last_action: last })), "none");
+  assertEquals(a(ctx({ now: ev, t2: 21.1, tr2: 0.1, t3: 30.0, t_out_min: -2.0, last_action: last })), "pause");
+  assertEquals(a(ctx({ now: ev, t2: 21.4, tr2: 0.0, t3: 30.0, t_out_min: -6.0, last_action: last })), "none");
+  assertEquals(a(ctx({ t2: 21.0, tr2: 0.1, t3: 30.0, last_action: last })), "none");
+  const dawn = B("2026-12-19", 2, 52);
+  assertEquals(a(ctx({ now: dawn, stage: 0, t2: 20.6, tr2: -0.1, t3: 27.5, last_action: { kind: "off", at: ev, pause: true } })), "on1");
+  assertEquals(a(ctx({ now: B("2026-12-18", 21, 30), t2: 20.8, tr2: 0.1, t3: 30.0, last_action: last })), "none");
+  const p22 = { kind: "off", at: B("2026-12-18", 22), pause: true };
+  assertEquals(a(ctx({ now: B("2026-12-19", 1, 30), stage: 0, t2: 20.4, tr2: -0.2, t3: 28.0, last_action: p22 })), "none");
+  assertEquals(a(ctx({ now: B("2026-12-19", 1, 30), stage: 0, t2: 19.3, tr2: -0.2, t3: 28.0, last_action: p22 })), "on1");
+});
+Deno.test("feltöltött kályha: KI a túlfűtés előtt", () => {
+  const last = { kind: "on", at: T0 - 8 * H };
+  assertEquals(a(ctx({ t2: 22.1, tr2: 0.15, t3: 32.0, last_action: last })), "off");
+  assertEquals(a(ctx({ t2: 22.1, tr2: 0.15, t3: 29.0, last_action: last })), "none");
+  assertEquals(a(ctx({ t2: 22.1, tr2: -0.05, t3: 32.0, last_action: last })), "none");
+});
+const hs = (start: number, vals: number[]): Pt[] => vals.map((v, i) => [start + i * H, v]);
+const rep = (v: number[], n: number) => Array.from({ length: n }, () => v).flat();
+Deno.test("gázkonvektor-jel (a 12.13-i valódi minta)", () => {
+  const now = B("2026-12-13", 16), s0 = now - 27 * H;
+  const g = gasSignal(hs(s0, [...rep([18.6], 25), 18.7, 19.8, 19.9]), hs(s0, [...rep([18.4], 25), 18.4, 18.2, 18.2]), now);
+  assert(g.boost && g.why === "ugrás");
+  const now2 = B("2026-12-17", 18), s1 = now2 - 27 * H;
+  assert(!gasSignal(hs(s1, rep([20.8, 20.9, 20.8, 20.7], 7)), hs(s1, rep([18.4, 18.5], 14)), now2).boost);
+  const sun12 = hs(s1, [...rep([20.2], 23), 20.5, 20.8, 21.0, 21.2, 21.3]);
+  const sun1 = hs(s1, [...rep([18.4], 23), 18.5, 18.6, 18.7, 18.8, 18.9]);
+  assert(!gasSignal(sun12, sun1, now2, 250).boost);
+});
+Deno.test("feltekert gáz a döntésekben", () => {
+  const last = { kind: "on", at: T0 - 6 * H };
+  assertEquals(a(ctx({ t2: 21.7, tr2: 0.05, t3: 29.0, last_action: last, gas_high: true })), "off");
+  assertEquals(a(ctx({ t2: 21.7, tr2: 0.05, t3: 29.0, last_action: last })), "none");
+  const off = { kind: "off", at: T0 - 5 * H };
+  assertEquals(a(ctx({ stage: 0, t2: 21.2, tr2: -0.1, t3: 26.0, last_action: off, gas_high: true })), "none");
+  assertEquals(a(ctx({ stage: 0, t2: 21.2, tr2: -0.1, t3: 26.0, last_action: off })), "on1");
+  assertEquals(a(ctx({ stage: 0, t2: 20.5, tr2: -0.2, t3: 26.0, last_action: off, gas_high: true })), "on1");
+});
+Deno.test("hőfok a skálával", () => {
+  assertEquals(tempOf({ va_temperature: 215 }, { va_temperature: { scale: 1 } }), 21.5);
+  assertEquals(tempOf({ va_temperature: 215 }, null), 21.5);
+  assertEquals(tempOf({ va_temperature: 20 }, null), 20);
+});
