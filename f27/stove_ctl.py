@@ -23,11 +23,12 @@ A döntés (a tulajjal egyeztetve, 2026.12.11; a határok a naplóból finomodna
     kézzel állította; legalább 4 óráig nem nyúlunk hozzá, ugyanannál a vendégnél utána is csak akkor,
     ha a hőfok egyértelműen indokolja (KI-kapcsolás után: csak 20 °C alatt BE). A beavatkozás hőfokát
     vendégenként (foglalásonként) feljegyezzük: tanulunk.
-  * 23 °C-os plafon (a tulaj, 2026.12.19): a vendég kézzel sem fűthet 23 °C fölé. Előre döntünk: ha a
-    nagy szoba várható csúcsa (a késés, a kályhatest tárolt hője, a 12 órás időjárás- és napsütés-előrejelzés
-    szerint, peak_at) eléri a 23 °C-ot, a kályhát fokozatonként annyira vesszük le, amennyi kell (3. fokozat,
-    vissza 1-esre, KI); ez a 4 órás türelmet és a napi korlátot is felülírja. Ha a vendég újra bekapcsolja,
-    1 órát várunk (23,5 °C fölött nem). Melegebbet a gázkonvektor ad.
+  * Kemény határok (a tulaj, 2026.12.19), előre, a várható hőfok szerint (peak_at: a késés, a kályhatest
+    tárolt hője, a 12 órás időjárás- és napsütés-előrejelzés): a vendég kézzel legfeljebb 23,5 °C-ig fűthet
+    (utána fokozatonként annyit veszünk le, amennyi kell; ha újra bekapcsolja, 1 órát várunk, 24 °C fölött nem;
+    melegebbet a gázkonvektor ad), a rendszer magától legfeljebb 22,5 °C-ig, és amíg vendég van bent, a nagy
+    szoba nem mehet 20 °C alá (ha a következő ~3 órában alá menne, BE). A 4 órás türelmet, a kímélő
+    várakozásokat és a napi 4-es korlátot felülírják (legfeljebb 6 kapcsolás / 24 óra).
   * Távozás előtti levezetés (wind-down): ha holnap vagy ma van kijelentkezés (10:00), a kályha
     lead_h(kint) órával előtte KI-megy, és onnan a kijelentkezésig nem kapcsol BE (csak 19,5 °C alatt).
   * Üres lakás (friss naptár, nincs bent vendég, és 12 órán belül nincs érkezés): KI (17 °C alatt BE).
@@ -81,13 +82,20 @@ GAS_GAP_OVER = 1.0               # vagy a különbség ennyivel a 24 órás alap
 GAS_SUN_W = 150.0                # erős napsütésnél (W/m²) a polc magától is melegszik: szigorúbb küszöb
 GAS_HOLD_H = 12.0                # a felismert "gáz feljebb" állapot legfeljebb ennyi óráig él, ha nem erősítik meg
 
-# 23 °C-os plafon (a tulaj, 2026.12.19): a nagy szoba kézzel sem fűthető fölé; aki melegebbet akar, a
-# gázkonvektort tekerje feljebb. Előre döntünk: a várható csúcs (késés, tárolt hő, időjárás, napsütés) számít.
-CAP_C = 23.0
-CAP_HARD_C = 23.5                # ide-oda védelem alatt is: ennél melegebben azonnal KI
+# Határok a nagy szobára (a tulaj, 2026.12.19), előre, a várható hőfok szerint; minden várakozást felülírnak:
+#  * a vendég kézi fűtése legfeljebb 23,5 °C (plafon; melegebbet a gázkonvektor ad);
+#  * a rendszer saját fűtése legfeljebb 22,5 °C (felső határ);
+#  * amíg vendég van bent, legalább 20 °C (alsó határ).
+CAP_C = 23.5
+CAP_HARD_C = 24.0                # ide-oda védelem alatt is: ennél melegebben azonnal KI
+OWN_MAX_C = 22.5
+LOW_C = 20.0
+HARD_MAX_24H = 6                 # a határok miatti kapcsolással együtt legfeljebb ennyi / 24 óra
 CAP_REARM_H = 1.0                # ha a vendég a plafon után újra bekapcsolja: 1 órát vár
 CAP_LAG_H, CAP_TRANSIT_H = 4.0, 1.5
-CAP_TAG = "23 °C-os plafon"
+CAP_TAG = "23,5 °C-os plafon"
+HI_TAG = "22,5 °C-os felső határ"
+LO_TAG = "20 °C-os alsó határ"
 
 
 def band(t: datetime) -> tuple[float, float]:
@@ -272,27 +280,45 @@ def decide(ctx: dict) -> tuple[str, str]:
     since_last = (now - last["at"]).total_seconds() / 3600 if last.get("at") else 99
     capped = (ctx.get("actions_24h") or 0) >= MAX_ACTIONS_24H
 
-    # 0. 23 °C-os plafon: a vendég kézi fűtését is lekapcsolja, előre, a várható csúcs szerint; fokozatonként
-    #    csak annyit vesz le, amennyi kell. Nem számít bele a napi korlátba, a 4 órás türelem sem védi.
+    # 0. kemény határok: minden kímélő várakozást felülírnak (a napi 4-es korlátot is, de legfeljebb 6 / 24 óra)
+    inside = bool(ctx.get("guest_key")) or bool(ctx.get("presence_recent"))
+    guest_on = bool(ov) and ov.get("kind") == "on" and ov.get("guest_key") == ctx.get("guest_key")
+    hard_ok = (ctx.get("actions_24h") or 0) < HARD_MAX_24H
     if on:
+        lim, tag = (CAP_C, CAP_TAG) if guest_on else (OWN_MAX_C, HI_TAG)
         pk = peak_at(ctx, stage)
-        re_on = bool(last.get("cap")) and bool(ov) and ov.get("kind") == "on" and ov["at"] > last["at"] \
+        re_on = guest_on and bool(last.get("cap")) and ov["at"] > last["at"] \
             and (now - ov["at"]).total_seconds() / 3600 < CAP_REARM_H
-        if t2 >= CAP_HARD_C or (not re_on and (t2 >= CAP_C or pk >= CAP_C)):
+        young = not guest_on and last.get("kind") == "on" and since_last < 1
+        hard = t2 >= CAP_HARD_C if guest_on else t2 >= lim + 0.3
+        if (guest_on or hard_ok or hard) and (hard or (not re_on and not young and (t2 >= lim or pk >= lim))):
             k = stage - 1
-            while k >= 1 and peak_at(ctx, k) >= CAP_C:
+            while k >= 1 and peak_at(ctx, k) >= lim:
                 k -= 1
-            if t2 >= CAP_C:
+            if t2 >= lim:
                 k = 0
-            why = f"{CAP_TAG}: most {t2:.1f} °C, várható csúcs {pk:.1f} °C"
+            why = f"{tag}: most {t2:.1f} °C, várható csúcs {pk:.1f} °C"
+            gas = " (melegebbet a gázkonvektor ad)" if guest_on else ""
             if k >= 2 and ctx.get("s3_on"):
-                return "off3", f"{why}: a 3. fokozat KI (melegebbet a gázkonvektor ad)"
+                return "off3", f"{why}: a 3. fokozat KI{gas}"
             if k >= 1 and stage >= 2:
-                return "down", f"{why}: vissza 1-esre (melegebbet a gázkonvektor ad)"
-            return "off", f"{why}: a kályha KI, melegebbet a gázkonvektor ad"
-        if re_on and pk >= CAP_C:
+                return "down", f"{why}: vissza 1-esre{gas}"
+            return "off", f"{why}: a kályha KI{gas}"
+        if re_on and pk >= lim:
             age = (now - ov["at"]).total_seconds() / 3600
             return "none", f"{CAP_TAG}: a vendég {age:.1f} órája újra bekapcsolta, egy órát várok (most {t2:.1f}, várható csúcs {pk:.1f} °C)"
+    elif inside and hard_ok and not ctx.get("windows_open") and since_last >= 1:
+        co = ctx.get("checkout")
+        left = (co - now).total_seconds() / 3600 if co and now < co else 99
+        # a levezetés idején (a vendég indul) csak a tényleges hőfok számít, előre nem fűtünk
+        winding = left <= lead_h(ctx.get("t_out_min")) + ctx.get("check_gap_h", 4.0) / 2
+        if left >= 1.5:
+            h = min(3.0, left)
+            guest_off = bool(ov) and ov.get("kind") == "off" and ov.get("guest_key") == ctx.get("guest_key")
+            low = t2 if guest_off or winding else t2 + _clamp(tr or 0.0, -0.4, 0.0) * h
+            if low < LOW_C:
+                how = "kevés," if guest_off or winding else f"{h:.1f} óra múlva kb. {low:.1f} °C lenne:"
+                return "on1", f"{LO_TAG}: most {t2:.1f} °C, {how} BE"
 
     # 1. kézi beavatkozás tisztelete
     if ov and ov.get("guest_key") == ctx.get("guest_key"):
@@ -303,7 +329,7 @@ def decide(ctx: dict) -> tuple[str, str]:
             if age < OVERRIDE_H:
                 return "none", f"a vendég kézzel BE-kapcsolta {age:.1f} órája: 4 óráig nem nyúlok hozzá"
             if on:
-                return "none", f"a vendég kérte a fűtést; a várható csúcs {peak_at(ctx, stage):.1f} °C, a 23 °C-os plafon alatt marad"
+                return "none", f"a vendég kérte a fűtést; a várható csúcs {peak_at(ctx, stage):.1f} °C, a 23,5 °C-os plafon alatt marad"
         elif ov["kind"] == "off":
             if age < OVERRIDE_H:
                 return "none", f"a vendég kézzel KI-kapcsolta {age:.1f} órája: 4 óráig nem nyúlok hozzá"
@@ -333,7 +359,7 @@ def decide(ctx: dict) -> tuple[str, str]:
             lh = min(lh, 3.0)
         # a következő ellenőrzésig hátralévő idő felét is beszámítjuk, hogy ne késsünk le a levezetésről
         if (co - now).total_seconds() / 3600 <= lh + ctx.get("check_gap_h", 4.0) / 2:
-            if on and since_last >= 1:
+            if on and since_last >= 1 and t2 >= LOW_C + 0.3:
                 return "off", f"levezetés: kijelentkezés {co.astimezone(BUDAPEST):%H:%M}, {lh:.1f} órával előtte KI (kint min. {ctx.get('t_out_min')})"
             if not on and t2 < 19.5:
                 return "on1", f"levezetés közben {t2:.1f} °C, túl hideg: BE"

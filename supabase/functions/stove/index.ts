@@ -7,7 +7,8 @@
 //     külön hívással, a telepítő workflow-ból);
 //   * KI: a BE álló fokozatokat egyenként (3, 2, 1), 3,5 mp-re;
 //   * kímélés: KI után 3, BE után 4 óra, 24 órán belül legfeljebb 4 művelet; a vendég kézi kapcsolását tiszteli;
-//   * 23 °C-os plafon (2026.12.19): a vendég kézzel sem fűthet fölé, előre (a várható csúcs szerint) lekapcsol.
+//   * kemény határok (2026.12.19): a vendég kézzel legfeljebb 23,5 °C-ig fűthet, a rendszer magától 22,5-ig,
+//     és amíg vendég van bent, a nagy szoba nem mehet 20 °C alá; előre, a várható hőfok szerint.
 // Mód (edge_state "stove_mode"): "ki" = nem fut, "szaraz" = csak dönt és naplóz, "dontes" = kapcsol is.
 // Állapot: edge_state "stove"; napló: stove_log tábla (csak titkos kulccsal). Kapcsolásról és hibáról push (ntfy).
 // Titkok (a projektben már megvannak a "collect" miatt): TUYA_*, SITE_SECRET, NTFY_*, SITE_TAG; saját: STOVE_CRON_KEY.
@@ -39,13 +40,21 @@ const CHARGED_T3 = 31.0, FROST_C = 16.0;
 const GAS_RISE = 0.8, GAS_GAP_RISE = 0.6, GAS_GAP_OVER = 1.0, GAS_SUN_W = 150.0, GAS_HOLD_H = 12.0;
 const POWERED = new Set(["12"]);                // hálózati tápú hőmérő (config/devices.json "powered")
 const SYNC_FRESH_MS = 3 * H;
-// 23 °C-os plafon (a tulaj, 2026.12.19): a nagy szoba kézzel sem fűthető fölé; aki melegebbet akar, a
-// gázkonvektort tekerje feljebb. Előre döntünk: a várható csúcs (késés, tárolt hő, időjárás, napsütés) számít.
-export const CAP_C = 23.0;
-export const CAP_HARD_C = 23.5;                 // ide-oda védelem alatt is: ennél melegebben azonnal KI
+// Határok a nagy szobára (a tulaj, 2026.12.19). Előre döntünk: a várható csúcs (késés, tárolt hő, időjárás,
+// napsütés) számít, és a határ minden kímélő várakozást felülír.
+//  * vendég kézi fűtése: legfeljebb 23,5 °C (plafon); aki melegebbet akar, a gázkonvektort tekerje feljebb;
+//  * a rendszer saját fűtése: legfeljebb 22,5 °C (felső határ);
+//  * amíg vendég van bent: legalább 20 °C (alsó határ, előre: ha a következő ~3 órában alá menne, BE).
+export const CAP_C = 23.5;
+export const CAP_HARD_C = 24.0;                 // ide-oda védelem alatt is: ennél melegebben azonnal KI
+export const OWN_MAX_C = 22.5;
+export const LOW_C = 20.0;
+const HARD_MAX_24H = 6;                         // a határok miatti kapcsolással együtt legfeljebb ennyi / 24 óra
 const CAP_REARM_H = 1.0;                        // ha a vendég a plafon után újra bekapcsolja: 1 órát vár
 const CAP_LAG_H = 4.0, CAP_TRANSIT_H = 1.5;     // a kályha hője 3-5 óra alatt ér a nagy szobába
-export const CAP_TAG = "23 °C-os plafon";
+export const CAP_TAG = "23,5 °C-os plafon";
+export const HI_TAG = "22,5 °C-os felső határ";
+export const LO_TAG = "20 °C-os alsó határ";
 
 // ---- budapesti idő --------------------------------------------------------------------------------------
 const FMT = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit",
@@ -208,22 +217,42 @@ export function decide(c: Ctx): [string, string] {
   const sinceLast = last?.at ? (now - last.at) / H : 99;
   const capped = (c.actions_24h || 0) >= MAX_ACTIONS_24H;
 
-  // 0. 23 °C-os plafon: a vendég kézi fűtését is lekapcsolja, előre, a várható csúcs szerint; fokozatonként
-  //    csak annyit vesz le, amennyi kell. Nem számít bele a napi korlátba, a 4 órás türelem sem védi.
+  // 0. kemény határok: minden kímélő várakozást felülírnak (a napi 4-es korlátot is, de legfeljebb 6 / 24 óra)
+  const inside = !!c.guest_key || !!c.presence_recent;
+  const guestOn = !!ov && ov.kind === "on" && ov.guest_key === c.guest_key;
+  const hardOk = (c.actions_24h || 0) < HARD_MAX_24H;
   if (on) {
+    // felül: a vendég kézi fűtése 23,5 °C-ig mehet, a miénk 22,5-ig; fokozatonként csak annyit veszünk le, amennyi kell
+    const lim = guestOn ? CAP_C : OWN_MAX_C, tag = guestOn ? CAP_TAG : HI_TAG;
     const pk = peakAt(c, stage);
-    const reOn = !!last?.cap && ov?.kind === "on" && ov.at > last.at && (now - ov.at) / H < CAP_REARM_H;
-    if (t2 >= CAP_HARD_C || (!reOn && (t2 >= CAP_C || pk >= CAP_C))) {
+    const reOn = guestOn && !!last?.cap && ov!.at > last!.at && (now - ov!.at) / H < CAP_REARM_H;
+    const young = !guestOn && last?.kind === "on" && sinceLast < 1;
+    const hard = guestOn ? t2 >= CAP_HARD_C : t2 >= lim + 0.3;
+    if ((guestOn || hardOk || hard) && (hard || (!reOn && !young && (t2 >= lim || pk >= lim)))) {
       let k = stage - 1;
-      while (k >= 1 && peakAt(c, k) >= CAP_C) k--;
-      if (t2 >= CAP_C) k = 0;
-      const why = `${CAP_TAG}: most ${f1(t2)} °C, várható csúcs ${f1(pk)} °C`;
-      if (k >= 2 && c.s3_on) return ["off3", `${why}: a 3. fokozat KI (melegebbet a gázkonvektor ad)`];
-      if (k >= 1 && stage >= 2) return ["down", `${why}: vissza 1-esre (melegebbet a gázkonvektor ad)`];
-      return ["off", `${why}: a kályha KI, melegebbet a gázkonvektor ad`];
+      while (k >= 1 && peakAt(c, k) >= lim) k--;
+      if (t2 >= lim) k = 0;
+      const why = `${tag}: most ${f1(t2)} °C, várható csúcs ${f1(pk)} °C`;
+      const gas = guestOn ? " (melegebbet a gázkonvektor ad)" : "";
+      if (k >= 2 && c.s3_on) return ["off3", `${why}: a 3. fokozat KI${gas}`];
+      if (k >= 1 && stage >= 2) return ["down", `${why}: vissza 1-esre${gas}`];
+      return ["off", `${why}: a kályha KI${gas}`];
     }
-    if (reOn && pk >= CAP_C)
+    if (reOn && pk >= lim)
       return ["none", `${CAP_TAG}: a vendég ${f1((now - ov!.at) / H)} órája újra bekapcsolta, egy órát várok (most ${f1(t2)}, várható csúcs ${f1(pk)} °C)`];
+  } else if (inside && hardOk && !c.windows_open && sinceLast >= 1) {
+    // alul: amíg vendég van bent, 20 °C; előre, mert a kályha 3-5 óra késéssel hat. Kijelentkezés előtt 1,5 órán
+    // belül már nem éri meg; ha a vendég maga kapcsolta KI, csak a tényleges 20 °C alatt
+    const left = c.checkout != null && now < c.checkout ? (c.checkout - now) / H : 99;
+    // a levezetés idején (a vendég indul) csak a tényleges hőfok számít, előre nem fűtünk
+    const winding = left <= leadH(c.t_out_min) + gapH / 2;
+    if (left >= 1.5) {
+      const h = Math.min(3, left);
+      const guestOff = !!ov && ov.kind === "off" && ov.guest_key === c.guest_key;
+      const low = guestOff || winding ? t2 : t2 + clamp(tr ?? 0, -0.4, 0) * h;
+      if (low < LOW_C)
+        return ["on1", `${LO_TAG}: most ${f1(t2)} °C, ${guestOff || winding ? "kevés," : `${f1(h)} óra múlva kb. ${f1(low)} °C lenne:`} BE`];
+    }
   }
 
   // 1. kézi beavatkozás tisztelete
@@ -233,7 +262,7 @@ export function decide(c: Ctx): [string, string] {
       if (c.s3_on && age >= STAGE3_H && t2 >= lo && !capped)
         return ["off3", `a vendég 3 fokozatra tette ${f1(age)} órája; a 3. fokozat lejjebb (a szoba ${f1(t2)} °C)`];
       if (age < OVERRIDE_H) return ["none", `a vendég kézzel BE-kapcsolta ${f1(age)} órája: 4 óráig nem nyúlok hozzá`];
-      if (on) return ["none", `a vendég kérte a fűtést; a várható csúcs ${f1(peakAt(c, stage))} °C, a 23 °C-os plafon alatt marad`];
+      if (on) return ["none", `a vendég kérte a fűtést; a várható csúcs ${f1(peakAt(c, stage))} °C, a 23,5 °C-os plafon alatt marad`];
     } else if (ov.kind === "off") {
       if (age < OVERRIDE_H) return ["none", `a vendég kézzel KI-kapcsolta ${f1(age)} órája: 4 óráig nem nyúlok hozzá`];
       if (!on && t2 >= 20.0) return ["none", `a vendég nem kért fűtést; ${f1(t2)} °C mellett nem kapcsolom vissza (20 °C alatt igen)`];
@@ -258,7 +287,7 @@ export function decide(c: Ctx): [string, string] {
     const na = c.next_arrival;
     if (na != null && (na - co) / H <= 8) lh = Math.min(lh, 3.0);
     if ((co - now) / H <= lh + gapH / 2) {
-      if (on && sinceLast >= 1) return ["off", `levezetés: kijelentkezés ${bpHM(co)}, ${f1(lh)} órával előtte KI (kint min. ${c.t_out_min})`];
+      if (on && sinceLast >= 1 && t2 >= LOW_C + 0.3) return ["off", `levezetés: kijelentkezés ${bpHM(co)}, ${f1(lh)} órával előtte KI (kint min. ${c.t_out_min})`];
       if (!on && t2 < 19.5) return ["on1", `levezetés közben ${f1(t2)} °C, túl hideg: BE`];
       return ["none", `levezetés: kijelentkezésig KI marad (${bpHM(co)})`];
     }
@@ -560,13 +589,22 @@ export async function run(mode: string) {
       Object.assign(entry, { done: true, stage_after: stage2 });
       const kind = ({ on1: "on", on2: "on", down: "down" } as Record<string, string>)[action] || "off";
       const cap = reason.startsWith(CAP_TAG);
+      const hardWord = cap ? "23,5 °C-os plafon" : reason.startsWith(HI_TAG) ? "22,5 °C-os felső határ" : reason.startsWith(LO_TAG) ? "20 °C-os alsó határ" : "";
       state.last_action = { kind, at: new Date(now).toISOString(), pause: action === "pause", cap };
       state.set = { stage: stage2, at: new Date(now).toISOString() };
       if (action !== "off3") delete state.override;
       const word = ({ on1: "BE (1-es fokozat)", on2: "2-es fokozat", off: "KI", pause: "KI (éjszakai szünet)", down: "vissza 1-esre", off3: "3. fokozat KI" } as Record<string, string>)[action];
-      await push(cap ? `${TAG} kályha: 23 °C-os plafon, ${word}` : `${TAG} kályha: ${word}`, `${reason}\nNagy szoba ${t2 == null ? "?" : f1(t2)} °C, kályha mögött ${ctx.t3 == null ? "?" : f1(ctx.t3)} °C. Most ${stage2} fokozat.`);
+      await push(hardWord ? `${TAG} kályha: ${hardWord}, ${word}` : `${TAG} kályha: ${word}`, `${reason}\nNagy szoba ${t2 == null ? "?" : f1(t2)} °C, kályha mögött ${ctx.t3 == null ? "?" : f1(ctx.t3)} °C. Most ${stage2} fokozat.`);
     } else if (!mine) {
       state.set = { stage, at: new Date(now).toISOString() };
+    }
+    // hideg vendéggel: javaslat a tulajnak a 2-es fokozatra (azt csak ő kapcsolhatja), 6 óránként legfeljebb egyszer
+    if (mode === "dontes" && t2 != null && t2 < 19.5 && (stay.guest_key || presenceRecent) && (entry.stage_after ?? stage) <= 1) {
+      const prevCold = await getState("stove_cold").catch(() => null);
+      if (!prevCold || now - Date.parse(prevCold.ts) > 6 * H) {
+        await push(`${TAG} kályha: hideg van, 2-es fokozat?`, `A nagy szoba ${f1(t2)} °C, vendég van bent, az 1-es fokozat kevés lehet. A 2-es fokozat: Kályha-szabályzó telepítése (Supabase) > be2.`, true);
+        await setState("stove_cold", { ts: new Date(now).toISOString(), t2 });
+      }
     }
   } catch (e) {
     const msg = String((e as Error)?.message || e).slice(0, 120);

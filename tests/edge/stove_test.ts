@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { band, bpAt, CAP_TAG, Ctx, decide, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { band, bpAt, CAP_TAG, Ctx, decide, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -28,10 +28,12 @@ Deno.test("hűl: BE", () => {
   assertEquals(a(ctx({ stage: 0, t2: 22.2, tr2: 0.0, t3: 26.5 })), "on1");
 });
 Deno.test("kímélés és korlát", () => {
-  assertEquals(a(ctx({ t2: 22.8, tr2: 0.0, t3: 31, last_action: { kind: "on", at: T0 - 2 * H } })), "none");
+  assertEquals(a(ctx({ t2: 22.3, tr2: 0.0, t3: 31, last_action: { kind: "on", at: T0 - 2 * H } })), "none");
+  assertEquals(a(ctx({ t2: 22.8, tr2: 0.0, t3: 31, last_action: { kind: "on", at: T0 - 2 * H } })), "off");
   assertEquals(a(ctx({ stage: 0, t2: 21.0, tr2: -0.3, last_action: { kind: "off", at: T0 - H } })), "none");
-  assertEquals(a(ctx({ t2: 22.8, tr2: 0.0, t3: 31, actions_24h: 4 })), "none");
-  assertEquals(a(ctx({ t2: 23.5, actions_24h: 4 })), "off");          // a 23 °C-os plafon a korláton kívül
+  assertEquals(a(ctx({ t2: 22.8, tr2: 0.0, t3: 31, actions_24h: 4 })), "off");
+  assertEquals(a(ctx({ t2: 22.6, tr2: 0.0, t3: 31, actions_24h: 6 })), "none");
+  assertEquals(a(ctx({ t2: 23.5, actions_24h: 6 })), "off");
 });
 Deno.test("nyitott ablaknál nincs BE", () => assertEquals(a(ctx({ stage: 0, t2: 21.0, tr2: -0.3, windows_open: true })), "none"));
 Deno.test("vendég kézi kapcsolása", () => {
@@ -157,13 +159,15 @@ Deno.test("éjszakai szünet", () => {
   assertEquals(a(ctx({ now: dawn, stage: 0, t2: 20.6, tr2: -0.1, t3: 27.5, last_action: { kind: "off", at: ev, pause: true } })), "on1");
   assertEquals(a(ctx({ now: B("2026-12-18", 21, 30), t2: 20.8, tr2: 0.1, t3: 30.0, last_action: last })), "none");
   const p22 = { kind: "off", at: B("2026-12-18", 22), pause: true };
-  assertEquals(a(ctx({ now: B("2026-12-19", 1, 30), stage: 0, t2: 20.4, tr2: -0.2, t3: 28.0, last_action: p22 })), "none");
+  assertEquals(a(ctx({ now: B("2026-12-19", 1, 30), stage: 0, t2: 20.4, tr2: -0.05, t3: 28.0, last_action: p22 })), "none");
+  assertEquals(a(ctx({ now: B("2026-12-19", 1, 30), stage: 0, t2: 20.4, tr2: -0.2, t3: 28.0, last_action: p22 })), "on1");
   assertEquals(a(ctx({ now: B("2026-12-19", 1, 30), stage: 0, t2: 19.3, tr2: -0.2, t3: 28.0, last_action: p22 })), "on1");
 });
 Deno.test("feltöltött kályha: KI a túlfűtés előtt", () => {
   const last = { kind: "on", at: T0 - 8 * H };
   assertEquals(a(ctx({ t2: 22.1, tr2: 0.15, t3: 32.0, last_action: last })), "off");
-  assertEquals(a(ctx({ t2: 22.1, tr2: 0.15, t3: 29.0, last_action: last })), "none");
+  assertEquals(a(ctx({ t2: 22.1, tr2: 0.08, t3: 32.0, last_action: last })), "off");
+  assertEquals(a(ctx({ t2: 22.1, tr2: 0.08, t3: 29.0, last_action: last })), "none");
   assertEquals(a(ctx({ t2: 22.1, tr2: -0.05, t3: 32.0, last_action: last })), "none");
 });
 const hs = (start: number, vals: number[]): Pt[] => vals.map((v, i) => [start + i * H, v]);
@@ -198,30 +202,59 @@ Deno.test("jelenlét: friss jelnél nem üres a lakás", () => {
   assertEquals(a({ ...e, presence_recent: true }), "none");
 });
 
-Deno.test("23 °C-os plafon: előre és fokozatonként", () => {
-  const ov = { kind: "on", at: T0 - 0.5 * H, guest_key: "booking:2026-12-11:2026-12-13" };
-  const [act, why] = decide(ctx({ stage: 3, s3_on: true, t2: 21.8, tr2: 0.25, t3: 33, override: ov }));
+const GK = "booking:2026-12-11:2026-12-13";
+Deno.test("23,5 °C-os plafon: előre és fokozatonként", () => {
+  const ov = { kind: "on", at: T0 - 0.5 * H, guest_key: GK };
+  const [act, why] = decide(ctx({ stage: 3, s3_on: true, t2: 21.8, tr2: 0.4, t3: 33, override: ov }));
   assertEquals(act, "off3"); assert(why.startsWith(CAP_TAG));
-  assertEquals(a(ctx({ stage: 3, s3_on: true, t2: 21.8, tr2: 0.3, t3: 33, override: ov })), "down");
-  assertEquals(a(ctx({ stage: 3, s3_on: true, t2: 21.8, tr2: 0.5, t3: 33, override: ov })), "off");
-  assertEquals(a(ctx({ stage: 3, s3_on: true, t2: 23.1, tr2: 0.0, t3: 33, override: ov })), "off");
+  assertEquals(a(ctx({ stage: 3, s3_on: true, t2: 21.8, tr2: 0.5, t3: 33, override: ov })), "down");
+  assertEquals(a(ctx({ stage: 3, s3_on: true, t2: 21.9, tr2: 0.6, t3: 33, override: ov })), "off");
+  assertEquals(a(ctx({ stage: 3, s3_on: true, t2: 23.6, tr2: 0.0, t3: 33, override: ov })), "off");
+  assertEquals(a(ctx({ stage: 1, t2: 23.1, tr2: 0.0, t3: 33, override: ov })), "none");
   const c = ctx({ stage: 3, s3_on: true, t2: 21.8, tr2: 0.3, t3: 33 });
   assert(peakAt(c, 3) > peakAt(c, 2) && peakAt(c, 2) > peakAt(c, 1) && peakAt(c, 1) > peakAt(c, 0));
 });
-Deno.test("23 °C-os plafon: újrabekapcsolás után egy órát vár", () => {
+Deno.test("23,5 °C-os plafon: újrabekapcsolás után egy órát vár", () => {
   const last = { kind: "off", at: T0 - H, cap: true };
-  let ov = { kind: "on", at: T0 - 0.5 * H, guest_key: "booking:2026-12-11:2026-12-13" };
+  let ov = { kind: "on", at: T0 - 0.5 * H, guest_key: GK };
   const [act, why] = decide(ctx({ t2: 22.5, tr2: 0.3, t3: 33, last_action: last, override: ov }));
   assertEquals(act, "none"); assert(why.startsWith(CAP_TAG));
-  assertEquals(a(ctx({ t2: 23.6, tr2: 0.3, t3: 33, last_action: last, override: ov })), "off");
+  assertEquals(a(ctx({ t2: 24.1, tr2: 0.3, t3: 33, last_action: last, override: ov })), "off");
   ov = { ...ov, at: T0 - 1.5 * H };
   assertEquals(a(ctx({ t2: 22.5, tr2: 0.3, t3: 33, last_action: last, override: ov })), "off");
 });
-Deno.test("23 °C-os plafon: időjárás és napsütés", () => {
-  const base = { t2: 22.3, tr2: 0.1, t3: 30 };
+Deno.test("23,5 °C-os plafon: időjárás és napsütés", () => {
+  const ov = { kind: "on", at: T0 - 6 * H, guest_key: GK };
+  const base = { t2: 22.95, tr2: 0.1, t3: 30, override: ov };
   assertEquals(a(ctx(base)), "none");
   const [act, why] = decide(ctx({ ...base, sun12: 1.0 }));
   assertEquals(act, "off"); assert(why.startsWith(CAP_TAG));
   assertEquals(a(ctx({ ...base, t_out_now: 5.0, t_out_mean12: 10.0 })), "off");
   assertEquals(a(ctx({ ...base, sun12: 1.0, t_out_now: 5.0, t_out_mean12: 0.0 })), "none");
+});
+Deno.test("22,5 °C-os felső határ (a saját fűtésünk)", () => {
+  const [act, why] = decide(ctx({ t2: 22.2, tr2: 0.1, t3: 31 }));
+  assertEquals(act, "off"); assert(why.startsWith(HI_TAG));
+  assertEquals(a(ctx({ t2: 22.0, tr2: 0.05, t3: 31 })), "none");
+  const young = { kind: "on", at: T0 - 0.5 * H };
+  assertEquals(a(ctx({ t2: 22.6, tr2: 0.0, t3: 31, last_action: young })), "none");
+  assertEquals(a(ctx({ t2: 22.9, tr2: 0.0, t3: 31, last_action: young })), "off");
+  const [a2, w2] = decide(ctx({ stage: 2, t2: 22.0, tr2: 0.12, t3: 31 }));
+  assertEquals(a2, "down"); assert(w2.startsWith(HI_TAG));
+});
+Deno.test("20 °C-os alsó határ vendéggel", () => {
+  const off = { kind: "off", at: T0 - 1.5 * H };
+  const [act, why] = decide(ctx({ stage: 0, t2: 20.6, tr2: -0.3, t3: 28, last_action: off }));
+  assertEquals(act, "on1"); assert(why.startsWith(LO_TAG));
+  assertEquals(a(ctx({ stage: 0, t2: 20.6, tr2: -0.1, t3: 28, last_action: off })), "none");
+  assertEquals(a(ctx({ stage: 0, t2: 20.6, tr2: -0.3, t3: 28, last_action: off, windows_open: true })), "none");
+  assertEquals(a(ctx({ stage: 0, t2: 19.8, t3: 28, last_action: { kind: "off", at: T0 - 0.5 * H } })), "none");
+  const gov = { kind: "off", at: T0 - H, guest_key: GK };
+  assertEquals(a(ctx({ stage: 0, t2: 20.3, tr2: -0.3, t3: 28, override: gov })), "none");
+  assertEquals(a(ctx({ stage: 0, t2: 19.9, tr2: -0.3, t3: 28, override: gov })), "on1");
+  assertEquals(a(ctx({ stage: 0, t2: 19.5, tr2: -0.3, t3: 28, guest_key: null, next_arrival: null, checkout: null, last_action: off })), "none");
+  const co = B("2026-12-13", 10), now = co - 5 * H;
+  assertEquals(a(ctx({ now, checkout: co, stage: 0, t2: 20.4, tr2: -0.3, last_action: off })), "none");
+  assertEquals(a(ctx({ now, checkout: co, stage: 0, t2: 19.9, tr2: -0.3, last_action: off })), "on1");
+  assertEquals(a(ctx({ now, checkout: co, stage: 1, t2: 20.1, tr2: -0.1 })), "none");
 });
