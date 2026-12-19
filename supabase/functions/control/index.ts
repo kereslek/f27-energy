@@ -21,6 +21,8 @@ const PINKS: string[] = JSON.parse(Deno.env.get("CONTROL_PINKS") || "[]");
 const CONFIRM: string[] = JSON.parse(Deno.env.get("CONTROL_CONFIRM") || "[]");
 const LAT = Number(Deno.env.get("SITE_LAT") || "47.48"), LON = Number(Deno.env.get("SITE_LON") || "19.04");
 const TZ = "Europe/Budapest";
+const NTFY_TOPIC = (Deno.env.get("NTFY_TOPIC") ?? "").trim(), NTFY_URL = (Deno.env.get("NTFY_URL") || "https://ntfy.sh").trim().replace(/\/$/, "");
+import { morningWeekend, nightOf, offPlan, shouldSleep, shouldWake, type NightCfg } from "./night.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -131,8 +133,59 @@ function local(d: Date) {
   return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute), bit: 1 << wd };
 }
 
+// ---- éjszakai mód (025_o2b_night.sql, night.ts): éjfél után csendben minden lámpa és a bojler KI, reggel a bojler BE ----
+function hdr(v: string) { return /^[\x20-\x7e]*$/.test(v) ? v : "=?UTF-8?B?" + btoa(String.fromCharCode(...new TextEncoder().encode(v))) + "?="; }
+async function push(title: string, body: string) {
+  if (!NTFY_TOPIC) return;
+  // halk értesítés (éjjel ne ébresszen): Priority low
+  const r = await fetch(NTFY_URL + "/" + encodeURIComponent(NTFY_TOPIC), { method: "POST", body,
+    headers: { Title: hdr(title), Priority: "low", Tags: "crescent_moon", "Content-Type": "text/plain; charset=utf-8" } }).catch(() => null);
+  await r?.text().catch(() => null);
+}
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+async function nightTick(now: Date, L: { date: string; min: number }) {
+  if (!(L.min < 480 || L.min >= 1380)) return;                     // csak 23:00 és 08:00 között dolgozik
+  const cfg: NightCfg | undefined = (await rest("GET", "night_cfg?select=mode,quiet_min,start_min,end_min,boiler_on_min&id=eq.1").catch(() => null))?.[0];
+  if (!cfg || cfg.mode === "ki") return;
+  const night = nightOf(L.date, L.min);
+  const log = (await rest("GET", `night_log?select=night,off_at,boiler_off,on_at,on_min&night=eq.${night}`))?.[0] || null;
+  // 1. lekapcsolás
+  if (!log?.off_at && L.min >= cfg.start_min && L.min < cfg.end_min) {
+    const pir = (await rest("GET", "device_latest?select=online&pink=eq.M1"))?.[0];
+    if (!pir || pir.online === false) return;                       // a mozgásérzékelő nélkül nem tudjuk, alszik-e mindenki
+    const lm = (await rest("GET", "device_status?select=ts&pink=eq.M1&status->>pir=eq.pir&order=ts.desc&limit=1"))?.[0];
+    const lu = (await rest("GET", "control_log?select=ts&source=in.(user,scene)&order=ts.desc&limit=1"))?.[0];
+    const lastMotion = lm ? Date.parse(lm.ts) : null, lastUser = lu ? Date.parse(lu.ts) : null;
+    const d = shouldSleep(cfg, log, L.min, now.getTime(), lastMotion, lastUser);
+    if (!d.ok) return;
+    const latest: any[] = await rest("GET", `device_latest?select=pink,online,status&pink=in.(${PINKS.join(",")})`) || [];
+    const onNow = PINKS.filter((p) => { const r = latest.find((x) => x.pink === p); const s = r?.status || {}; return r && r.online !== false && (s.switch_1 === true || s.switch === true); });
+    const plan = offPlan(onNow);
+    const items: [string, boolean][] = [];
+    if (cfg.mode === "eles") for (const p of plan) { try { await doSwitch(p, false, "night", null); items.push([p, true]); } catch (_) { items.push([p, false]); } }
+    const boilerOff = items.some(([p, ok]) => p === "C1" && ok);
+    const onMin = boilerOff ? await rest("POST", "rpc/night_boiler_on_min", { p_weekend: morningWeekend(night), p_default: cfg.boiler_on_min }).catch(() => cfg.boiler_on_min) : null;
+    await rest("POST", "night_log", [{ night, off_at: now.toISOString(), off_items: cfg.mode === "eles" ? items : plan.map((p) => [p, null]), boiler_off: boilerOff,
+      on_min: onMin, last_motion: lastMotion ? new Date(lastMotion).toISOString() : null, mode: cfg.mode, reason: d.why, updated_at: now.toISOString() }],
+      "resolution=merge-duplicates,return=minimal");
+    if (cfg.mode === "eles" && plan.length) {
+      const ok = items.filter((x) => x[1]).length;
+      await push("O2B éjszakai mód", `${ok}/${plan.length} eszköz KI (${plan.join(", ")}). ${d.why}.` + (boilerOff ? ` A bojler ${hhmm(onMin)}-kor vissza BE.` : ""));
+    }
+    return;
+  }
+  // 2. reggel a bojler vissza BE (csak ha éjjel mi kapcsoltuk le)
+  const onMin = log?.on_min ?? cfg.boiler_on_min;
+  if (shouldWake(cfg, log, L.min, onMin)) {
+    const got = await rest("PATCH", `night_log?night=eq.${night}&on_at=is.null`, { on_at: now.toISOString(), updated_at: now.toISOString() }, "return=representation").catch(() => []);
+    if (!got || !got.length) return;                                 // egy párhuzamos kör már visszakapcsolta
+    try { await doSwitch("C1", true, "night", null); } catch (_) { /* naplózva */ }
+  }
+}
+
 async function tick() {
   const now = new Date(), L = local(now), done: string[] = [];
+  await nightTick(now, L).catch(() => {});
   const timers = await rest("GET", `control_timers?select=id,pink,action&due_at=lte.${now.toISOString()}&order=due_at.asc&limit=20`) || [];
   for (const t of timers) {
     // atomikus lefoglalás: csak az kapcsol, aki ténylegesen törölte (két egymásra futó ütemezés ne kapcsoljon kétszer)

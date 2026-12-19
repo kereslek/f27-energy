@@ -37,6 +37,11 @@ jobs:
           TARGET: o2b
           SQL_FILE: supabase/migrations/010_control.sql
         run: python -m f27.migrate
+      - name: 1b. Éjszakai mód és szokás-tanulás (025_o2b_night.sql)
+        env:
+          TARGET: o2b
+          SQL_FILE: supabase/migrations/025_o2b_night.sql
+        run: python -m f27.migrate
       - name: 2. Titkok a függvénynek
         env:
           TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}

@@ -860,7 +860,7 @@
     return h + '</div>';
   }
   function ddLogHtml(d, log) {
-    var SRC = { user: 'kézzel', rule: 'ütemezés', timer: 'egyszeri időzítő', scene: 'jelenet' };
+    var SRC = { user: 'kézzel', rule: 'ütemezés', timer: 'egyszeri időzítő', scene: 'jelenet', night: 'éjszakai mód' };
     if (!log) return '<div class="ddc none">Betöltés…</div>';
     if (!log.length) return '<div class="ddc none">Még nincs bejegyzés a kapcsolási naplóban.</div>';
     return '<ul class="ddlog">' + log.map(function (x) {
@@ -1323,6 +1323,7 @@
       '<div class="ovs"><div class="ovh">HŐMÉRSÉKLETEK <small>' + (hotN ? hotN + ' szoba eltér · ' : '') + 'cél ' + target() + ' °C</small></div><div class="tiles">' + tiles + '</div>' +
         '<div class="ovnote">Gázkazán, Computherm termosztát az étkezőben (még nincs bekötve).</div></div>' +
       '<div class="ovs"><div class="ovh">FOGYASZTÁS MOST <b>' + fmt(tot, 0) + ' W</b></div>' + rows + '</div>' +
+      nightHtml() +
       (robs.length ? '<div class="ovs"><div class="ovh">ROBOTOK</div><div class="vtiles">' + robs.map(function (p) { return vpTile(p, ro); }).join('') + '</div></div>' : '') +
       '<details class="ovs vall"' + (open ? ' open' : '') + '><summary><span>MINDEN KAPCSOLÓ</span><small>' + nSw + ' eszköz szobánként</small><i aria-hidden="true">▾</i></summary>' + switchesHtml({ bare: true }) + '</details>' +
       '<div class="ovs"><div class="ovh">ELEMEK' + (due.length ? ' <small>' + due.length + ' figyelendő</small>' : '') + '</div>' + (bats || '<div class="br ok">Minden elem rendben.</div>') + '</div>';
@@ -2212,6 +2213,78 @@
       '<div class="nm">' + esc(nm) + '</div><div class="sb">' + esc(vpSub(p)) + '</div>' +
       (st.vp.ask && st.vp.ask.k === 'p' && st.vp.ask.p === p ? vpAskHtml(p) : '') + '</div>';
   }
+  // ---- Éjszakai mód és szokás-tanulás (2026.12.19, a tulaj kérése; 025_o2b_night.sql, supabase/functions/control/night.ts)
+  // Éjfél után, ha a lépcső tetején 70 percig nincs mozgás és senki nem kapcsolt: minden lámpa és a bojler KI; reggel a
+  // bojler a tanult kelés előtt 60 perccel (05:00-06:30) BE. A kártya: a ma éjszakai terv vagy amit tett, és az elmúlt
+  // két hét éjszakái egy idővonalon (20:00-10:00): sötét sáv = alvás (utolsó esti és első reggeli mozgás), sárga = bojler KI.
+  function hmS(min) { min = Math.round(min); return ('0' + Math.floor(min / 60) % 24).slice(-2) + ':' + ('0' + (min % 60)).slice(-2); }
+  function locMin(s) { var m = /T?(\d{2}):(\d{2})/.exec(String(s || '').replace(' ', 'T')); return m ? +m[1] * 60 + +m[2] : null; }
+  function tsMin(iso) { var d = new Date(iso); return d.getHours() * 60 + d.getMinutes(); }
+  function nightKey(d) { d = new Date(d.getTime() - (d.getHours() < 12 ? 864e5 : 0)); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function median(a) { if (!a.length) return null; a = a.slice().sort(function (x, y) { return x - y; }); var h = a.length >> 1; return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; }
+  function learnedOn(nights, weekend, def) {
+    var w = nights.filter(function (n) { return n.wake && (n.morning_dow === 6 || n.morning_dow === 7) === weekend; }).map(function (n) { return locMin(n.wake); }).filter(function (x) { return x != null; }).sort(function (a, b) { return a - b; });
+    return { n: w.length, min: w.length < 4 ? def : Math.max(300, Math.min(390, w[1] - 60)) };
+  }
+  function loadNight() {
+    if (!sb || !st.user || st.role === 'share') return;
+    var since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+    Promise.all([
+      sb.from('night_cfg').select('mode,quiet_min,start_min,end_min,boiler_on_min').eq('id', 1),
+      sb.from('night_log').select('night,off_at,off_items,boiler_off,on_at,on_min,mode,reason').gte('night', since).order('night', { ascending: false }).limit(30),
+      sb.from('habits_nights').select('night,bedtime,wake,night_events,morning_dow').gte('night', since).order('night', { ascending: false }).limit(30)
+    ]).then(function (r) {
+      st.night = r[0].error ? { missing: true } : { cfg: (r[0].data || [])[0], log: r[1].error ? [] : r[1].data || [], nights: r[2].error ? [] : r[2].data || [] };
+      overview();
+    }, function () {});
+  }
+  function demoNight() {
+    var nights = [], log = [], d = new Date(); d.setHours(12, 0, 0, 0);
+    for (var i = 1; i <= 14; i++) {
+      var x = new Date(d.getTime() - i * 864e5), key = x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2);
+      var y = new Date(x.getTime() + 864e5), we = y.getDay() === 0 || y.getDay() === 6, bed = 23 * 60 + 20 + ((i * 37) % 80), wk = (we ? 8 * 60 : 6 * 60 + 50) + ((i * 23) % 50);
+      var bs = key + 'T' + hmS(bed) + ':00', ws = y.toISOString().slice(0, 10) + 'T' + hmS(wk) + ':00';
+      nights.push({ night: key, bedtime: bed >= 1440 ? y.toISOString().slice(0, 10) + 'T' + hmS(bed - 1440) + ':00' : bs, wake: ws, night_events: i % 4, morning_dow: y.getDay() || 7 });
+      if (i <= 5) log.push({ night: key, off_at: new Date(y.getFullYear(), y.getMonth(), y.getDate(), 0, 40 + (i * 7) % 50).toISOString(), off_items: [['C3', true], ['C1', true]], boiler_off: true, on_at: new Date(y.getFullYear(), y.getMonth(), y.getDate(), 5, 30).toISOString(), on_min: 330, mode: 'eles' });
+    }
+    return { cfg: { mode: 'eles', quiet_min: 70, start_min: 0, end_min: 300, boiler_on_min: 330 }, log: log, nights: nights, demo: true };
+  }
+  function nightHtml() {
+    var N = st.night || (!st.live ? demoNight() : null);
+    if (!N) return '';
+    if (N.missing) return '<div class="ovs nightc"><div class="ovh">ÉJSZAKA</div><div class="ovnote">Az éjszakai mód még nincs telepítve (Actions: Kapcsolás telepítése).</div></div>';
+    var c = N.cfg || { mode: 'eles', quiet_min: 70, boiler_on_min: 330 }, now = new Date(), key = nightKey(now);
+    var tl = (N.log || []).filter(function (x) { return x.night === key; })[0];
+    var tomorrowWe = (function () { var t = new Date(now.getTime() + (now.getHours() < 12 ? 0 : 864e5)); return t.getDay() === 0 || t.getDay() === 6; })();
+    var lo = learnedOn(N.nights || [], tomorrowWe, c.boiler_on_min), onMin = tl && tl.on_min != null ? tl.on_min : lo.min;
+    var badge = { eles: 'ÉLES', szaraz: 'PRÓBA', ki: 'KI' }[c.mode] || c.mode;
+    var head = '<div class="ovh">ÉJSZAKA <span class="nbadge ' + c.mode + '">' + badge + '</span></div>', body;
+    if (tl && tl.off_at) {
+      var n = (tl.off_items || []).filter(function (x) { return x[1] !== false; }).length;
+      body = '<div class="nline done"><b>' + hmS(tsMin(tl.off_at)) + '</b> mindenki aludt: ' + (n ? n + ' eszköz KI' : 'semmi nem égett') + (tl.boiler_off ? ', bojler KI' : '') + '.' +
+        (tl.boiler_off ? '<small>A bojler ' + (tl.on_at ? hmS(tsMin(tl.on_at)) + '-kor visszakapcsolt ✓' : hmS(onMin) + '-kor kapcsol vissza') + '</small>' : '') + '</div>';
+    } else {
+      body = '<div class="nline">Éjfél után, ha <b>' + c.quiet_min + ' percig</b> nincs mozgás a lépcsőnél, minden lámpa és a bojler <b>KI</b>.' +
+        '<small>A bojler reggel <b>' + hmS(onMin) + '</b>-kor BE ' + (lo.n >= 4 ? '(tanult: ' + (tomorrowWe ? 'hétvégén' : 'hétköznap') + ' a kelés előtt 1 órával)' : '(alap; tanulja a kelést: ' + lo.n + '/4 reggel)') +
+        (st.motion ? ' · utolsó mozgás ' + ago(st.motion) : '') + '</small></div>';
+    }
+    // idővonal: az elmúlt 10 éjszaka, 20:00-tól 10:00-ig (840 perc)
+    var rel = function (m) { return ((m - 1200 + 1440) % 1440) / 840 * 100; };
+    var rows = (N.nights || []).slice(0, 10).map(function (x) {
+      var b = locMin(x.bedtime), w = locMin(x.wake), lg = (N.log || []).filter(function (l) { return l.night === x.night; })[0];
+      var dd = x.night.slice(5).replace('-', '.') + '.', bar = '', boil = '';
+      if (b != null && w != null) { var a = Math.max(0, rel(b)), e = Math.min(100, rel(w)); if (e > a) bar = '<i class="sl" style="left:' + a.toFixed(1) + '%;width:' + (e - a).toFixed(1) + '%"></i>'; }
+      if (lg && lg.boiler_off && lg.off_at) { var o1 = rel(tsMin(lg.off_at)), o2 = lg.on_at ? rel(tsMin(lg.on_at)) : rel(lg.on_min || 330); if (o2 > o1) boil = '<i class="bo" style="left:' + o1.toFixed(1) + '%;width:' + (o2 - o1).toFixed(1) + '%"></i>'; }
+      return '<div class="nrow" title="' + esc(x.night + ': lefekvés ' + (b != null ? hmS(b) : '?') + ', kelés ' + (w != null ? hmS(w) : '?') + (lg && lg.boiler_off ? ', bojler KI' : '')) + '"><span>' + dd + '</span><span class="tr">' + bar + boil + '</span></div>';
+    }).join('');
+    var beds = (N.nights || []).map(function (x) { var b = locMin(x.bedtime); return b == null ? null : (b < 720 ? b + 1440 : b); }).filter(function (x) { return x != null; });
+    var wk = function (we) { return median((N.nights || []).filter(function (x) { return x.wake && (x.morning_dow === 6 || x.morning_dow === 7) === we; }).map(function (x) { return locMin(x.wake); })); };
+    var mb = median(beds), w1 = wk(false), w2 = wk(true);
+    var offH = (N.log || []).filter(function (l) { return l.boiler_off && l.off_at; }).map(function (l) { var a = tsMin(l.off_at), e = l.on_at ? tsMin(l.on_at) : l.on_min || 330; return (e - a + 1440) % 1440 / 60; });
+    var stats = '<div class="nstat"><span><b>' + (mb != null ? hmS(mb % 1440) : '--') + '</b>lefekvés</span><span><b>' + (w1 != null ? hmS(w1) : '--') + '</b>kelés hétköznap</span><span><b>' + (w2 != null ? hmS(w2) : '--') + '</b>kelés hétvégén</span><span><b>' + (offH.length ? fmt(offH.reduce(function (a, b) { return a + b; }, 0) / offH.length, 1) + ' ó' : '--') + '</b>bojler KI éjjel</span></div>';
+    return '<div class="ovs nightc">' + head + body + (rows ? '<div class="ntl"><div class="nax">' + [[1200, '20'], [0, '24'], [240, '04'], [480, '08']].map(function (t) { return '<span style="left:' + rel(t[0]).toFixed(1) + '%">' + t[1] + '</span>'; }).join('') + '</div>' + rows + '<div class="nleg"><i class="sl"></i>alvás (utolsó és első mozgás) <i class="bo"></i>bojler KI</div></div>' + stats : '<div class="ovnote">Még nincs elég mozgásadat: az első éjszakák után itt látszanak a szokások.</div>') +
+      (N.demo ? '<div class="ovnote">Demó: kitalált éjszakák.</div>' : '') + '</div>';
+  }
   // Most ég (2026.12.19, a tulaj kérése: a lámpák lekapcsolása legyen egyszerű): a sötét kártya, mint az F27 kályha-kártyája.
   // Felül, mi ég és mennyibe kerül; alatta minden égő lámpa egy sorban (koppintás: KI, megerősítéssel); Mind KI csak az
   // égőket kapcsolja (egyenként, 3 mp-re), a bojlert soha; alul a jelenetek.
@@ -2237,7 +2310,7 @@
     opts = opts || {};
     var ro = !canCtl(), f = vpFilter(), all = vpDevs().filter(function (p) { return !opts.bare || devOf(p).role !== 'robot'; }), h = '';
     var tabs = [['all', 'Mind'], ['lo', 'Lent'], ['up', 'Fent'], ['on', 'Most ég']];
-    if (!opts.bare) h += nowHtml(ro);
+    if (!opts.bare) h += nowHtml(ro) + nightHtml();
     h += '<div class="' + (opts.bare ? 'vp bare' : 'ovs vp') + '">' + (opts.bare ? '' : '<div class="ovh">MINDEN KAPCSOLÓ' + (ro ? '' : ' <button class="mini lnk" data-ctl="sched">Heti időzítő</button>') + '</div>') +
       (st.ctl.missing && !ro ? '<div class="ctln">A kapcsolás még nincs telepítve (Actions: Kapcsolás telepítése).</div>' : '') +
       '<div class="vptabs" role="group" aria-label="Szűrő">' + tabs.map(function (t) { return '<button type="button" data-vp="f" data-f="' + t[0] + '" aria-pressed="' + (f === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
@@ -2569,7 +2642,7 @@
       var street = (r[5].data || []).filter(function (x) { return x.key === 'street'; })[0];
       var hadStreet = st.street;
       st.street = r[5].error ? null : (street && street.value) || null;
-      st.live = true; batCalc(); render(); streetBox(); loadControl(); loadBoil();
+      st.live = true; batCalc(); render(); streetBox(); loadControl(); loadBoil(); loadNight();
       if (hadStreet !== st.street) drawWorld();
     });
   }
