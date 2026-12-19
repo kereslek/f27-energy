@@ -612,7 +612,9 @@ export async function syncBookings(now: number) {
     rows = keepStart(rows, old, today);
     if (rows.length) await rest("POST", "bookings?on_conflict=id", rows, "resolution=merge-duplicates,return=minimal");
     const keep = new Set(rows.map((x) => x.id));
-    let gone = old.map((x: any) => x.id).filter((id: string) => !keep.has(id));
+    // a már megkezdett, még tartó foglalást nem töröljük: a Booking-export a kijelentkezés napján már nem
+    // mutatja, pedig a vendég 10:00-ig bent van (a távozás napja után magától kiesik a lekérdezésből)
+    let gone = old.filter((x: any) => !keep.has(x.id) && !(x.start_date && x.start_date <= today)).map((x: any) => x.id);
     // üres (de érvényes) naptár, miközben nálunk vannak jövőbeli foglalások: szinte biztosan a szolgáltató
     // hibája, nem minden foglalás lemondása. Nem törlünk; a következő kör újra próbálja.
     if (!rows.length && gone.length) { gone = []; st.book_errors++; }

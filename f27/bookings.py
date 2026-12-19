@@ -293,7 +293,9 @@ def collect_bookings(sb: SupabaseRest, now: datetime | None = None, fetcher=None
             rows = keep_start(rows, [dict(r, source=src) for r in old], today)
             sb.upsert("bookings", rows, on_conflict="id")
             keep = {r["id"] for r in rows}
-            gone = sorted(r["id"] for r in old if r["id"] not in keep)
+            # a már megkezdett, még tartó foglalást nem töröljük (a Booking-export a kijelentkezés napján már nem
+            # mutatja, pedig a vendég 10:00-ig bent van); a távozás napja után magától kiesik
+            gone = sorted(r["id"] for r in old if r["id"] not in keep and not (r.get("start_date") and r["start_date"] <= today))
             if not rows and gone:
                 # üres (de érvényes) naptár, miközben nálunk vannak jövőbeli foglalások: szinte biztosan a
                 # szolgáltató hibája, nem az összes foglalás lemondása. Nem törlünk; a következő óra újra próbálja.
