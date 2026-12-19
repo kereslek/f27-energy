@@ -21,8 +21,13 @@ A döntés (a tulajjal egyeztetve, 2026.12.11; a határok a naplóból finomodna
   * Nyitott ablak mellett nem kapcsol BE (takarítás, szellőztetés).
   * Kézi beavatkozás (a tulaj döntése): ha a kapcsoló állása eltér attól, amit mi hagytunk, azt valaki
     kézzel állította; legalább 4 óráig nem nyúlunk hozzá, ugyanannál a vendégnél utána is csak akkor,
-    ha a hőfok egyértelműen indokolja (BE-kapcsolás után: csak 23,5 °C fölött KI; KI-kapcsolás után:
-    csak 20 °C alatt BE). A beavatkozás hőfokát vendégenként (foglalásonként) feljegyezzük: tanulunk.
+    ha a hőfok egyértelműen indokolja (KI-kapcsolás után: csak 20 °C alatt BE). A beavatkozás hőfokát
+    vendégenként (foglalásonként) feljegyezzük: tanulunk.
+  * 23 °C-os plafon (a tulaj, 2026.12.19): a vendég kézzel sem fűthet 23 °C fölé. Előre döntünk: ha a
+    nagy szoba várható csúcsa (a késés, a kályhatest tárolt hője, a 12 órás időjárás- és napsütés-előrejelzés
+    szerint, peak_at) eléri a 23 °C-ot, a kályhát fokozatonként annyira vesszük le, amennyi kell (3. fokozat,
+    vissza 1-esre, KI); ez a 4 órás türelmet és a napi korlátot is felülírja. Ha a vendég újra bekapcsolja,
+    1 órát várunk (23,5 °C fölött nem). Melegebbet a gázkonvektor ad.
   * Távozás előtti levezetés (wind-down): ha holnap vagy ma van kijelentkezés (10:00), a kályha
     lead_h(kint) órával előtte KI-megy, és onnan a kijelentkezésig nem kapcsol BE (csak 19,5 °C alatt).
   * Üres lakás (friss naptár, nincs bent vendég, és 12 órán belül nincs érkezés): KI (17 °C alatt BE).
@@ -75,6 +80,14 @@ GAS_GAP_RISE = 0.6               # ...és közben a polc - kis szoba különbsé
 GAS_GAP_OVER = 1.0               # vagy a különbség ennyivel a 24 órás alapszint fölött
 GAS_SUN_W = 150.0                # erős napsütésnél (W/m²) a polc magától is melegszik: szigorúbb küszöb
 GAS_HOLD_H = 12.0                # a felismert "gáz feljebb" állapot legfeljebb ennyi óráig él, ha nem erősítik meg
+
+# 23 °C-os plafon (a tulaj, 2026.12.19): a nagy szoba kézzel sem fűthető fölé; aki melegebbet akar, a
+# gázkonvektort tekerje feljebb. Előre döntünk: a várható csúcs (késés, tárolt hő, időjárás, napsütés) számít.
+CAP_C = 23.0
+CAP_HARD_C = 23.5                # ide-oda védelem alatt is: ennél melegebben azonnal KI
+CAP_REARM_H = 1.0                # ha a vendég a plafon után újra bekapcsolja: 1 órát vár
+CAP_LAG_H, CAP_TRANSIT_H = 4.0, 1.5
+CAP_TAG = "23 °C-os plafon"
 
 
 def band(t: datetime) -> tuple[float, float]:
@@ -219,6 +232,28 @@ def stay_info(rows: list[dict], now: datetime) -> dict:
     return out
 
 
+def _clamp(x: float, a: float, b: float) -> float:
+    return max(a, min(b, x))
+
+
+def peak_at(ctx: dict, k: int) -> float:
+    """A nagy szoba várható csúcsa a következő órákban, ha a kályha k fokozaton marad (k = 0: most KI).
+    Tagok: a már úton lévő hő (a trendből, lekapcsolva is megjön), a k fokozat további hatása a késés idejére,
+    a kályhatest tárolt hője, a következő 12 óra időjárása a mostanihoz képest, és a várható napsütés (a lakás
+    a tető alatt van). Első, óvatos együtthatók; a naplóból finomodnak. A Deno-változattal azonos."""
+    t2, stage = ctx["t2"], ctx.get("stage") or 0
+    up = _clamp(ctx.get("tr2") or 0.0, 0.0, 0.6)
+    share = _clamp(k / stage, 0.0, 1.0) if stage > 0 else 0.0
+    transit = up * CAP_TRANSIT_H
+    keep = up * (CAP_LAG_H - CAP_TRANSIT_H + ctx.get("check_gap_h", 0.5)) * share
+    t3 = ctx.get("t3")
+    stored = 0.0 if t3 is None else min(0.4, max(0.0, t3 - 29) * 0.05) * (1.0 if up > 0.05 else 0.3)
+    tn, tm = ctx.get("t_out_now"), ctx.get("t_out_mean12")
+    wx = _clamp((tm - tn) * 0.05, -0.3, 0.3) if tn is not None and tm is not None else 0.0
+    sun = min(0.5, max(0.0, ctx["sun12"]) * 0.25) if ctx.get("sun12") is not None else 0.0
+    return t2 + transit + keep + stored + wx + sun
+
+
 def decide(ctx: dict) -> tuple[str, str]:
     """A döntés tiszta függvényként (tesztelhető). Visszaad: (action, reason); action:
     'none' | 'on1' | 'off' | 'pause' (éjszakai szünet, mint az off) | 'off3' | 'down' (2-3 fokozatról vissza 1-esre). ctx kulcsai: now, t2, tr2, t3, stage, s3_on, windows_open,
@@ -237,6 +272,28 @@ def decide(ctx: dict) -> tuple[str, str]:
     since_last = (now - last["at"]).total_seconds() / 3600 if last.get("at") else 99
     capped = (ctx.get("actions_24h") or 0) >= MAX_ACTIONS_24H
 
+    # 0. 23 °C-os plafon: a vendég kézi fűtését is lekapcsolja, előre, a várható csúcs szerint; fokozatonként
+    #    csak annyit vesz le, amennyi kell. Nem számít bele a napi korlátba, a 4 órás türelem sem védi.
+    if on:
+        pk = peak_at(ctx, stage)
+        re_on = bool(last.get("cap")) and bool(ov) and ov.get("kind") == "on" and ov["at"] > last["at"] \
+            and (now - ov["at"]).total_seconds() / 3600 < CAP_REARM_H
+        if t2 >= CAP_HARD_C or (not re_on and (t2 >= CAP_C or pk >= CAP_C)):
+            k = stage - 1
+            while k >= 1 and peak_at(ctx, k) >= CAP_C:
+                k -= 1
+            if t2 >= CAP_C:
+                k = 0
+            why = f"{CAP_TAG}: most {t2:.1f} °C, várható csúcs {pk:.1f} °C"
+            if k >= 2 and ctx.get("s3_on"):
+                return "off3", f"{why}: a 3. fokozat KI (melegebbet a gázkonvektor ad)"
+            if k >= 1 and stage >= 2:
+                return "down", f"{why}: vissza 1-esre (melegebbet a gázkonvektor ad)"
+            return "off", f"{why}: a kályha KI, melegebbet a gázkonvektor ad"
+        if re_on and pk >= CAP_C:
+            age = (now - ov["at"]).total_seconds() / 3600
+            return "none", f"{CAP_TAG}: a vendég {age:.1f} órája újra bekapcsolta, egy órát várok (most {t2:.1f}, várható csúcs {pk:.1f} °C)"
+
     # 1. kézi beavatkozás tisztelete
     if ov and ov.get("guest_key") == ctx.get("guest_key"):
         age = (now - ov["at"]).total_seconds() / 3600
@@ -245,8 +302,8 @@ def decide(ctx: dict) -> tuple[str, str]:
                 return "off3", f"a vendég 3 fokozatra tette {age:.1f} órája; a 3. fokozat lejjebb (a szoba {t2:.1f} °C)"
             if age < OVERRIDE_H:
                 return "none", f"a vendég kézzel BE-kapcsolta {age:.1f} órája: 4 óráig nem nyúlok hozzá"
-            if on and t2 < 23.5:
-                return "none", f"a vendég kérte a fűtést; {t2:.1f} °C még nem indokolja a lekapcsolást (23,5 °C fölött igen)"
+            if on:
+                return "none", f"a vendég kérte a fűtést; a várható csúcs {peak_at(ctx, stage):.1f} °C, a 23 °C-os plafon alatt marad"
         elif ov["kind"] == "off":
             if age < OVERRIDE_H:
                 return "none", f"a vendég kézzel KI-kapcsolta {age:.1f} órája: 4 óráig nem nyúlok hozzá"
@@ -455,6 +512,12 @@ def main() -> int:
             if v is not None and t is not None:
                 gser[r["pink"]].append((t, v))
         temps = [w["temp"] for w in wx if w.get("temp") is not None]
+        # a következő 12 óra előrejelzése a plafonhoz: átlagos kinti hőfok és várható napsütés (kWh/m²)
+        fut = [w for w in wx if (parse_ts(w.get("ts")) or now) >= now - timedelta(minutes=30)][:12]
+        ft = [w["temp"] for w in fut if w.get("temp") is not None]
+        fr = [w["radiation"] for w in fut if w.get("radiation") is not None]
+        t_out_mean12 = sum(ft) / len(ft) if ft else None
+        sun12 = sum(fr) / 1000 if fr else None
         rows = sb.select("bookings", "source,kind,start_date,end_date",
                          end_date=f"gte.{(now.astimezone(BUDAPEST).date() - timedelta(days=1)).isoformat()}",
                          order="start_date.asc", limit="200")
@@ -522,7 +585,8 @@ def main() -> int:
                "t_out_now": temps[0] if temps else None, "check_gap_h": CHECK_GAP_H,
                "t_out_min": min(temps[:12]) if temps else None,
                "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"]),
-                               "pause": bool(last.get("pause"))} if last else None,
+                               "pause": bool(last.get("pause")), "cap": bool(last.get("cap"))} if last else None,
+               "t_out_mean12": t_out_mean12, "sun12": sun12,
                "actions_24h": len(acts), "gas_high": bool(gstate), "presence_recent": presence_recent,
                "override": dict(ov, at=datetime.fromisoformat(ov["at"])) if ov else None}
         if mode == "be2":
@@ -532,7 +596,8 @@ def main() -> int:
             action, reason = decide(ctx)
         entry.update({k: (v.isoformat(timespec="seconds") if isinstance(v, datetime) else v)
                       for k, v in ctx.items() if k not in ("now", "last_action", "override")})
-        entry.update({"switches": sw, "windows": win, "action": action, "reason": reason, "done": False})
+        entry.update({"switches": sw, "windows": win, "action": action, "reason": reason, "done": False,
+                      "peak": round(peak_at(ctx, stage), 2) if t2 is not None and stage > 0 else None})
         # hőmérők frissessége (diagnosztika): online, utolsó jelentés óta eltelt perc, pára
         seen = {}
         for p in ("1", "2", "3", "4", "12", "13", "5", "6", "7", "8", "9", "10"):
@@ -562,7 +627,8 @@ def main() -> int:
             stage2 = sum(1 for c in ("switch_1", "switch_2", "switch_3") if st2.get(c) is True)
             entry.update({"done": True, "stage_after": stage2})
             kind = {"on1": "on", "on2": "on", "down": "down"}.get(action, "off")
-            state["last_action"] = {"kind": kind, "at": now.isoformat(timespec="seconds"), "pause": action == "pause"}
+            state["last_action"] = {"kind": kind, "at": now.isoformat(timespec="seconds"), "pause": action == "pause",
+                                    "cap": reason.startswith(CAP_TAG)}
             state["set"] = {"stage": stage2, "at": now.isoformat(timespec="seconds")}
             state.pop("override", None) if action != "off3" else None
         elif mine is None:
