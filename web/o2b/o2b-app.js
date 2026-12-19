@@ -537,7 +537,7 @@
       if (!st.layers.lbl && st.sel !== q.d.pink) {            // P1 csendes térkép (alap): név csak koppintásra vagy a Minden felirat réteggel
         var act = q.d.role === 'robot' ? robOn(q.d.pink) : q.d.role === 'plug' ? plugOn(q.d.pink) : false;
         if (!act || !q.s.big || q.d.role === 'thermo') return;
-        opts = [q.s.big];
+        opts = full !== q.s.big ? [full, q.s.big] : [q.s.big];        // 2026.12.19: ami ég, az névvel együtt beszél (F27: „Bojler fűt · 1,8 kW”)
       }
       for (var oi = 0; oi < opts.length; oi++) {
         var lb = opts[oi], w = (tw(lb, 12.5 * k) + 16 * k), h = 20 * k, c = [];
@@ -1075,13 +1075,18 @@
     c.querySelector('.cv').textContent = cv; if (cs != null) c.querySelector('.cs').textContent = cs;
   }
   function chips() {
-    chip('c-out', st.wx && st.wx.temp != null ? fmt(st.wx.temp) + ' °C' : '--', 'XI. kerület');
+    var dl0 = st.daily;
+    chip('c-out', st.wx && st.wx.temp != null ? fmt(st.wx.temp) + ' °C' : '--', dl0 && dl0.tmin != null ? 'holnap ' + fmt(dl0.tmin, 0) + '…' + fmt(dl0.tmax, 0) + ' °C' : 'XI. kerület');
     var ins = st.devs.filter(function (d) { return d.role === 'thermo' && d.room !== 'erkely'; }).map(function (d) { var r = st.latest[d.pink]; return r && r.online !== false ? temp(r.status) : null; }).filter(function (x) { return x != null; });
     var avg = ins.length ? ins.reduce(function (a, b) { return a + b; }, 0) / ins.length : null;
-    chip('c-in', avg == null ? '--' : fmt(avg) + ' °C', 'cél: ' + target() + ' °C · ' + ins.length + ' hőmérő', avg != null && avg > target() + 1 ? 'warn' : '');
+    chip('c-in', avg == null ? '--' : fmt(avg) + ' °C', 'cél ' + target() + ' °C · ' + ins.length + ' szoba', avg != null && avg > target() + 1 ? 'warn' : '');
+    // Most ég (2026.12.19, az F27 mintájára): egy pillantásra, mi ég; koppintásra a lámpák kártyájára visz
+    var lit = litNow(), lw = litW(lit);
+    chip('c-on', lit.length ? lit.length + ' lámpa' : 'semmi', lit.length ? fmt(lw, 0) + ' W · ~' + fmt(lw / 1000 * A1_PRICE, 0) + ' Ft/óra' : 'minden lámpa KI', lit.length ? 'lit' : 'calm');
     var x1 = st.latest.X1 && st.latest.X1.online !== false && watts(st.latest.X1.status) != null;
     var w = st.devs.filter(function (d) { return (d.role === 'plug' || d.role === 'breaker') && !(x1 && d.pink === 'C1'); }).reduce(function (a, d) { var r = st.latest[d.pink]; var x = r && r.online !== false ? watts(r.status) : null; return a + (x || 0); }, 0);
-    chip('c-pow', fmt(w, 0) + ' W', x1 ? 'konnektorok + fenti fürdőkör' : 'mért konnektorok');
+    chip('c-pow', fmt(w, 0) + ' W', '~' + fmt(w / 1000 * A1_PRICE, 0) + ' Ft/óra');
+    $('c-pow').title = 'A mért fogyasztás most: ' + (x1 ? 'a konnektorok és a fenti fürdő köre' : 'a mért konnektorok') + ', A1 áron (' + fmt(A1_PRICE, 1) + ' Ft/kWh).';
     chip('c-mot', st.motion ? ago(st.motion) : '--', st.motion ? 'lépcső teteje' : 'még nem volt');
     if (SUN) {
       var t = SUN.times(Date.now(), LAT, LON), dl = st.daily;
@@ -1093,7 +1098,8 @@
     var due = BAT ? BAT.due(st.bat) : [];
     if (due.length) {
       var r0 = due[0], hot = r0.level !== 'due30';
-      chip('c-bat', r0.label || r0.pink, BAT.full(r0) + (due.length > 1 ? ' · +' + (due.length - 1) : ''), hot ? 'hot' : 'warn');
+      var bshort = r0.level === 'dead' ? 'lemerült' : r0.level === 'offline' ? 'nem jelentkezik' : r0.eta_lo == null ? BAT.charge(r0) : r0.eta_lo <= 0 ? 'bármikor' : 'kb. ' + r0.eta_lo + '-' + r0.eta_hi + ' nap';
+      chip('c-bat', r0.label || r0.pink, bshort + (due.length > 1 ? ' · +' + (due.length - 1) : ''), hot ? 'hot' : 'warn');
       $('c-bat').querySelector('.ck').textContent = 'ELEMCSERE' + (due.length > 1 ? ' · ' + due.length : '');
       $('c-bat').title = 'Elemcsere: ' + due.map(function (r) { return (r.label || r.pink) + ': ' + BAT.full(r) + ', ' + BAT.when(r) + (r.basis ? ' [' + r.basis + ']' : ''); }).join('; ') +
         '. A dashboard számolja a merülés üteméből és az elem típusából (hőmérő: 2 × AAA, mozgásérzékelő: CR2032).';
@@ -1282,7 +1288,7 @@
     }
   });
   // jobb oldali Áttekintés panel (asztali nézet), a F27 mintájára
-  try { st.ovtab = localStorage.getItem('o2b-ovtab') || 'ctl'; } catch (e) { st.ovtab = 'ctl'; }
+  try { var va = localStorage.getItem('o2b-vpall'); st.vpAll = va == null ? null : va === '1'; } catch (e) { st.vpAll = null; }
   function overview() {
     var box = $('ovbody'); if (!box) return;
     var th = st.devs.filter(function (d) { return d.role === 'thermo' && !hideOff(d.pink); });
@@ -1303,20 +1309,25 @@
         (bsub ? '<button type="button" class="bsub" data-boil="1" title="Bojler-napló: mennyit ment ma, mit jelent, mihez képest">' + esc(bsub) + ' ›</button>' : '');
     }).join('');
     var due = BAT ? BAT.due(st.bat) : [];
-    var bats = due.length ? due.map(function (r) { return '<div class="br ' + r.level + '"><b>' + esc(r.label || r.pink) + '</b><span>' + esc(BAT.full(r)) + '</span></div>'; }).join('')
-      : '<div class="br ok">Minden elem rendben.</div>';
-    var nOff = offCount();
-    // P4 (2026.11.21): fülek egyetlen hosszú görgetés helyett: Vezérlés · Hő · Energia (fogyasztás és elemek)
-    var ot = st.ovtab || 'ctl', nb = due.filter(function (r) { return BAT.ORDER[r.level] <= 2; }).length;
-    var otabs = [['ctl', 'Vezérlés'], ['heat', 'Hő'], ['en', 'Energia' + (nb ? ' ⚠' : '')]];
+    var bats = due.map(function (r) { return '<div class="br ' + r.level + '"><b>' + esc(r.label || r.pink) + '</b><span>' + esc(BAT.full(r)) + '</span></div>'; }).join('');
+    var nOff = offCount(), ro = !canCtl();
+    // 2026.12.19 (a tulaj kérése, az F27 mintájára): fülek helyett egyetlen oszlop, felülről lefelé a fontossági sorrendben:
+    // Most ég (lámpák, Mind KI, jelenetek), hőmérsékletek rácsban, fogyasztás sávokkal, robotok, a teljes kapcsolólista
+    // becsukható részben, elemek. Egy pillantással látszik az egész ház, mint az F27 Élő áttekintésében.
+    var robs = ['R1', 'R2'].filter(function (p) { var d = devOf(p); return d && d.room && !hideOff(p); });
+    var open = st.vpAll == null ? false : st.vpAll;
+    var nSw = vpDevs().filter(function (p) { return devOf(p).role !== 'robot'; }).length;
+    var hotN = th.filter(function (d) { var c = devState(d).cls; return c === 'hot' || c === 'cold'; }).length;
     box.innerHTML = (nOff && !st.showOff ? '<div class="offnote">' + nOff + ' offline eszköz elrejtve <button class="mini lnk" data-off="1">Mutasd</button></div>' : '') +
-      '<div class="ovtabs" role="tablist" aria-label="Áttekintés">' + otabs.map(function (x) { return '<button type="button" role="tab" data-ovtab="' + x[0] + '" aria-selected="' + (ot === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>' +
-      (ot === 'ctl' ? switchesHtml() : '') +
-      (ot === 'heat' ? '<div class="ovs"><div class="ovh">HŐMÉRSÉKLETEK <small>cél: ' + target() + ' °C</small></div><div class="tiles">' + tiles + '</div></div>' +
-        '<div class="ovs"><div class="ovh">FŰTÉS</div><div class="br ok">Gázkazán (Savio), Computherm termosztát az étkezőben: még nincs bekötve, a hőmérők mutatják a hatását.</div></div>' : '') +
-      (ot === 'en' ? '<div class="ovs"><div class="ovh">FOGYASZTÁS MOST <b>' + fmt(tot, 0) + ' W</b></div>' + rows + '</div>' +
-        '<div class="ovs"><div class="ovh">ELEMEK</div>' + bats + '</div>' : '');
-    Array.prototype.forEach.call(box.querySelectorAll('[data-ovtab]'), function (bt) { bt.addEventListener('click', function (e) { e.stopPropagation(); st.ovtab = bt.getAttribute('data-ovtab'); try { localStorage.setItem('o2b-ovtab', st.ovtab); } catch (x) { /* nem baj */ } overview(); }); });
+      nowHtml(ro) +
+      '<div class="ovs"><div class="ovh">HŐMÉRSÉKLETEK <small>' + (hotN ? hotN + ' szoba eltér · ' : '') + 'cél ' + target() + ' °C</small></div><div class="tiles">' + tiles + '</div>' +
+        '<div class="ovnote">Gázkazán, Computherm termosztát az étkezőben (még nincs bekötve).</div></div>' +
+      '<div class="ovs"><div class="ovh">FOGYASZTÁS MOST <b>' + fmt(tot, 0) + ' W</b></div>' + rows + '</div>' +
+      (robs.length ? '<div class="ovs"><div class="ovh">ROBOTOK</div><div class="vtiles">' + robs.map(function (p) { return vpTile(p, ro); }).join('') + '</div></div>' : '') +
+      '<details class="ovs vall"' + (open ? ' open' : '') + '><summary><span>MINDEN KAPCSOLÓ</span><small>' + nSw + ' eszköz szobánként</small><i aria-hidden="true">▾</i></summary>' + switchesHtml({ bare: true }) + '</details>' +
+      '<div class="ovs"><div class="ovh">ELEMEK' + (due.length ? ' <small>' + due.length + ' figyelendő</small>' : '') + '</div>' + (bats || '<div class="br ok">Minden elem rendben.</div>') + '</div>';
+    var dt = box.querySelector('details.vall');
+    if (dt) dt.addEventListener('toggle', function () { st.vpAll = dt.open; try { localStorage.setItem('o2b-vpall', dt.open ? '1' : '0'); } catch (x) { /* nem baj */ } });
     Array.prototype.forEach.call(box.querySelectorAll('.ovt'), function (bt) { bt.addEventListener('click', function () { select(bt.getAttribute('data-pink')); }); });
     $('ovsrc').textContent = st.live ? 'ÉLŐ' : 'DEMÓ'; $('ovsrc').className = 'src ' + (st.live ? 'live' : 'demo');
   }
@@ -1692,6 +1703,9 @@
   // A: az eszköz kártyáján kapcsoló, gyors időzítők, szabályok; B: Kapcsolók blokk jelenetekkel (Áttekintés
   // panel, telefonon az Eszközök lap teteje); C: heti időzítő lap. Belépés nélkül demó: csak a térkép változik.
   var CTL_PINKS = ['C2', 'C3', 'C5', 'C4', 'C6', 'C7', 'C8', 'C1'], CTL_CONFIRM = { C1: true };
+  var LIGHT_PINKS = CTL_PINKS.filter(function (p) { return p !== 'C1'; });     // a bojler nem lámpa: a Mind KI nem nyúl hozzá
+  function litNow() { return LIGHT_PINKS.filter(function (p) { return !hideOff(p) && plugOn(p); }); }
+  function litW(ps) { return ps.reduce(function (a, p) { var r = st.latest[p], w = r ? watts(r.status) : null; return a + (w || 0); }, 0); }
   var SCENES = [
     { id: 'esti', n: 'Esti hangulat', d: 'TV led, dupla lámpa, tükör', set: [['C3', true], ['C2', true], ['C5', true]] },
     { id: 'film', n: 'Filmezés', d: 'csak a TV led', set: [['C3', true], ['C2', false], ['C5', false]] },
@@ -1908,7 +1922,7 @@
   var VP_LO = ['nappali', 'etkezo', 'lepcso_lent', 'halo', 'konyha', 'eloszoba', 'furdo_lent', 'erkely'], VP_UP = ['eloter', 'furdo_fent', 'kagylo', 'gyerek', 'lepcso_fent'];
   var SCN_ICON = { esti: 'lamp', film: 'film', unnep: 'star', le: 'power' };
   st.vp = { f: null, ask: null };
-  function vpFilter() { return st.vp.f || (st.floor === 'both' ? 'all' : st.floor); }
+  function vpFilter() { return st.vp.f || 'all'; }
   function robOn(p) { var r = st.latest[p]; return !!(r && r.online !== false && r.status && r.status.cleaning); }
   // ---- Porszívó-szem: 3D nézet (szimulált kép) a pov/ oldalon, egyetlen iframe-ben; csak megnyitáskor jön létre.
   // Módok: full (teljes képernyő), pip (kis élő ablak asztalon: húzható, ⤢ kinyitja), peek (kártya a fülsor fölött telefonon:
@@ -2198,17 +2212,35 @@
       '<div class="nm">' + esc(nm) + '</div><div class="sb">' + esc(vpSub(p)) + '</div>' +
       (st.vp.ask && st.vp.ask.k === 'p' && st.vp.ask.p === p ? vpAskHtml(p) : '') + '</div>';
   }
-  function switchesHtml() {
-    var ro = !canCtl(), f = vpFilter(), all = vpDevs(), h = '';
-    var tabs = [['all', 'Mind'], ['lo', 'Lent'], ['up', 'Fent'], ['on', 'Most ég']];
-    h += '<div class="ovs vp"><div class="ovh">VEZÉRLÉS' + (ro ? '' : ' <button class="mini lnk" data-ctl="sched">Heti időzítő</button>') + '</div>' +
-      (st.ctl.missing && !ro ? '<div class="ctln">A kapcsolás még nincs telepítve (Actions: Kapcsolás telepítése).</div>' : '') +
-      '<div class="vptabs" role="group" aria-label="Szűrő">' + tabs.map(function (t) { return '<button type="button" data-vp="f" data-f="' + t[0] + '" aria-pressed="' + (f === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
+  // Most ég (2026.12.19, a tulaj kérése: a lámpák lekapcsolása legyen egyszerű): a sötét kártya, mint az F27 kályha-kártyája.
+  // Felül, mi ég és mennyibe kerül; alatta minden égő lámpa egy sorban (koppintás: KI, megerősítéssel); Mind KI csak az
+  // égőket kapcsolja (egyenként, 3 mp-re), a bojlert soha; alul a jelenetek.
+  function nowHtml(ro) {
+    var on = litNow(), w = litW(on), h = '<section class="nowc' + (on.length ? ' lit' : ' calm') + '" id="nowc" aria-label="Most ég">';
+    h += '<div class="nh"><span class="nk">MOST ÉG</span>' + (on.length > 1 && !ro ? '<button type="button" class="nall" data-vp="alloff" aria-expanded="' + !!(st.vp.ask && st.vp.ask.k === 'alloff') + '"><svg aria-hidden="true"><use href="#pi-power"/></svg>Mind KI</button>' : '') + '</div>';
+    if (!on.length) h += '<div class="nbig"><span class="ok" aria-hidden="true">✓</span><span>Minden lámpa KI<small>semmi nem ég feleslegesen</small></span></div>';
+    else h += '<div class="nbig"><b>' + on.length + '</b><span>' + (on.length === 1 ? 'lámpa ég' : 'lámpa ég') + '<small>' + fmt(w, 0) + ' W · ~' + fmt(w / 1000 * A1_PRICE, 0) + ' Ft/óra</small></span></div>';
+    if (st.vp.ask && st.vp.ask.k === 'alloff' && on.length)
+      h += '<div class="vpask wide" role="alertdialog" aria-label="Megerősítés"><p>Mind KI?<small>' + esc(on.map(shortName).join(', ')) + '. Egyenként, 3 mp-es szünettel; a bojler marad.</small></p><div class="row"><button type="button" class="btn sm no" data-vp="no">Mégse</button><button type="button" class="btn sm y" data-vp="ayes">Mind KI</button></div></div>';
+    if (on.length) h += '<div class="vtiles">' + on.map(function (p) { return vpTile(p, ro); }).join('') + '</div>';
     if (!ro) {
-      h += '<div class="vpscn">' + SCENES.map(function (sc) { return '<button type="button" class="vsc s-' + sc.id + (st.ctl.busy.scene === sc.id ? ' busy' : '') + '" data-vp="scene" data-id="' + sc.id + '" title="' + esc(sc.d) + '"><span class="ib"><svg aria-hidden="true"><use href="#pi-' + (SCN_ICON[sc.id] || 'star') + '"/></svg></span>' + esc(sc.n) + '</button>'; }).join('') + '</div>';
+      var scn = SCENES.filter(function (sc) { return sc.id !== 'le'; });
+      h += '<div class="vpscn">' + scn.map(function (sc) { return '<button type="button" class="vsc s-' + sc.id + (st.ctl.busy.scene === sc.id ? ' busy' : '') + '" data-vp="scene" data-id="' + sc.id + '" title="' + esc(sc.d) + '"><span class="ib"><svg aria-hidden="true"><use href="#pi-' + (SCN_ICON[sc.id] || 'star') + '"/></svg></span>' + esc(sc.n) + '</button>'; }).join('') + '</div>';
       var as = st.vp.ask && st.vp.ask.k === 'scene' ? SCENES.filter(function (x) { return x.id === st.vp.ask.id; })[0] : null;
       if (as) h += '<div class="vpask wide" role="alertdialog" aria-label="Megerősítés"><p>' + esc(as.n) + '?<small>' + esc(as.set.map(function (x) { return shortName(x[0]) + ' ' + (x[1] ? 'BE' : 'KI'); }).join(', ')) + '. Egyenként, 3 mp-es szünettel.</small></p><div class="row"><button type="button" class="btn sm no" data-vp="no">Mégse</button><button type="button" class="btn sm y" data-vp="syes" data-id="' + as.id + '">Indítás</button></div></div>';
-    }
+    } else h += '<div class="nro">' + roClause() + '</div>';
+    return h + '</section>';
+  }
+  // A teljes kapcsolólista szobánként, kompakt sorokkal. opts.bare: az asztali Áttekintés becsukható részébe (fejléc,
+  // jelenetek és robotok nélkül, azok fölötte külön vannak); különben a telefonos Vezérlés lap: felül a Most ég kártya.
+  function switchesHtml(opts) {
+    opts = opts || {};
+    var ro = !canCtl(), f = vpFilter(), all = vpDevs().filter(function (p) { return !opts.bare || devOf(p).role !== 'robot'; }), h = '';
+    var tabs = [['all', 'Mind'], ['lo', 'Lent'], ['up', 'Fent'], ['on', 'Most ég']];
+    if (!opts.bare) h += nowHtml(ro);
+    h += '<div class="' + (opts.bare ? 'vp bare' : 'ovs vp') + '">' + (opts.bare ? '' : '<div class="ovh">MINDEN KAPCSOLÓ' + (ro ? '' : ' <button class="mini lnk" data-ctl="sched">Heti időzítő</button>') + '</div>') +
+      (st.ctl.missing && !ro ? '<div class="ctln">A kapcsolás még nincs telepítve (Actions: Kapcsolás telepítése).</div>' : '') +
+      '<div class="vptabs" role="group" aria-label="Szűrő">' + tabs.map(function (t) { return '<button type="button" data-vp="f" data-f="' + t[0] + '" aria-pressed="' + (f === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
     var rooms = (f === 'up' ? [] : VP_LO).concat(f === 'lo' ? [] : VP_UP), n = 0;
     rooms.forEach(function (rid) {
       var ps = all.filter(function (p) { return (VP_GROUP[p] || devOf(p).room) === rid && (f !== 'on' || (devOf(p).role === 'robot' ? robOn(p) : plugOn(p))); });
@@ -2216,12 +2248,13 @@
       var rt = rid === 'lepcso_lent' ? null : roomTemp(rid), up = VP_UP.indexOf(rid) >= 0;
       h += '<div class="vproom"><div class="vrh">' + esc(rid === 'lepcso_lent' ? 'Lépcső' : ROOM_NAMES[rid] || rid) + ' <small>' + (up ? 'fent' : 'lent') + '</small>' + (rt && rt.t != null ? '<span class="t ' + rt.c + '">' + fmt(rt.t) + '°</span>' : '') + '</div><div class="vtiles">' + ps.map(function (p) { return vpTile(p, ro); }).join('') + '</div></div>';
     });
-    if (!n) h += '<div class="ctln">' + (f === 'on' ? 'Most semmi nem ég, és a robotok pihennek.' : 'Ezen a szinten nincs kapcsolható eszköz.') + '</div>';
+    if (!n) h += '<div class="ctln">' + (f === 'on' ? 'Most semmi nem ég' + (opts.bare ? '.' : ', és a robotok pihennek.') : 'Ezen a szinten nincs kapcsolható eszköz.') + '</div>';
     if (f !== 'on') {
       var acs = st.devs.filter(function (d) { return d.role === 'ac_ir' && (f === 'all' || (f === 'up') === (VP_UP.indexOf(d.room) >= 0)); });
       if (acs.length) h += '<button type="button" class="vpac" data-vp="more" data-p="' + acs[0].pink + '"><span class="ic"><svg aria-hidden="true"><use href="#pi-snow"/></svg></span><span>' + acs.length + ' klíma: télen nem fűtünk vele<small>csak nyári hűtés · ' + esc(acs.map(function (d) { return ROOM_NAMES[d.room]; }).join(', ')) + '</small></span><b aria-hidden="true">›</b></button>';
     }
-    if (ro) h += '<div class="ctln">' + roClause() + '</div>';
+    if (opts.bare && !ro) h += '<button type="button" class="vplink" data-ctl="sched"><svg aria-hidden="true"><use href="#pi-clock"/></svg>Heti időzítő: ütemezések minden eszközre<b aria-hidden="true">›</b></button>';
+    if (ro && !opts.bare) h += '<div class="ctln">' + roClause() + '</div>';
     return h + '</div>';
   }
   document.addEventListener('click', function (e) {
@@ -2232,6 +2265,8 @@
     if (k === 'more') { st.vp.ask = null; select(p); return; }
     if (!canCtl()) { toast(roClause(), ''); return; }
     if (k === 'tile') { st.vp.ask = st.vp.ask && st.vp.ask.p === p ? null : { k: 'p', p: p }; overview(); list(); var t = document.querySelector('.vtile[data-p="' + p + '"] [data-vp="yes"]'); if (t) t.focus(); return; }
+    if (k === 'alloff') { st.vp.ask = st.vp.ask && st.vp.ask.k === 'alloff' ? null : { k: 'alloff' }; overview(); list(); return; }
+    if (k === 'ayes') { var lit = litNow(); st.vp.ask = null; if (lit.length && !st.ctl.busy.scene) runScene({ id: 'alloff', n: 'Mind KI', d: '', set: lit.map(function (p) { return [p, false]; }) }); else { overview(); list(); } return; }
     if (k === 'scene') { var id = b.getAttribute('data-id'); st.vp.ask = st.vp.ask && st.vp.ask.id === id ? null : { k: 'scene', id: id }; overview(); list(); return; }
     if (k === 'no') { st.vp.ask = null; overview(); list(); return; }
     if (k === 'syes') { var sc = SCENES.filter(function (x) { return x.id === b.getAttribute('data-id'); })[0]; st.vp.ask = null; if (sc && !st.ctl.busy.scene) runScene(sc); else { overview(); list(); } return; }
@@ -2609,6 +2644,9 @@
   (function () {
     var mm = $('moremenu'), zr = mm && mm.querySelector('.mzoom');
     if (!mm) return;
+    // asztali gépen (2026.12.19, az F27 mintájára) a nagyítás, a teljes nézet, a forgatás és az Offline alul mindig
+    // látszik; a Több menüben csak a ritka Szerkesztés marad. Telefonon minden a Több menüben (ott a fülsor alul van).
+    if ((window.innerWidth || 1440) >= 900) { var be = $('b-edit'); if (be) mm.insertBefore(be, zr); if (zr) zr.remove(); var zo = $('b-zout'), zi = $('b-zin'); if (zo && zi) zi.parentNode.insertBefore(zo, zi); return; }
     ['b-edit', 'b-off', 'b-rot', 'b-fit'].forEach(function (id) { var b = $(id); if (b) mm.insertBefore(b, zr); });
     var fit = $('b-fit'); if (fit && !fit.querySelector('.lbl')) fit.insertAdjacentHTML('beforeend', '<span class="lbl">Teljes nézet</span>');
     ['b-zout', 'b-zin'].forEach(function (id) { var b = $(id); if (b) zr.appendChild(b); });
@@ -2635,6 +2673,11 @@
   on('b-rot', 'click', function (e) { rotate(e.shiftKey ? -1 : 1); });
   on('b-off', 'click', function () { setShowOff(!st.showOff); toast(st.showOff ? 'Az offline eszközök is látszanak.' : 'Az offline eszközök elrejtve.', ''); });
   document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-off]'); if (b) setShowOff(true); });
+  on('c-on', 'click', function () {
+    if ((window.innerWidth || 1440) < 900) { if (typeof setTab === 'function') setTab('ctl'); return; }
+    var ob = $('ovbody'); if (ob) ob.scrollTo({ top: 0, behavior: 'smooth' });
+    var nc = $('nowc'); if (nc) { nc.classList.remove('flash'); void nc.offsetWidth; nc.classList.add('flash'); var f = nc.querySelector('.nall') || nc.querySelector('.vtile'); if (f) f.focus({ preventScroll: true }); }
+  });
   on('b-zin', 'click', function () { zoom(1.25); }); on('b-zout', 'click', function () { zoom(1 / 1.25); }); on('b-fit', 'click', fit);
   on('b-save', 'click', save); on('b-saveas', 'click', saveAs); on('b-def', 'click', makeDefault);
   on('layouts', 'change', function (e) { var row = st.layouts.filter(function (l) { return l.id === e.target.value; })[0]; if (row) applyLayout(row); });

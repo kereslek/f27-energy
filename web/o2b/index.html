@@ -257,7 +257,7 @@ body.wide .sheet,body.wide #logincard{right:calc(var(--pw) + 28px)}
 .ovt{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;padding:5px 8px;border-radius:11px;border:2px solid #1e2a44;background:#e7f8ec;font-family:"Nunito",sans-serif}
 .ovt:hover{filter:brightness(1.04)}.ovt:focus-visible{outline:3px solid #ff4fa3}
 .ovt.hot{background:#ffe1d6}.ovt.cold{background:#dcecff}.ovt.off{background:#eceef1;opacity:.8}.ovt.sel{outline:3px solid #ff4fa3}
-.ovt .r{font-size:10.5px;font-weight:900;color:#45507a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ovt .r{font-size:10px;letter-spacing:-.1px;font-weight:900;color:#45507a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ovt .v{font-family:"Quest Display","Lilita One","Baloo 2",sans-serif;font-size:21px;line-height:1.1;color:#1e2a44}
 .ovt .m{font-size:10px;font-weight:800;color:#6b7280}
 .ovt .bw{color:#c43f1f}
@@ -760,6 +760,80 @@ body.povon #app{visibility:hidden}
 #povbox,#povbox iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
 #b-povx{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));width:44px;height:44px;border-radius:50%;border:3px solid #fff;background:rgba(14,16,20,.72);color:#fff;font:900 20px/1 system-ui;cursor:pointer;z-index:2;display:flex;align-items:center;justify-content:center}
 #b-povx:hover,#b-povx:focus-visible{background:#d9302a;outline:none}
+
+/* ---- 2026.12.19: O2B az F27 mintájára (a tulaj kérése): egy oszlopos Áttekintés, Most ég kártya, kompakt sorok ---- */
+button.chip{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:6px 12px;border-radius:16px;background:#fffdf7;border:3px solid #1e2a44;box-shadow:0 4px 0 #1e2a44;min-width:96px}
+button.chip:hover{transform:translateY(-1px)}button.chip:focus-visible{outline:3px solid #ff4fa3;outline-offset:2px}
+.chip.onchip.lit{background:#fff3c4}.chip.onchip.lit .cv{color:#1e2a44}
+.chip.onchip.calm{background:#e7f8ec}
+body.wide #c-sun{display:none}                 /* a napkelte, napnyugta és a holnapi min/max az iránytű alatt van */
+body.wide #pam{bottom:auto;max-height:calc(100% - 108px)}
+body.wide #pam #say{flex:0 1 auto;overflow-y:auto}
+/* a sötét Most ég kártya (mint az F27 kályha-kártyája) */
+.nowc{background:#1e2a44;color:#fff7e6;border:2.5px solid #1e2a44;border-radius:16px;padding:9px 10px 10px;box-shadow:0 3px 0 #0e1528;display:flex;flex-direction:column;gap:8px}
+.nowc .nh{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.nowc .nk{font:900 10.5px "Nunito",sans-serif;letter-spacing:1.3px;color:#ffd23f}
+.nowc.calm .nk{color:#8fe3b1}
+.nowc .nall{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:0 12px;border-radius:11px;background:#ffd23f;color:#1e2a44;font:900 12.5px "Nunito",sans-serif;border:2.5px solid #0e1528;box-shadow:0 3px 0 #0e1528}
+.nowc .nall svg{width:16px;height:16px;stroke-width:2.6}
+.nowc .nall:hover{filter:brightness(1.06)}.nowc .nall:focus-visible{outline:3px solid #ff4fa3;outline-offset:2px}
+.nowc .nall[aria-expanded="true"]{background:#fff7e6}
+.nowc .nbig{display:flex;align-items:center;gap:10px}
+.nowc .nbig b{font:400 44px/0.9 "Quest Display","Lilita One","Baloo 2",sans-serif;color:#ffd23f;text-shadow:0 0 18px rgba(255,210,63,.35)}
+.nowc .nbig span{font:900 15px/1.15 "Nunito",sans-serif}
+.nowc .nbig small{display:block;font-weight:800;font-size:11.5px;color:#b9c3da;margin-top:2px}
+.nowc .nbig .ok{width:34px;height:34px;border-radius:50%;background:#2fa56b;color:#fff;display:grid;place-items:center;font:900 18px/1 "Nunito",sans-serif;flex:0 0 auto}
+.nowc .vtiles{gap:5px}
+.nowc .vpscn{margin:0;grid-template-columns:repeat(3,1fr)}
+.nowc .vsc{box-shadow:0 3px 0 #0e1528;border-color:#0e1528;padding:6px 4px}
+.nowc .vsc .ib{width:24px;height:24px}
+.nowc .vpask{background:#2c3a5c}
+.nowc .nro{font:800 11px "Nunito",sans-serif;color:#b9c3da}
+/* kompakt eszközsorok (a nagy kártyák helyett): ikon, név és állapot, BE/KI, adatlap */
+.vtiles{grid-template-columns:1fr !important;gap:5px}
+.vtile{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-areas:"ic nm st mo" "ic sb st mo";align-items:center;column-gap:9px;row-gap:1px;min-height:0;padding:6px 6px 6px 7px;border-radius:12px;box-shadow:0 2px 0 #1e2a44}
+.vtile .tr{display:contents}
+.vtile .ic{grid-area:ic;width:32px;height:32px}
+.vtile .nm{grid-area:nm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.vtile .sb{grid-area:sb;white-space:nowrap}
+.vtile .stt{grid-area:st;margin-left:0;min-width:40px;text-align:center;font-size:10.5px;padding:4px 8px}
+.vtile .more{grid-area:mo}
+.vtile .vpask{position:relative;inset:auto;grid-column:1/-1;margin-top:6px}
+.vtile:hover{filter:brightness(1.03)}
+/* a teljes kapcsolólista becsukva */
+details.vall>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px;font:900 10.5px "Nunito",sans-serif;letter-spacing:1.1px;color:#45507a;padding:2px 0}
+details.vall>summary::-webkit-details-marker{display:none}
+details.vall>summary small{font-size:10.5px;letter-spacing:.2px;color:#7a5a2e;font-weight:800}
+details.vall>summary i{margin-left:auto;font-style:normal;transition:transform .15s}
+details.vall[open]>summary i{transform:rotate(180deg)}
+details.vall>summary:focus-visible{outline:3px solid #ff4fa3;border-radius:8px}
+details.vall[open]>summary{margin-bottom:6px}
+.vp.bare .vptabs{margin-bottom:8px}
+.vplink{all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:center;gap:8px;margin-top:6px;padding:7px 9px;border-radius:12px;background:#eef0f5;font:900 12px "Nunito",sans-serif;color:#1e2a44}
+.vplink svg{width:18px;height:18px;stroke-width:2.3}.vplink b{margin-left:auto}
+.vplink:focus-visible{outline:3px solid #ff4fa3}
+.ovnote{margin-top:6px;font:800 10.5px/1.3 "Nunito",sans-serif;color:#6b7280}
+body.wide .tiles{grid-template-columns:repeat(auto-fill,minmax(86px,1fr))}
+/* a térkép vezérlői asztali gépen mindig látszanak (mint az F27 nagyítósávja) */
+body.wide #tools{gap:7px}
+body.wide #tools .btn{box-shadow:0 3px 0 #1e2a44}
+@keyframes nowflash{0%{box-shadow:0 0 0 0 rgba(255,210,63,.9)}100%{box-shadow:0 0 0 14px rgba(255,210,63,0)}}
+.nowc.flash{animation:nowflash .9s ease-out 2}
+@media (prefers-reduced-motion:reduce){.nowc.flash{animation:none}}
+
+/* közepes szélességen (laptop) a csempék nem nyomódnak össze: vízszintesen görgethetők, a figyelmeztetők elöl (mint telefonon) */
+@media (min-width: 900px) and (max-width: 1559px){
+  #chips{overflow-x:auto;scrollbar-width:none;min-width:0;flex:1 1 auto;padding-bottom:6px;margin-bottom:-6px}
+  #chips::-webkit-scrollbar{display:none}
+  #chips .chip,#chips .brand{flex:0 0 auto}
+  #chips .brand{order:-3}#chips .chip.hot,#chips .chip.warn{order:-2}#chips #c-pov{order:-1}
+  #chips .cs{max-width:150px}
+}
+@media (min-width: 900px) and (max-width: 1199px){
+  .pms{padding:7px 8px;gap:8px}.pms svg{width:56px;height:56px}
+  .pmbar{grid-template-columns:1fr;gap:1px}.pmbar small{grid-column:1;margin-top:0}
+  #acts .lbl{display:none}
+}
 </style>
 </head>
 <body>
@@ -770,6 +844,7 @@ body.povon #app{visibility:hidden}
   <div id="top">
     <div id="chips">
       <div class="brand" title="O2B Energy Quest"><b>O2B</b><small>ENERGY QUEST</small></div>
+      <button type="button" class="chip onchip" id="c-on" title="Most ég: koppints a lámpákhoz (Mind KI)"><span class="ck">MOST ÉG</span><span class="cv">--</span><span class="cs"></span></button>
       <div class="chip" id="c-out" title="Kinti hőmérséklet"><span class="ck">KINT</span><span class="cv">--</span><span class="cs"></span></div>
       <div class="chip" id="c-in"><span class="ck">BENT ÁTLAG</span><span class="cv">--</span><span class="cs"></span></div>
       <div class="chip" id="c-pow"><span class="ck">FOGYASZTÁS MOST</span><span class="cv">--</span><span class="cs"></span></div>
