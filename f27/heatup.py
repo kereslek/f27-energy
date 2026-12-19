@@ -45,7 +45,7 @@ def export() -> int:
             "src": (r.get("status") or {}).get("_src")}
            for r in ds if isinstance((r.get("status") or {}).get("doorcontact_state"), bool)]
     # nyers hőmérő-sorok (változáskor és óránként): a gázkonvektor felismeréséhez (12-es polc vs 1-es)
-    raw = paged(sb, "device_status", "pink,ts,status", pink="in.(1,2,3,12)",
+    raw = paged(sb, "device_status", "pink,ts,status", pink="in.(1,2,3,4,12,13)",
                 ts=f"gte.{(datetime.now(timezone.utc) - timedelta(days=7)).isoformat()}", order="ts.asc")
     thermo = [{"pink": r["pink"], "ts": r["ts"], "t": (r.get("status") or {}).get("va_temperature"),
                "h": (r.get("status") or {}).get("va_humidity"), "upd": (r.get("status") or {}).get("_upd")}
@@ -54,9 +54,17 @@ def export() -> int:
         bat = sb.select("battery_status", "*")
     except Exception:                       # noqa: BLE001 - régi séma vagy hiányzó tábla: kimarad
         bat = []
+    try:                                    # jelenlét (024): a gyors gyűjtő jelei
+        pres = sb.select("presence", "*")
+    except Exception:                       # noqa: BLE001
+        pres = []
+    # a mért körök nyers sorai (bojler, főzés): a jelenlét-jelek ellenőrzéséhez
+    circ = paged(sb, "device_status", "pink,ts,status", pink="in.(X7,X8)",
+                 ts=f"gte.{(datetime.now(timezone.utc) - timedelta(days=3)).isoformat()}", order="ts.asc")
+    circ = [{"pink": r["pink"], "ts": r["ts"], "st": r.get("status")} for r in circ]
     write_encrypted_json(OUT, {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                "metrics_hourly": mh, "weather_hourly": wx, "windows": win, "battery": bat,
-                               "thermo": thermo}, pw)
+                               "thermo": thermo, "presence": pres, "circuits": circ}, pw)
     print(f"Órás sorok: {len(mh)}, időjárás-órák: {len(wx)}, ablakesemények: {len(win)}, hőmérő-sorok: {len(thermo)}")
     return 0
 
