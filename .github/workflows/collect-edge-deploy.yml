@@ -88,7 +88,7 @@ jobs:
           echo "select cron.unschedule(jobid) from cron.job where jobname = '${TARGET}-collect-tick';" > "$F"
           SQL_FILE="$F" python -m f27.migrate
           rm -f "$F"; echo "Az 5 perces gyűjtés leállítva (${TARGET})."
-      - name: 1. Adatbázis (020_edge_collect.sql, 021_calendar_sync.sql, F27: 024_presence.sql)
+      - name: 1. Adatbázis (020, 021, az F27-nél 024 is)
         if: inputs.mode == 'telepit'
         run: |
           SQL_FILE=supabase/migrations/020_edge_collect.sql python -m f27.migrate
