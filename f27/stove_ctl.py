@@ -257,7 +257,7 @@ def decide(ctx: dict) -> tuple[str, str]:
         return "none", f"24 órán belül már {ctx.get('actions_24h')} kapcsolás volt, kímélem a kapcsolót"
 
     # 2. üres lakás
-    if ctx.get("fresh") and not ctx.get("guest_key"):
+    if ctx.get("fresh") and not ctx.get("guest_key") and not ctx.get("presence_recent"):
         na = ctx.get("next_arrival")
         if na is None or (na - now).total_seconds() / 3600 > PREHEAT_H + ctx.get("check_gap_h", 4.0) / 2:
             if on:
@@ -505,6 +505,12 @@ def main() -> int:
             gstate = {}            # a különbség visszaállt vagy régen volt jel: a gáz valószínűleg visszavéve
         state["gas"] = gstate
         entry["gas"] = gs
+        try:                                     # jelenlét (024): 8 órán belüli jel = nem üres a lakás
+            pr = sb.select("presence", "last_at", id="eq.1")
+            pt = parse_ts(pr[0]["last_at"]) if pr and pr[0].get("last_at") else None
+        except Exception:  # noqa: BLE001
+            pt = None
+        presence_recent = pt is not None and now - pt <= timedelta(hours=8)
         last = state.get("last_action")
         acts = [e for e in state["log"] if e.get("action") not in (None, "none") and e.get("done")
                 and now - datetime.fromisoformat(e["t"]) < timedelta(hours=24)]
@@ -517,7 +523,7 @@ def main() -> int:
                "t_out_min": min(temps[:12]) if temps else None,
                "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"]),
                                "pause": bool(last.get("pause"))} if last else None,
-               "actions_24h": len(acts), "gas_high": bool(gstate),
+               "actions_24h": len(acts), "gas_high": bool(gstate), "presence_recent": presence_recent,
                "override": dict(ov, at=datetime.fromisoformat(ov["at"])) if ov else None}
         if mode == "be2":
             # a tulaj kérése: 2 fokozat (a Switch 1 mellé a Switch 2); a szabályzó ezt a saját állításának veszi

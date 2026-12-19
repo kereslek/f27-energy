@@ -190,3 +190,8 @@ Deno.test("hőfok a skálával", () => {
   assertEquals(tempOf({ va_temperature: 215 }, null), 21.5);
   assertEquals(tempOf({ va_temperature: 20 }, null), 20);
 });
+Deno.test("jelenlét: friss jelnél nem üres a lakás", () => {
+  const e = ctx({ guest_key: null, checkout: null, next_arrival: T0 + 60 * H });
+  assertEquals(a(e), "off");
+  assertEquals(a({ ...e, presence_recent: true }), "none");
+});

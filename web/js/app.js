@@ -816,7 +816,10 @@
       else add(now >= heatMs ? 72 : 64, 'blue', '11', res ? 'Ma ' + STAY.checkin + '-kor vendég érkezik (' + BK_SRC[ta.source] + ')' : 'Ma ' + STAY.checkin + '-kor vendég érkezik (Booking)', 'Ma ' + STAY.checkin + '-kor ' + who + '. ' + plan + ' Csak javaslat.');
     }
     // üres a lakás, de megy a kályha: ez a nagy tétel
-    var empty = !m.partial && !m.cur && !(ta && now >= heatMs);
+    // a mért jelenlét (ajtó, zuhany, melegvíz, főzés 12 órán belül) erősebb a naptárnál: akkor nem üres
+    var pr = m.presence, prT = pr && pr.last_at ? Date.parse(pr.last_at) : NaN;
+    var present = isFinite(prT) && now - prT <= 12 * 3600000;
+    var empty = !m.partial && !m.cur && !(ta && now >= heatMs) && !present;
     // a mérés dönt: fűt-e most; ha nem, de a kapcsoló BE (feltöltött), az is lekapcsolható, csak kisebb hangsúllyal
     if (empty && stage > 0) {
       var kwh = Math.round(stage * 24 / 5) * 5, dayFt = Math.round(stage * 24 * STOVE_FT_KWH / 100) * 100;
@@ -1651,6 +1654,10 @@
       this.sb.from('calendar_sync').select('source,synced_at').then(function (res) {
         self.setState({ calSync: res.error ? null : res.data || [] });
       }, function () { self.setState({ calSync: null }); });
+      // jelenlét (024_presence.sql): ajtó, ablak, zuhany, melegvíz, főzés; ha a tábla nincs, csendben kimarad
+      this.sb.from('presence').select('state,last_at,last_kind').eq('id', 1).then(function (res) {
+        self.setState({ presence: res.error || !res.data || !res.data.length ? null : res.data[0] });
+      }, function () { self.setState({ presence: null }); });
       this.sb.from('bookings').select('source,kind,start_date,end_date,seen_at').gte('end_date', from)
         .order('start_date', { ascending: true }).limit(400)
         .then(function (res) {
@@ -1683,6 +1690,7 @@
       }
       var doorRows = demo ? demoContactHistory(demoDevices(now, v.L), now) : st.live ? st.histDoors || null : null;
       var m = rows ? bkModel(rows, now, doorRows, !demo && calFresh(st.calSync, now)) : null;
+      if (m) m.presence = demo ? null : st.presence || null;
       var today = budDayKey(now);
       // A: csempe a felső sávban
       var c;

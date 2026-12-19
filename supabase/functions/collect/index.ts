@@ -217,6 +217,64 @@ export function vacantNow(rows: { start_date: string; end_date: string }[], sync
 function hdr(v: string) {
   return /^[\x20-\x7e]*$/.test(v) ? v : "=?UTF-8?B?" + btoa(String.fromCharCode(...new TextEncoder().encode(v))) + "?=";
 }
+// ---- jelenlét a lakásban (a tulaj kérése, 2026.12.19): nem csak a naptárból ---------------------------
+// A Booking-export a már eltelt éjszakát kihagyja, ezért a naptár szerint a bent lévő vendég "ma érkezik".
+// A mért jelekből: bejárati ajtó, ablaknyitás, zuhany (a fürdő párája gyorsan nő), melegvíz-használat (a bojler
+// a hőtartó 2-3 perces ütemén túl, 10-90 percig fűt), főzés. Az utolsó jel 12 órán belül = "bent".
+export type PRow = { pink: string; ts: string; status: Record<string, any> };
+export const PRESENCE_RECENT_H = 12;
+export function presenceFrom(rows: PRow[], meta: Record<string, any>, now: number) {
+  const by: Record<string, PRow[]> = {};
+  for (const r of [...rows].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts))) (by[r.pink] ||= []).push(r);
+  const sig: { kind: string; at: number }[] = [];
+  const add = (kind: string, at: number) => {
+    if (!Number.isFinite(at) || at > now) return;
+    if (sig.some((x) => x.kind === kind && Math.abs(x.at - at) < 30 * 60000)) return;
+    sig.push({ kind, at });
+  };
+  for (const r of by["5"] || []) if (r.status?.doorcontact_state === true) add("bejárati ajtó", Date.parse(r.ts));
+  for (const p of ["7", "8", "9", "10"]) for (const r of by[p] || []) if (r.status?.doorcontact_state === true) add("ablaknyitás", Date.parse(r.ts));
+  const hum = (by["4"] || []).map((r) => [Date.parse(r.ts), Number(r.status?.va_humidity ?? r.status?.humidity_value)] as [number, number])
+    .filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
+  for (let i = 1; i < hum.length; i++) {
+    for (let j = i - 1; j >= 0 && hum[i][0] - hum[j][0] <= 60 * 60000; j--) {
+      if (hum[i][1] - hum[j][1] >= 8) { add("zuhany", hum[i][0]); break; }
+    }
+  }
+  const heat = (by["X7"] || []).map((r) => [Date.parse(r.ts), wattsOf(r.status || {}, meta["X7"]) ?? 0] as [number, number]);
+  for (let i = 0; i < heat.length; i++) {
+    if (heat[i][1] < 1000 || (i > 0 && heat[i - 1][1] >= 1000)) continue;
+    let j = i;
+    while (j + 1 < heat.length && heat[j + 1][1] >= 1000) j++;
+    const end = j + 1 < heat.length ? heat[j + 1][0] : now;
+    const dur = (end - heat[i][0]) / 60000;
+    if (dur >= 10 && dur <= 90) add("melegvíz", heat[i][0]);
+  }
+  for (const r of by["X8"] || []) if ((wattsOf(r.status || {}, meta["X8"]) ?? 0) >= 300) add("főzés", Date.parse(r.ts));
+  sig.sort((a, b) => b.at - a.at);
+  const last = sig[0];
+  return { state: last && now - last.at <= PRESENCE_RECENT_H * 3600000 ? "bent" : "nincs_jel",
+    last_at: last ? new Date(last.at).toISOString() : null, last_kind: last?.kind ?? null,
+    signals: sig.slice(0, 12).map((x) => ({ kind: x.kind, at: new Date(x.at).toISOString() })) };
+}
+
+// ---- őrkutya: fut-e a kályha-szabályzó (supabase/functions/stove), 2026.12.19 ---------------------------
+export const STOVE_LATE_MIN = 75;
+export function stoveLate(lastT: number | null, mode: string | null, now: number): boolean {
+  return mode === "dontes" && (lastT == null || now - lastT > STOVE_LATE_MIN * 60000);
+}
+
+// ---- a naptár gyökérjavítása (2026.12.19): a már megkezdett foglalás érkezési napja nem csúszhat előre ------
+// A Booking-export a letöltött éjszakákat elhagyja; ugyanannak a foglalásnak (forrás + távozás napja) a korábban
+// látott, ma vagy korábban kezdődött érkezése marad. Lemondott, még meg nem kezdett foglalást nem hoz vissza.
+export function keepStart(rows: any[], old: { source?: string; start_date: string; end_date: string }[], today: string): any[] {
+  return rows.map((r) => {
+    const o = old.filter((x) => (x.source == null || x.source === r.source) && x.end_date === r.end_date &&
+      x.start_date < r.start_date && x.start_date <= today).sort((a, b) => (a.start_date < b.start_date ? -1 : 1))[0];
+    return o ? { ...r, start_date: o.start_date } : r;
+  });
+}
+
 export function compose(events: Ev[]) {
   const fired = events.some((e) => e.kind !== "resolved");
   const title = events.length === 1 ? (events[0].kind !== "resolved" ? events[0].title : `${TAG}: megszűnt: ${events[0].short}`)
@@ -238,6 +296,15 @@ async function rest(method: string, path: string, body?: unknown, prefer = "") {
 const getState = async (key: string) => (await rest("GET", `edge_state?select=value&key=eq.${key}`))?.[0]?.value ?? null;
 const setState = (key: string, value: unknown) =>
   rest("POST", "edge_state?on_conflict=key", [{ key, value, updated_at: new Date().toISOString() }], "resolution=merge-duplicates,return=minimal");
+
+async function pushMsg(title: string, body: string, high: boolean) {
+  const topic = env("NTFY_TOPIC").trim();
+  if (!topic) return;
+  const r = await fetch((env("NTFY_URL").trim() || "https://ntfy.sh").replace(/\/$/, "") + "/" + encodeURIComponent(topic), {
+    method: "POST", body, headers: { Title: hdr(title), Priority: high ? "high" : "default", Tags: high ? "warning" : "white_check_mark",
+      "Content-Type": "text/plain; charset=utf-8" } }).catch(() => null);
+  await r?.text().catch(() => null);
+}
 
 // ---- Tuya ------------------------------------------------------------------------------------------
 const enc = new TextEncoder();
@@ -358,10 +425,37 @@ async function run() {
     for (const r of rows) if (!snap[r.pink] || r.ts >= snap[r.pink].ts) snap[r.pink] = { ...r, meta: meta[r.pink] };
     const srow = await rest("GET", "alert_settings?select=config&id=eq.1").catch(() => null);
     const cfg = mergeCfg(srow?.[0]?.config);
+    // jelenlét (ajtó, ablak, zuhany, melegvíz, főzés az utolsó 24 órából)
+    let presentRecent = false;
+    try {
+      const prows = (await rest("GET", `device_status?select=pink,ts,status&pink=in.(4,5,7,8,9,10,X7,X8)&ts=gte.${new Date(now - 24 * 3600000).toISOString()}&order=ts.asc&limit=3000`)) || [];
+      const pr = presenceFrom(prows, meta, now);
+      presentRecent = pr.state === "bent";
+      await rest("POST", "presence?on_conflict=id", [{ id: 1, ...pr, updated_at: nowIso }], "resolution=merge-duplicates,return=minimal");
+      (stats as any).presence = pr.state;
+    } catch (_) { /* a tábla még nincs: csendben kimarad */ }
+    // őrkutya: a kályha-szabályzó utolsó köre
+    try {
+      const mode = (await getState("stove_mode"))?.mode ?? null;
+      const last = (await rest("GET", "stove_log?select=t&order=t.desc&limit=1"))?.[0]?.t ?? null;
+      const lastT = last ? Date.parse(last) : null;
+      const late = stoveLate(lastT, mode, now);
+      const w = (await getState("stove_watch")) || {};
+      const mins = lastT == null ? null : Math.round((now - lastT) / 60000);
+      if (late && (!w.late || now - Date.parse(w.pushed_at || 0) > 6 * 3600000)) {
+        await pushMsg(`${TAG} kályha-szabályzó ÁLL`, `A kályha-szabályzó ${mins == null ? "még nem" : mins + " perce nem"} futott (félóránként kellene). ` +
+          "A kályha a mostani állásában maradt. Teendő: Actions, Kályha-szabályzó telepítése (Supabase), allapot.", true);
+        await setState("stove_watch", { late: true, pushed_at: nowIso });
+      } else if (!late && w.late) {
+        await pushMsg(`${TAG} kályha-szabályzó újra fut`, "A kályha-szabályzó újra rendben fut.", false);
+        await setState("stove_watch", { late: false });
+      }
+      (stats as any).stove_late = late;
+    } catch (_) { /* nincs napló vagy tábla: kimarad */ }
     try {
       const sync = await rest("GET", "calendar_sync?select=source,synced_at");
       const books = await rest("GET", `bookings?select=start_date,end_date&end_date=gte.${budDate(now - 86400000)}`);
-      stats.vacant = vacantNow(books || [], sync || [], now);
+      stats.vacant = vacantNow(books || [], sync || [], now) && !presentRecent;
     } catch (_) { stats.vacant = false; }
     if (stats.vacant) cfg.minutes = Math.max(cfg.minutes, VACANT_OPEN_MIN);
     const state: Record<string, St> = {};
@@ -514,9 +608,10 @@ export async function syncBookings(now: number) {
     const et = r.headers.get("etag");
     if (et) etag[src] = et; else delete etag[src];
     delete backoff[src];
+    const old = (await rest("GET", `bookings?select=id,start_date,end_date&source=eq.${src}&end_date=gte.${today}`)) || [];
+    rows = keepStart(rows, old, today);
     if (rows.length) await rest("POST", "bookings?on_conflict=id", rows, "resolution=merge-duplicates,return=minimal");
     const keep = new Set(rows.map((x) => x.id));
-    const old = (await rest("GET", `bookings?select=id&source=eq.${src}&end_date=gte.${today}`)) || [];
     let gone = old.map((x: any) => x.id).filter((id: string) => !keep.has(id));
     // üres (de érvényes) naptár, miközben nálunk vannak jövőbeli foglalások: szinte biztosan a szolgáltató
     // hibája, nem minden foglalás lemondása. Nem törlünk; a következő kör újra próbálja.

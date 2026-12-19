@@ -219,6 +219,20 @@ def mark_synced(sb, source: str, now: datetime) -> None:
         pass
 
 
+def keep_start(rows: list[dict], old: list[dict], today: str) -> list[dict]:
+    """A naptár gyökérjavítása (2026.12.19): a Booking-export a már eltelt éjszakákat elhagyja, ezért egy megkezdett
+    foglalás érkezési napja előre csúszna ("ma érkezik", pedig bent van). Ugyanannak a foglalásnak (forrás +
+    távozás napja) a korábban látott, ma vagy korábban kezdődött érkezése marad. A supabase/functions/collect
+    keepStart-jával azonos."""
+    out = []
+    for r in rows:
+        cand = sorted(o["start_date"] for o in old
+                      if o.get("source", r.get("source")) == r.get("source") and o["end_date"] == r["end_date"]
+                      and o["start_date"] < r["start_date"] and o["start_date"] <= today)
+        out.append(dict(r, start_date=cand[0]) if cand else r)
+    return out
+
+
 def calendars_fresh(sb, now: datetime) -> bool:
     """Igaz, ha az Airbnb- ÉS a Booking-naptárt is 3 órán belül sikeresen olvastuk (a tulaj döntése, 2026.11.30:
     ilyenkor a mindkettőben szabad éjszaka "valószínűleg üres"). Hiányzó tábla vagy hiba: hamis (védőszabály)."""
@@ -275,9 +289,10 @@ def collect_bookings(sb: SupabaseRest, now: datetime | None = None, fetcher=None
             problems.append(f"a {src} naptár most nem olvasható ({type(e).__name__}), a következő futás újra próbálja")
             continue
         try:
+            old = sb.select("bookings", "id,start_date,end_date", source=f"eq.{src}", end_date=f"gte.{today}")
+            rows = keep_start(rows, [dict(r, source=src) for r in old], today)
             sb.upsert("bookings", rows, on_conflict="id")
             keep = {r["id"] for r in rows}
-            old = sb.select("bookings", "id", source=f"eq.{src}", end_date=f"gte.{today}")
             gone = sorted(r["id"] for r in old if r["id"] not in keep)
             if not rows and gone:
                 # üres (de érvényes) naptár, miközben nálunk vannak jövőbeli foglalások: szinte biztosan a

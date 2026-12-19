@@ -168,7 +168,7 @@ export type Ctx = {
   stage: number; s3_on: boolean; windows_open: boolean; fresh: boolean; guest_key: string | null;
   checkout: number | null; next_arrival: number | null; arrival?: number | null; t_out_min: number | null;
   last_action: Last; actions_24h: number; override: { kind: string; at: number; guest_key: string | null } | null;
-  gas_high?: boolean; check_gap_h?: number;
+  gas_high?: boolean; check_gap_h?: number; presence_recent?: boolean;
 };
 
 /** A döntés (az f27/stove_ctl.py decide pontos megfelelője). */
@@ -198,7 +198,7 @@ export function decide(c: Ctx): [string, string] {
   if (capped) return ["none", `24 órán belül már ${c.actions_24h} kapcsolás volt, kímélem a kapcsolót`];
 
   // 2. üres lakás
-  if (c.fresh && !c.guest_key) {
+  if (c.fresh && !c.guest_key && !c.presence_recent) {
     const na = c.next_arrival;
     if (na == null || (na - now) / H > PREHEAT_H + gapH / 2) {
       if (on) return ["off", `üres lakás, ${PREHEAT_H} órán belül nincs érkezés`];
@@ -464,6 +464,11 @@ export async function run(mode: string) {
     else if (gst.seen && (now - Date.parse(gst.seen) > GAS_HOLD_H * H || (gs.base != null && gs.gap != null && gs.gap < gs.base + 0.4))) gst = {};
     state.gas = gst;
     entry.gas = gs;
+    // jelenlét (a "collect" függvény írja): ha 8 órán belül volt jel, nem vesszük üresnek a lakást
+    const pres = (await rest("GET", "presence?select=state,last_at,last_kind&id=eq.1").catch(() => []))?.[0];
+    const presT = pres?.last_at ? Date.parse(pres.last_at) : null;
+    const presenceRecent = presT != null && now - presT <= 8 * H;
+    entry.presence = pres ? { last_at: pres.last_at, last_kind: pres.last_kind } : null;
     // az utolsó 24 óra műveletei
     const acts: any[] = await rest("GET", `stove_log?select=t&done=eq.true&t=gte.${new Date(now - 24 * H).toISOString()}`).catch(() => []);
     const last = state.last_action;
@@ -473,7 +478,7 @@ export async function run(mode: string) {
       checkout: stay.checkout, next_arrival: stay.next_arrival, arrival: stay.arrival ?? null,
       t_out_min: temps.length ? Math.min(...temps.slice(0, 12)) : null,
       last_action: last ? { kind: last.kind, at: Date.parse(last.at), pause: !!last.pause } : null,
-      actions_24h: acts.length, gas_high: Object.keys(gst).length > 0, check_gap_h: CHECK_GAP_H,
+      actions_24h: acts.length, gas_high: Object.keys(gst).length > 0, check_gap_h: CHECK_GAP_H, presence_recent: presenceRecent,
       override: ov ? { kind: ov.kind, at: Date.parse(ov.at), guest_key: ov.guest_key } : null,
     };
     let action: string, reason: string;

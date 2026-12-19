@@ -264,3 +264,16 @@ def test_gas_high_changes_decisions():
     assert decide(ctx(stage=0, t2=21.2, tr2=-0.1, t3=26.0, last_action=off, gas_high=True))[0] == "none"
     assert decide(ctx(stage=0, t2=21.2, tr2=-0.1, t3=26.0, last_action=off))[0] == "on1"
     assert decide(ctx(stage=0, t2=20.5, tr2=-0.2, t3=26.0, last_action=off, gas_high=True))[0] == "on1"
+
+
+def test_presence_blocks_empty_flat():
+    e = ctx(guest_key=None, checkout=None, next_arrival=T0 + timedelta(hours=60))
+    assert decide(e)[0] == "off"
+    assert decide(dict(e, presence_recent=True))[0] == "none"
+
+
+def test_keep_start():
+    from f27.bookings import keep_start
+    rows = [{"id": "b", "source": "booking", "start_date": "2026-12-19", "end_date": "2026-12-20"}]
+    assert keep_start(rows, [{"start_date": "2026-12-18", "end_date": "2026-12-20"}], "2026-12-19")[0]["start_date"] == "2026-12-18"
+    assert keep_start(rows, [{"start_date": "2026-12-20", "end_date": "2026-12-20"}], "2026-12-19")[0]["start_date"] == "2026-12-19"

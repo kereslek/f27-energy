@@ -673,9 +673,16 @@ def vacant_now(sb, now: datetime) -> bool:
     try:
         day = (now.astimezone(BUDAPEST).date() - timedelta(days=1)).isoformat()
         rows = sb.select("bookings", "start_date,end_date,kind", end_date=f"gte.{day}")
-        return vacant(rows or [], now, calendars_fresh(sb, now), BUDAPEST)
+        if not vacant(rows or [], now, calendars_fresh(sb, now), BUDAPEST):
+            return False
     except (SupabaseError, KeyError, TypeError, ValueError):
         return False
+    try:                                         # jelenlét (024): 12 órán belüli jel = bent van valaki
+        pr = sb.select("presence", "last_at", id="eq.1")
+        t = parse_ts(pr[0]["last_at"]) if pr and pr[0].get("last_at") else None
+        return not (t is not None and now - t <= timedelta(hours=12))
+    except (SupabaseError, KeyError, TypeError, ValueError):
+        return True                              # a tábla még nincs: a naptár dönt
 
 
 def run_alerts(sb: SupabaseRest, now: datetime | None = None, environ=None, senders: dict | None = None) -> dict:
