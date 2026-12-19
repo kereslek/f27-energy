@@ -8,6 +8,7 @@ name: Kályha-szabályzó telepítése (Supabase)
 #   mod      = a szabályzó módja: szaraz (csak dönt és naplóz) / dontes (kapcsol is) / ki (nem fut)
 #   allapot  = csak olvas: mód, időzítő, az utolsó körök döntésének szava (érték nélkül)
 #   be2      = a tulaj kifejezett kérése: 2 fokozat (a szabályzó ezt a saját állításának veszi)
+#   proba    = egy azonnali száraz kör (dönt és naplóz, nem kapcsol)
 #   leallit  = az időzítő törlése és mód "ki"
 # A log publikus: kulcs, mérés, hőfok nem kerül bele, csak a döntés szava és darabszámok.
 
@@ -15,11 +16,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "telepit / mod / allapot / be2 / leallit"
+        description: "telepit / mod / allapot / proba / be2 / leallit"
         required: true
         default: allapot
         type: choice
-        options: [telepit, mod, allapot, be2, leallit]
+        options: [telepit, mod, allapot, proba, be2, leallit]
       stove_mode:
         description: "csak a 'mod'-hoz: szaraz / dontes / ki"
         required: false
@@ -131,25 +132,27 @@ jobs:
                                 on conflict (key) do update set value = excluded.value, updated_at = now()""")
           print("Mód:", m)
           PY
-      - name: Be2 (a tulaj kérése, egyszeri hívás az időzítő kulcsával)
-        if: inputs.mode == 'be2'
+      - name: Be2 vagy próba (egyszeri hívás az időzítő kulcsával)
+        if: inputs.mode == 'be2' || inputs.mode == 'proba'
         run: |
           python - <<'PY'
-          import os
+          import os, time
           from f27.migrate import run_sql
           ref, tok = os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"]
+          body = '{"mode":"be2","confirm":"IGEN"}' if os.environ["MODE"] == "be2" else '{"mode":"szaraz"}'
           # a kulcs az időzítő parancsában van: az adatbázison belül olvassuk ki, a logba nem kerül
           r = run_sql(ref, tok, f"""select net.http_post(
               url := 'https://{ref}.supabase.co/functions/v1/stove',
               headers := jsonb_build_object('Content-Type', 'application/json',
                          'x-cron-key', substring(command from 'x-cron-key'', ''([0-9a-f]+)''')),
-              body := '{{"mode":"be2","confirm":"IGEN"}}'::jsonb,
+              body := '{body}'::jsonb,
               timeout_milliseconds := 90000) as req
             from cron.job where jobname = 'f27-stove-tick'""")
-          print("Be2 kérés elküldve." if r else "Nincs időzítő: előbb telepíteni kell.")
+          print("Kérés elküldve." if r else "Nincs időzítő: előbb telepíteni kell.")
+          time.sleep(25)
           PY
       - name: Állapot (csak olvas)
-        if: inputs.mode == 'allapot' || inputs.mode == 'mod' || inputs.mode == 'be2'
+        if: inputs.mode == 'allapot' || inputs.mode == 'mod' || inputs.mode == 'be2' || inputs.mode == 'proba'
         run: |
           sleep 2
           python - <<'PY'
