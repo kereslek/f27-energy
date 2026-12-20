@@ -358,7 +358,8 @@ def test_presence_ignored_after_checkout():
     now = datetime(2026, 12, 20, 11, 7, tzinfo=BUDAPEST)
     pt = datetime(2026, 12, 20, 9, 55, tzinfo=BUDAPEST)
     rows = [{"end_date": "2026-12-20"}, {"end_date": "2026-12-29"}]
-    assert not presence_recent_of(pt, rows, now)                        # ma 10:00-kor kijelentkeztek
-    assert presence_recent_of(pt, [{"end_date": "2026-12-18"}], now)    # régebbi kijelentkezés: számít
-    assert presence_recent_of(pt, [], now)
-    assert not presence_recent_of(now - timedelta(hours=9), [], now)    # 8 óránál régebbi jel
+    assert not presence_recent_of(pt, rows, now, True)                        # ma 10:00-kor kijelentkeztek
+    assert presence_recent_of(pt, [{"end_date": "2026-12-18"}], now, True)    # régebbi kijelentkezés: számít
+    assert presence_recent_of(pt, [], now, True)
+    assert not presence_recent_of(now - timedelta(hours=9), [], now, True)    # 8 óránál régebbi jel
+    assert not presence_recent_of(pt, [], now)                                # 2026.12.20 óta kikapcsolva

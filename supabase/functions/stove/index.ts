@@ -208,8 +208,13 @@ export function peakAt(c: Ctx, k: number): number {
 
 /** A jelenlét-jel (8 órán belüli ajtó, víz, főzés) csak akkor számít „bent van valaki”-nek, ha 24 órán belül nem volt
  *  kijelentkezés: a távozó vendég reggeli ajtónyitása és a takarító ne tartsa „lakottnak” az üres lakást (2026.12.20). */
-export function presenceRecentOf(presT: number | null, rows: { end_date: string }[], now: number): boolean {
-  if (presT == null || now - presT > 8 * H) return false;
+/** 2026.12.20 (a tulaj): a jelenlét-jel egyelőre NEM teheti „lakottá” a lakást (a takarító, a tulaj, egy ajtózörgés is
+ *  jelet ad). Csak a naptár dönt; a jelek gyűlnek, az okosabb felismerés a tulaj jóváhagyása után jön. */
+export const PRESENCE_OCCUPIES = false;
+
+export function presenceRecentOf(presT: number | null, rows: { end_date: string }[], now: number,
+                                 enabled = PRESENCE_OCCUPIES): boolean {
+  if (!enabled || presT == null || now - presT > 8 * H) return false;
   const cos = rows.map((r) => bpAt(r.end_date, CHECKOUT_H)).filter((t) => t <= now);
   const lastCo = cos.length ? Math.max(...cos) : null;
   return !(lastCo != null && now - lastCo < 24 * H);

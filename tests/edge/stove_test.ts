@@ -261,8 +261,9 @@ Deno.test("20 °C-os alsó határ vendéggel", () => {
 Deno.test("jelenlét: kijelentkezés után 24 óráig nem számít", async () => {
   const { presenceRecentOf } = await import("../../supabase/functions/stove/index.ts");
   const now = B("2026-12-20", 11, 7), pt = B("2026-12-20", 9, 55);
-  assert(!presenceRecentOf(pt, [{ end_date: "2026-12-20" }, { end_date: "2026-12-29" }], now));
-  assert(presenceRecentOf(pt, [{ end_date: "2026-12-18" }], now));
-  assert(presenceRecentOf(pt, [], now));
-  assert(!presenceRecentOf(now - 9 * H, [], now));
+  assert(!presenceRecentOf(pt, [{ end_date: "2026-12-20" }, { end_date: "2026-12-29" }], now, true));
+  assert(presenceRecentOf(pt, [{ end_date: "2026-12-18" }], now, true));
+  assert(presenceRecentOf(pt, [], now, true));
+  assert(!presenceRecentOf(now - 9 * H, [], now, true));
+  assert(!presenceRecentOf(pt, [], now));          // 2026.12.20 óta kikapcsolva: csak a naptár dönt
 });

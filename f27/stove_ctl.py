@@ -262,10 +262,15 @@ def peak_at(ctx: dict, k: int) -> float:
     return t2 + transit + keep + stored + wx + sun
 
 
-def presence_recent_of(pt: datetime | None, rows: list[dict], now: datetime) -> bool:
+# 2026.12.20 (a tulaj): a jelenlét-jel egyelőre NEM teheti „lakottá” a lakást (takarító, tulaj, ajtózörgés is jelet ad);
+# csak a naptár dönt. A Deno-változat PRESENCE_OCCUPIES-ével azonos.
+PRESENCE_OCCUPIES = False
+
+
+def presence_recent_of(pt: datetime | None, rows: list[dict], now: datetime, enabled: bool = PRESENCE_OCCUPIES) -> bool:
     """A jelenlét-jel csak akkor számít, ha 24 órán belül nem volt kijelentkezés (a távozó vendég és a takarító ne
     tartsa „lakottnak” az üres lakást; 2026.12.20). A Deno-változattal azonos."""
-    if pt is None or now - pt > timedelta(hours=8):
+    if not enabled or pt is None or now - pt > timedelta(hours=8):
         return False
     cos = [datetime.fromisoformat(r["end_date"]).replace(hour=CHECKOUT_H, tzinfo=BUDAPEST) for r in rows if r.get("end_date")]
     cos = [c for c in cos if c <= now]
