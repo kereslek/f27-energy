@@ -141,7 +141,9 @@ select h.*,
        case when h.first_seen is not null
             then h.start_date - (h.first_seen at time zone 'Europe/Budapest')::date end as lead_days,
        case when h.status = 'lemondva' then 'lemondva'
-            when h.end_date < (now() at time zone 'Europe/Budapest')::date then 'lezajlott'
+            when h.end_date < (now() at time zone 'Europe/Budapest')::date
+              or (h.end_date = (now() at time zone 'Europe/Budapest')::date
+                  and (now() at time zone 'Europe/Budapest')::time >= time '10:30') then 'lezajlott'
             when h.start_date <= (now() at time zone 'Europe/Budapest')::date then 'folyamatban'
             else 'jovobeli' end as phase,
        coalesce(h.category,

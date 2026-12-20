@@ -411,6 +411,10 @@ if __name__ == "__main__" and len(__import__("sys").argv) > 1 and __import__("sy
             if pt.get(f + "_at"):
                 n += len(sb.update("booking_hist", {f + "_at": pt[f + "_at"], f + "_src": "ajto"}, source=f"eq.{pt['source']}",
                                    end_date=f"eq.{pt['end_date']}", status="eq.aktiv", **{f + "_at": "is.null"}))
+        extra = {k: pt[k] for k in ("category", "channel", "reason", "note") if pt.get(k)}
+        if extra:                                     # a tulaj válasza (pl. egy zárt időszak valójában vendég)
+            n += len(sb.update("booking_hist", extra, source=f"eq.{pt['source']}", end_date=f"eq.{pt['end_date']}",
+                               start_date=f"eq.{pt['start_date']}", status="eq.aktiv", category="is.null"))
     print(f"Előzmény pótlása: {len(rows)} bejegyzés felírva, {n} érkezés/távozás pótolva.")    # publikus log: csak darabszám
     sys.exit(0)
 
