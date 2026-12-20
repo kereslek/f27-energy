@@ -441,7 +441,8 @@
   // szoba-címkék a hőfokkal (Hőtérkép réteg), a tűk név- és értékcímkéi, jelölők (Savio, Computherm),
   // végül a sima szobanevek; ami sehová nem fér, az a sima szobanév, és azt elrejtjük.
   function drawOverlay() {
-    if (typeof povObst !== "undefined" && povObst) povObst.t = 0;                      // a Porszívó-szem buborék a friss feliratokhoz igazodik
+    if (typeof povObst !== "undefined" && povObst) povObst.t = 0;
+    if (st.lb) setTimeout(lbRender, 0);                      // a Porszívó-szem buborék a friss feliratokhoz igazodik
     if (RL && layer.robot) RL.refresh();                       // nagyítás, szint- és rétegváltás után a jelölő méretét és láthatóságát igazítja
     if (!scene || !layer.labels || !layer.pins) return;
     var k = uiK(), gl = layer.labels, gp = layer.pins, obst = st.obst = [], pad = 2 * k, FL = visF();
@@ -633,11 +634,45 @@
         }
       }
       var ti = el('title', {}, pg); ti.textContent = d.label + ': ' + s.txt;
-      pg.addEventListener('click', function (e) { e.stopPropagation(); select(pn.id); });
-      pg.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(pn.id); } });
+      pg.addEventListener('click', function (e) { e.stopPropagation(); pinTap(pn.id); });
+      pg.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pinTap(pn.id); } });
     });
   }
   function drawPins() { drawOverlay(); }
+  // ---- lámpa kapcsolása a térképről (2026.12.20, a tulaj kérése): a lámpa tűjére koppintva kis buborék a tű mellett,
+  // egy gombbal kapcsol (azonnal, 5 mp-es visszavonással, mint a panelen), az Adatlap gomb a teljes adatlapot nyitja.
+  // Megtekintő és bemutató link: a régi viselkedés (adatlap). A buborék a térképre koppintva, ✕-szel és Esc-kel zárul.
+  st.lb = null;
+  function pinTap(p) {
+    if (isLamp(p) && canCtl()) { st.lb = st.lb === p ? null : p; if (st.lb && st.sel) { st.sel = null; showInfo(); } lbRender(); return; }
+    st.lb = null; lbRender(); select(p);
+  }
+  function lbRender() {
+    var e = $('lampb'); if (!e) return;
+    var p = st.lb, pin = p ? world.querySelector('.pin[data-pink="' + p + '"]') : null;
+    if (!pin) { e.hidden = true; if (p) st.lb = null; return; }
+    var on = plugOn(p), off = st.live && !plugOnline(p), r0 = st.latest[p], w = on && r0 ? watts(r0.status) : null, busy = !!st.ctl.busy[p];
+    e.innerHTML = '<button type="button" class="x" data-lb="x" aria-label="Bezárás: lámpa-buborék">✕</button>' +
+      '<div class="lbh"><span class="ic' + (on ? ' on' : '') + '"><svg aria-hidden="true"><use href="#pi-' + pinIcon(devOf(p)) + '"/></svg></span><span><b>' + esc(shortName(p)) + '</b>' +
+      '<small>' + (off ? 'offline' : on ? 'ég' + (w != null ? ' · ' + fmt(w, 0) + ' W · ~' + fmt(w / 1000 * A1_PRICE, 0) + ' Ft/óra' : '') : 'nem ég') + '</small></span></div>' +
+      '<div class="lbr"><button type="button" class="btn sm' + (on ? '' : ' y') + '" data-lb="sw"' + (off || busy ? ' disabled' : '') + '>' + (busy ? 'Kapcsol…' : on ? 'Lekapcsolom' : 'Felkapcsolom') + '</button>' +
+      '<button type="button" class="btn sm" data-lb="more">Adatlap</button></div>';
+    e.hidden = false;
+    var r = (pin.querySelector('circle.dot') || pin).getBoundingClientRect(), A = $('app').getBoundingClientRect(), bw = e.offsetWidth, bh = e.offsetHeight;
+    var x = r.left + r.width / 2 - A.left - bw / 2, y = r.top - A.top - bh - 10;
+    if (y < 90) y = r.bottom - A.top + 10;
+    x = Math.max(8, Math.min(A.width - bw - 8, x));
+    e.style.left = Math.round(x) + 'px'; e.style.top = Math.round(y) + 'px';
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-lb]') : null; if (!b || !st.lb) return;
+    e.stopPropagation();
+    var k = b.getAttribute('data-lb'), p = st.lb;
+    if (k === 'x') { st.lb = null; lbRender(); return; }
+    if (k === 'more') { st.lb = null; lbRender(); select(p); return; }
+    if (k === 'sw' && !st.ctl.busy[p]) { switchPlug(p, !plugOn(p), true); lbRender(); }
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && st.lb) { st.lb = null; lbRender(); } });
 
   // ---- nézet: illesztés, nagyítás, mozgatás -------------------------------------------------------------
   function contentBox() {
@@ -757,7 +792,7 @@
       var p = pan; pan = null; world.classList.remove('panning');
       if (!p.moved) {
         var pc = p.target && p.target.closest ? p.target.closest('[data-piece]') : null;
-        if (pc) selectPiece(pc.getAttribute('data-piece')); else if (!(p.target && p.target.closest && (p.target.closest('.pin') || p.target.closest('#cat')))) { st.sel = null; showInfo(); drawItems('lo'); drawItems('up'); drawPins(); }
+        if (pc) selectPiece(pc.getAttribute('data-piece')); else if (!(p.target && p.target.closest && (p.target.closest('.pin') || p.target.closest('#cat')))) { st.sel = null; if (st.lb) { st.lb = null; lbRender(); } showInfo(); drawItems('lo'); drawItems('up'); drawPins(); }
       }
     }
   }

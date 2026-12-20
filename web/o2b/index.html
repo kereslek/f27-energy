@@ -913,6 +913,18 @@ ul.tips{gap:5px}
 #cmp[hidden]{display:none}
 #cmp svg{display:block;overflow:visible}
 #cmp .slab-t{font-size:12px}
+/* lámpa-buborék a térképen */
+#lampb{position:absolute;z-index:11;min-width:210px;max-width:280px;padding:9px 10px 10px;border-radius:16px;background:#fffdf7;border:3px solid #1e2a44;box-shadow:0 5px 0 #1e2a44;font-family:"Nunito",sans-serif;color:#1e2a44}
+#lampb[hidden]{display:none}
+#lampb .x{position:absolute;right:6px;top:6px;width:26px;height:26px;border-radius:50%;border:2px solid #1e2a44;background:#fff;font:900 12px "Nunito",sans-serif;cursor:pointer;color:#1e2a44}
+#lampb .lbh{display:flex;align-items:center;gap:8px;padding-right:28px;margin-bottom:8px}
+#lampb .ic{width:32px;height:32px;border-radius:50%;border:2.5px solid #1e2a44;background:#eceef1;display:grid;place-items:center;flex:none}
+#lampb .ic.on{background:#ffd23f}
+#lampb .ic svg{width:18px;height:18px}
+#lampb b{display:block;font:900 14px "Nunito",sans-serif}
+#lampb small{display:block;font:800 11px "Nunito",sans-serif;color:#6b7280}
+#lampb .lbr{display:flex;gap:6px}
+#lampb .lbr .btn{flex:1;min-height:34px}
 </style>
 </head>
 <body>
@@ -983,6 +995,7 @@ ul.tips{gap:5px}
     <div id="ovbody"></div>
   </aside>
 
+  <div id="lampb" role="dialog" aria-label="Lámpa kapcsolása" hidden></div>
   <div id="cmp" hidden title="Iránytű: a sárga ív a nap mai útja"></div>
   <section id="band" aria-label="Ma eddig, ritmus, robotok"></section>
   <div id="undo" role="status" hidden><span></span><button type="button" class="btn sm y" id="b-undoact">Visszavonás</button><i aria-hidden="true"></i></div>
