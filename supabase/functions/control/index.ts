@@ -3,6 +3,8 @@
 // Hívások (POST, JSON):
 //   { action: "switch", pink: "C3", on: true, confirm?: true }   a belépett felhasználó (Authorization: Bearer <JWT>)
 //   { action: "scene", items: [["C3", true], ["C2", false]] }     egymás után, 3 mp-enként
+//   { action: "scene", items: [...], gap: 2, confirm: true }      Lefekvés, Ébredés, Elmegyek: lámpáról lámpára 2 mp-enként
+//        (a bojler előtt és után 3 mp marad); a confirm a bojlerre vonatkozik (a dashboard előbb megkérdezi)
 //   { action: "tick" }                                            percenként a Supabase ütemezője (x-cron-key fejléc)
 //
 // Kapcsolási szabály (CLAUDE.md 9. fejezet): egyszerre egy parancs, két kapcsolás között legalább 3 mp:
@@ -22,7 +24,7 @@ const CONFIRM: string[] = JSON.parse(Deno.env.get("CONTROL_CONFIRM") || "[]");
 const LAT = Number(Deno.env.get("SITE_LAT") || "47.48"), LON = Number(Deno.env.get("SITE_LON") || "19.04");
 const TZ = "Europe/Budapest";
 const NTFY_TOPIC = (Deno.env.get("NTFY_TOPIC") ?? "").trim(), NTFY_URL = (Deno.env.get("NTFY_URL") || "https://ntfy.sh").trim().replace(/\/$/, "");
-import { morningWeekend, nightOf, offPlan, shouldSleep, shouldWake, type NightCfg } from "./night.ts";
+import { morningWeekend, nightOf, offPlan, sceneGap, shouldSleep, shouldWake, type NightCfg } from "./night.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -85,7 +87,7 @@ async function ensureToken() {
 }
 
 // ---- egy kapcsolás ---------------------------------------------------------------------------------
-async function doSwitch(pink: string, on: boolean, source: string, userId: string | null, confirm = false) {
+async function doSwitch(pink: string, on: boolean, source: string, userId: string | null, confirm = false, gap = 3) {
   if (!PINKS.includes(pink)) throw new Error("ez az eszköz nem kapcsolható");
   if (CONFIRM.includes(pink) && !confirm && (source === "user" || source === "scene")) throw new Error("megerősítés kell");
   const dev = (await rest("GET", `devices?select=tuya_device_id&pink=eq.${encodeURIComponent(pink)}`))?.[0];
@@ -95,7 +97,8 @@ async function doSwitch(pink: string, on: boolean, source: string, userId: strin
   const code = "switch_1" in st ? "switch_1" : "switch" in st ? "switch" : "switch_1";
   let ok = false, note = "";
   try {
-    await rest("POST", "rpc/control_slot", {});                 // 3 mp-es szünet, egyszerre egy parancs
+    // 3 mp-es szünet, egyszerre egy parancs; lámpáról lámpára 2 mp (027_control_gap.sql, sceneGap)
+    await rest("POST", "rpc/control_slot", gap < 3 ? { p_gap: gap } : {});
     await ensureToken();
     await tuya("POST", `/v1.0/devices/${dev.tuya_device_id}/commands`, { commands: [{ code, value: on }] });
     ok = true;
@@ -224,8 +227,11 @@ Deno.serve(async (req) => {
     }
     if (b.action === "scene" && Array.isArray(b.items)) {
       const res: unknown[] = [];
+      let prev: string | null = null;
       for (const [pink, on] of b.items.slice(0, 12)) {
-        try { await doSwitch(String(pink), !!on, "scene", who.id, false); res.push([pink, true]); } catch (e) { res.push([pink, false, String((e as Error).message)]); }
+        const p = String(pink), gap = sceneGap(prev, p, b.gap, CONFIRM);
+        try { await doSwitch(p, !!on, "scene", who.id, b.confirm === true, gap); res.push([pink, true]); } catch (e) { res.push([pink, false, String((e as Error).message)]); }
+        prev = p;
       }
       return json({ ok: true, results: res });
     }

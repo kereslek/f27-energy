@@ -1437,7 +1437,7 @@
   }
   function render() {
     $('demo').hidden = st.live; $('livepill').hidden = !st.live;
-    chips(); list(); pamutka(); overview(); band(); updateHeat(); drawPins(); showInfo(); toolbar(); offBtn(); floorBar(); if (typeof tabRender === 'function') tabRender(); povSync(); rlSync();
+    chips(); list(); pamutka(); overview(); band(); updateHeat(); drawPins(); showInfo(); toolbar(); offBtn(); floorBar(); if (typeof tabRender === 'function') tabRender(); povSync(); rlSync(); rtTop();
   }
 
 
@@ -1912,6 +1912,224 @@
       render(); drawOverlay();
     });
   }
+  // ---- Napirend: Lefekvés, Ébredés, Elmegyek (2026.12.20, a tulaj kérése) -------------------------------------------
+  // Mindhárom egy kérdező kártyát nyit (✕, Esc, a háttérre koppintás bezárja), ott látszik, mi fog történni, és ott
+  // lehet módosítani. A lámpák egymáshoz közeli sorrendben, 2 mp-enként kapcsolnak: az Ébredés a háló felől halad
+  // kifelé, a Lefekvés ennek a fordítottja (a lépcső fénye alszik ki utoljára). A bojler előtt és után 3 mp marad
+  // (control/index.ts, sceneGap; 027_control_gap.sql). A bojler csak itt, a kártyán megerősítve kapcsol.
+  //   Lefekvés: az égő lámpák KI, a bojler KI, és reggel a tanult kelés előtt 1 órával vissza BE (egyszeri időzítő).
+  //   Ébredés: a tegnap este lekapcsolt lámpák BE (vagy az alap lámpák), a bojler BE; a függő reggeli időzítő törlődik.
+  //   Elmegyek: az égő lámpák KI; a bojler KI, és 2 órával a hazaérkezés előtt vissza BE; a két robot külön kérdés.
+  var HALO_XY = [2.2, 12.8], WAKE_DEFAULT = ['C2', 'C3', 'C4', 'C5'], RT_BOILER = 'C1', RT_RET_LEAD_H = 2;
+  var RT = {
+    lefekves: { n: 'Lefekvés', icon: 'moon', go: 'Jó éjt!', lead: 'A lámpák egymás után alszanak ki, 2 másodpercenként, a lépcső fénye utoljára.' },
+    ebredes: { n: 'Ébredés', icon: 'sun', go: 'Jó reggelt!', lead: 'A lámpák egymás után gyulladnak fel, 2 másodpercenként, a háló felől kifelé, és a bojler is bekapcsol.' },
+    elmegyek: { n: 'Elmegyek', icon: 'door', go: 'Indulás', lead: 'Lekapcsolja, ami ég, a bojlert a hazaérkezéshez igazítja, és ha kéred, takarítanak a robotok.' }
+  };
+  function lampXY(p) { var q = S.PINS && S.PINS[p]; return q ? [q[1], q[2]] : HALO_XY; }
+  function wakeOrder(ps) {                         // legközelebbi szomszéd lánc a háló felől
+    var left = ps.slice(), out = [], at = HALO_XY;
+    while (left.length) {
+      var bi = 0, bd = Infinity;
+      left.forEach(function (p, i) { var q = lampXY(p), d = Math.hypot(q[0] - at[0], q[1] - at[1]); if (d < bd) { bd = d; bi = i; } });
+      at = lampXY(left[bi]); out.push(left.splice(bi, 1)[0]);
+    }
+    return out;
+  }
+  function sleepOrder(ps) { return wakeOrder(ps).reverse(); }
+  function rtLamps() { return LIGHT_PINKS.filter(function (p) { return plugOnline(p) || !st.user; }); }
+  function morningOnAt(now) {                      // a bojler reggeli visszakapcsolása: a tanult kelés előtt 1 órával
+    var N = st.night || {}, c = N.cfg || { boiler_on_min: 330 }, d = new Date(now);
+    if (d.getHours() >= 4) d.setDate(d.getDate() + 1);
+    var we = d.getDay() === 0 || d.getDay() === 6, lo = learnedOn(N.nights || [], we, c.boiler_on_min || 330);
+    d.setHours(0, lo.min, 0, 0);
+    return { at: d, learned: lo.n >= 4 };
+  }
+  function rtPendingBoilerTimers() { return st.ctl.timers.filter(function (t) { return t.pink === RT_BOILER && t.action === 'on' && /^(Lefekvés|Elmegyek)/.test(t.label || ''); }); }
+  st.rt = null;
+  function rtOpen(id) {
+    if (!canCtl()) { toast(roClause(), ''); return; }
+    var now = new Date(), r = { id: id, lamps: {}, boiler: true, ret: 'none', retAt: null, rob: { R1: false, R2: false }, busy: false };
+    if (id === 'ebredes') {
+      rtLamps().forEach(function (p) { r.lamps[p] = WAKE_DEFAULT.indexOf(p) >= 0; });
+      r.boiler = true;
+      rtWakeGuess(r);
+    } else {
+      LIGHT_PINKS.forEach(function (p) { if (plugOn(p)) r.lamps[p] = true; });
+      r.boiler = plugOn(RT_BOILER) || !st.user;
+      if (id === 'lefekves') { var m = morningOnAt(now); r.morning = m; if (m.at - now < 3600e3) r.boiler = false; }
+    }
+    st.rt = r; rtRender();
+    setTimeout(function () { var b = document.querySelector('#rtbox [data-rt="go"]'); if (b) b.focus(); }, 30);
+  }
+  // Ébredéskor alapból azok a lámpák gyulladnak fel, amelyeket az elmúlt 16 órában a Lefekvés, egy jelenet vagy az
+  // éjszakai mód kapcsolt le; ha ilyen nincs, az alap lámpák (dupla lámpa, TV led, lépcső, tükör; a díszek nem).
+  function rtWakeGuess(r) {
+    if (!sb || !st.user) return;
+    sb.from('control_log').select('pink,action,source,ok,ts').gte('ts', new Date(Date.now() - 16 * 3600e3).toISOString()).in('source', ['scene', 'night']).order('ts', { ascending: true }).then(function (x) {
+      if (x.error || !x.data || st.rt !== r || r.touched) return;
+      var last = {}; x.data.forEach(function (e) { if (e.ok && isLamp(e.pink)) last[e.pink] = e.action; });
+      var offs = Object.keys(last).filter(function (p) { return last[p] === 'off' && r.lamps.hasOwnProperty(p); });
+      if (!offs.length) return;
+      Object.keys(r.lamps).forEach(function (p) { r.lamps[p] = offs.indexOf(p) >= 0; });
+      r.fromLog = true; rtRender();
+    });
+  }
+  function rtClose() { st.rt = null; $('rtd').hidden = true; }
+  function rtRetAt(r, now) {
+    if (r.ret === 'none') return null;
+    if (r.ret === 'custom') return r.retAt;
+    var m = /^(\d+)(\+?)$/.exec(r.ret), d = new Date(now); if (!m) return null;
+    d.setHours(Math.floor(+m[1] / 100), +m[1] % 100, 0, 0); if (m[2] || d <= now) d.setDate(d.getDate() + 1);
+    return d;
+  }
+  function rtPlan(r) {
+    var now = new Date(), want = r.id === 'ebredes', ps = Object.keys(r.lamps).filter(function (p) { return r.lamps[p] && plugOn(p) !== want; });
+    var plan = { lamps: want ? wakeOrder(ps) : sleepOrder(ps), on: want, boiler: null, timer: null, robots: [] };
+    if (r.id === 'ebredes') { if (!plugOn(RT_BOILER) || !st.user) plan.boiler = true; }
+    else if (r.id === 'lefekves') { if (r.boiler && r.morning && r.morning.at - now >= 3600e3) { if (plugOn(RT_BOILER) || !st.user) plan.boiler = false; plan.timer = { at: r.morning.at, label: 'Lefekvés: reggel BE' }; } }
+    else {
+      var ra = rtRetAt(r, now);
+      if (ra) { var due = new Date(ra.getTime() - RT_RET_LEAD_H * 3600e3); if (due - now >= 15 * 60e3) { if (plugOn(RT_BOILER) || !st.user) plan.boiler = false; plan.timer = { at: due, label: 'Elmegyek: hazaérkezés előtt BE' }; } else plan.shortAway = true; }
+      plan.robots = ['R1', 'R2'].filter(function (p) { return r.rob[p] && !rtRobWhy(p); });
+    }
+    return plan;
+  }
+  function rtRobWhy(p) {                            // miért nem indítható most a robot (vagy null)
+    var x = st.latest[p];
+    if (!st.user) return null;
+    if (!x || x.online === false) return 'offline';
+    if (!robHas(p)) return 'nincs belépve';
+    if (robErrOf(p)) return 'hibát jelez';
+    if (robOn(p)) return 'már takarít';
+    var c = st.rob.cmd[p]; if (c && (c.status === 'queued' || c.status === 'running')) return 'parancs folyamatban';
+    return null;
+  }
+  function rtRender() {
+    var r = st.rt, box = $('rtbox'); if (!r) { $('rtd').hidden = true; return; }
+    var D = RT[r.id], plan = rtPlan(r), h = '';
+    h += '<h3 id="rtdh"><svg aria-hidden="true"><use href="#pi-' + D.icon + '"/></svg>' + esc(D.n) + '<button type="button" class="btn ib sm x" data-rt="x" aria-label="Bezárás: ' + esc(D.n) + '">✕</button></h3><p class="lead">' + esc(D.lead) + '</p>';
+    // lámpák
+    var cand = Object.keys(r.lamps), ord = r.id === 'ebredes' ? wakeOrder(cand) : sleepOrder(cand);
+    h += '<div class="rtsec"><b>Lámpák · ' + (r.id === 'ebredes' ? 'BE' : 'KI') + ', 2 mp-enként</b>';
+    if (!ord.length) h += '<div class="rtnote">' + (r.id === 'ebredes' ? 'Nincs elérhető lámpa.' : 'Most egy lámpa sem ég.') + '</div>';
+    else {
+      var n = 0;
+      h += '<div class="rtl">' + ord.map(function (p) {
+        var done = plugOn(p) === (r.id === 'ebredes'), k = r.lamps[p] && !done ? ++n : 0;
+        return '<label class="' + (done ? 'off' : '') + '"><input type="checkbox" data-rt="lamp" data-p="' + p + '"' + (r.lamps[p] ? ' checked' : '') + (done ? ' disabled' : '') + '>' + (k ? '<i>' + k + '.</i>' : '') + '<span>' + esc(shortName(p)) + (done ? ' (már ' + (r.id === 'ebredes' ? 'ég' : 'KI') + ')' : '') + '</span></label>';
+      }).join('') + '</div>';
+      if (r.id === 'ebredes') h += '<div class="rtnote">' + (r.fromLog ? 'Bejelölve, amit tegnap este lekapcsoltál.' : 'Alapból a mindennapi lámpák; a díszeket külön jelöld be.') + '</div>';
+    }
+    h += '</div>';
+    // bojler
+    var bOn = plugOn(RT_BOILER);
+    h += '<div class="rtsec"><b>Bojler</b>';
+    if (r.id === 'ebredes') h += '<div class="rtnote">' + (bOn && st.user ? 'A bojler már BE ✓' : '<b>BE</b>, hogy legyen meleg víz.') + (rtPendingBoilerTimers().length ? ' A függő reggeli időzítő törlődik (már nem kell).' : '') + '</div>';
+    else if (r.id === 'lefekves') {
+      var m = r.morning, soon = m && m.at - new Date() < 3600e3;
+      h += soon ? '<div class="rtnote">Hamarosan reggel van: a bojlerhez nem nyúlok.</div>' :
+        '<label class="rtopt' + (r.boiler ? ' on' : '') + '"><input type="checkbox" data-rt="boiler"' + (r.boiler ? ' checked' : '') + '><span>' + (bOn || !st.user ? 'KI éjszakára' : 'Már KI') + ', reggel <b>' + hm(m.at.getHours() * 60 + m.at.getMinutes()) + '</b>-kor BE</span></label>' +
+        '<div class="rtnote">' + (m.learned ? 'A megtanult kelés előtt 1 órával.' : 'Alapidő; a mozgásból tanulja a kelést.') + '</div>';
+    } else {
+      var opts = [['none', 'Nem tudom'], ['1600', 'ma 16:00'], ['1800', 'ma 18:00'], ['2000', 'ma 20:00'], ['1700+', 'holnap 17:00'], ['custom', 'Időpont…']];
+      h += '<div class="rtnote" style="margin:0 0 5px">Mikor jöttök haza?</div><div class="rtret" role="group" aria-label="Hazaérkezés">' + opts.map(function (o) { return '<button type="button" class="rtopt' + (r.ret === o[0] ? ' on' : '') + '" data-rt="ret" data-v="' + o[0] + '" aria-pressed="' + (r.ret === o[0]) + '">' + o[1] + '</button>'; }).join('') +
+        (r.ret === 'custom' ? '<input type="datetime-local" data-rt="retAt" aria-label="Hazaérkezés időpontja" value="' + (r.retAt ? toLocalInput(r.retAt) : '') + '">' : '') + '</div>';
+      h += '<div class="rtnote">' + (plan.timer ? 'Bojler ' + (bOn || !st.user ? 'KI most, ' : 'marad KI, ') + 'és <b>' + whenText(plan.timer.at) + '</b>-kor BE (2 órával a hazaérkezés előtt).' : plan.shortAway ? 'Rövid távollét: a bojler marad, ahogy van.' : r.ret === 'none' ? 'Hazaérkezés nélkül a bojler marad, ahogy van.' : 'Add meg az időpontot.') + '</div>';
+    }
+    h += '</div>';
+    // robotok (csak Elmegyek): mindkettő külön kérdés
+    if (r.id === 'elmegyek') {
+      h += '<div class="rtsec"><b>Takarítsanak a robotok, amíg nem vagytok itthon?</b><div class="rtrob">' + [['R2', 'Fent'], ['R1', 'Lent']].map(function (x) {
+        var p = x[0], why = rtRobWhy(p), s = (st.latest[p] && st.latest[p].status) || {}, on = r.rob[p] && !why;
+        return '<div class="rtr' + (why ? ' dis' : '') + '"><b>' + x[1] + ' · ' + esc(robName(p)) + '</b><small>' + (why ? 'Most nem indítható: ' + why : robState(p).toLowerCase() + (typeof s.battery === 'number' ? ' · akku ' + s.battery + '%' : '')) + '</small>' +
+          '<div class="tg" role="group" aria-label="' + esc(x[1]) + ' robot"><button type="button" data-rt="rob" data-p="' + p + '" data-v="1" aria-pressed="' + on + '"' + (why ? ' disabled' : '') + '>Mehet</button><button type="button" data-rt="rob" data-p="' + p + '" data-v="0" aria-pressed="' + !on + '"' + (why ? ' disabled' : '') + '>Maradjon</button></div></div>';
+      }).join('') + '</div><div class="rtnote">A robot a parancsot legfeljebb kb. 30 percen belül kapja meg (az adatgyűjtő körében).</div></div>';
+    }
+    var nothing = !plan.lamps.length && plan.boiler == null && !plan.timer && !plan.robots.length && !(r.id === 'ebredes' && rtPendingBoilerTimers().length);
+    h += '<div class="rtgo"><button type="button" class="btn sm no" data-rt="x">Mégse</button><button type="button" class="btn sm y" data-rt="go"' + (r.busy || nothing ? ' disabled' : '') + '>' + (r.busy ? 'Folyamatban…' : nothing ? 'Nincs teendő' : esc(D.go)) + '</button></div>';
+    box.innerHTML = h; $('rtd').hidden = false;
+  }
+  function toLocalInput(d) { var z = function (x) { return ('0' + x).slice(-2); }; return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + 'T' + z(d.getHours()) + ':' + z(d.getMinutes()); }
+  function rtTimerSet(t) {                         // a régi napirend-időzítő helyett az új (nincs duplikálás)
+    var old = rtPendingBoilerTimers();
+    if (!sb || !st.user) { st.ctl.timers = st.ctl.timers.filter(function (x) { return old.indexOf(x) < 0; }); if (t) st.ctl.timers.push({ id: 'demo' + Date.now(), pink: RT_BOILER, action: 'on', due_at: t.at.toISOString(), label: t.label }); ctlRender(); return Promise.resolve(true); }
+    var del = old.length ? sb.from('control_timers').delete().in('id', old.map(function (x) { return x.id; })) : Promise.resolve({});
+    return del.then(function () { return t ? sb.from('control_timers').insert({ pink: RT_BOILER, action: 'on', due_at: t.at.toISOString(), label: t.label }) : { error: null }; })
+      .then(function (x) { loadControl(); return !(x && x.error); }, function () { return false; });
+  }
+  function rtGo() {
+    var r = st.rt; if (!r || r.busy) return;
+    var plan = rtPlan(r), D = RT[r.id], items = plan.lamps.map(function (p) { return [p, plan.on]; });
+    if (plan.boiler != null) items.push([RT_BOILER, plan.boiler]);
+    r.busy = true; rtRender();
+    // a térképen egymás után, a valódi ütem szerint (az első kapcsolás előtt legfeljebb 3 mp)
+    var prev = items.map(function (x) { return [x[0], plugOn(x[0])]; }), timers = [], t = 0;
+    items.forEach(function (x, i) { t += i === 0 ? 900 : (isLamp(x[0]) && isLamp(items[i - 1][0]) ? 2000 : 3000); timers.push(setTimeout(function () { setLocal(x[0], x[1]); render(); drawOverlay(); }, t)); });
+    toast(D.n + ': ' + (items.length ? items.length + ' kapcsolás, egymás után…' : 'beállítom…'), '');
+    var done = function (res) {
+      var good = {}, bad = [];
+      (res && res.results || []).forEach(function (x) { if (x[1]) good[x[0]] = true; else bad.push(x[0]); });
+      if (res && res.demo) items.forEach(function (x) { good[x[0]] = true; });
+      timers.forEach(clearTimeout);
+      items.forEach(function (x) { if (good[x[0]]) setLocal(x[0], x[1]); else { var pv = prev.filter(function (y) { return y[0] === x[0]; })[0]; if (pv) setLocal(pv[0], pv[1]); } });
+      var boilerOk = plan.boiler == null || good[RT_BOILER];
+      var tp = (plan.timer || r.id === 'ebredes') && boilerOk ? rtTimerSet(plan.timer) : Promise.resolve(true);
+      tp.then(function (tok) {
+        plan.robots.forEach(function (p, i) { setTimeout(function () { robSend(p, 'start'); }, i * 3500); });
+        var parts = [];
+        if (plan.lamps.length) parts.push(plan.lamps.filter(function (p) { return good[p]; }).length + '/' + plan.lamps.length + ' lámpa ' + (plan.on ? 'BE' : 'KI'));
+        if (plan.boiler != null) parts.push('bojler ' + (good[RT_BOILER] ? (plan.boiler ? 'BE' : 'KI') : 'NEM sikerült'));
+        if (plan.timer && boilerOk) parts.push(tok ? 'bojler ' + whenText(plan.timer.at) + '-kor BE' : 'az időzítő nem menthető');
+        if (plan.robots.length) parts.push(plan.robots.length === 2 ? 'mindkét robot indul' : robName(plan.robots[0]) + ' indul');
+        var ok = !bad.length && tok;
+        toast(D.n + ': ' + (parts.join(', ') || 'kész') + (res && res.demo ? ' (demó)' : '') + (bad.length && res && res.error ? ' · ' + res.error : ''), ok ? 'ok' : 'err');
+        rtClose(); render(); drawOverlay(); overview(); list();
+      });
+    };
+    if (!items.length) { done({ ok: true, results: [], demo: !sb || !st.user }); return; }
+    if (!sb || !st.user) { setTimeout(function () { done({ ok: true, demo: true }); }, t + 300); return; }
+    callControl({ action: 'scene', items: items, gap: 2, confirm: plan.boiler != null }).then(function (res) {
+      if (!res || !res.ok) res = { ok: false, error: (res && res.error) || 'nem sikerült', results: items.map(function (x) { return [x[0], false]; }) };
+      done(res);
+    });
+  }
+  function rtButtonsHtml() {
+    return '<div class="rtrow" role="group" aria-label="Napirend">' + ['lefekves', 'ebredes', 'elmegyek'].map(function (id) {
+      var D = RT[id]; return '<button type="button" class="rtg r-' + id + '" data-rt="open" data-id="' + id + '"><svg aria-hidden="true"><use href="#pi-' + D.icon + '"/></svg>' + esc(D.n) + '</button>';
+    }).join('') + '</div>';
+  }
+  // a felső sávban mindig látszik a napszakhoz illő gomb: reggel (4-12) Ébredés, este (18-4) Lefekvés, napközben Elmegyek
+  function rtTopId() { var hh = new Date().getHours(); return hh >= 4 && hh < 12 ? 'ebredes' : hh >= 18 || hh < 4 ? 'lefekves' : 'elmegyek'; }
+  function rtTop() {
+    var b = $('b-rt'); if (!b) return;
+    var show = canCtl() && st.role !== 'share'; b.hidden = !show; if (!show) return;
+    var id = rtTopId(), D = RT[id];
+    b.className = 'btn rtb' + (id === 'lefekves' ? ' night' : id === 'elmegyek' ? ' away' : '');
+    b.setAttribute('data-id', id); b.setAttribute('title', D.n + ': ' + D.lead);
+    b.innerHTML = '<svg aria-hidden="true"><use href="#pi-' + D.icon + '"/></svg><span>' + D.n + '</span>';
+  }
+  on('b-rt', 'click', function () { rtOpen(this.getAttribute('data-id') || rtTopId()); });
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.id === 'rtd') { rtClose(); return; }
+    var b = e.target.closest ? e.target.closest('[data-rt]') : null; if (!b) return;
+    var k = b.getAttribute('data-rt'), r = st.rt;
+    if (k === 'open') { e.stopPropagation(); rtOpen(b.getAttribute('data-id')); return; }
+    if (!r) return;
+    e.stopPropagation();
+    if (k === 'x') rtClose();
+    else if (k === 'go') rtGo();
+    else if (k === 'ret') { r.ret = b.getAttribute('data-v'); if (r.ret === 'custom' && !r.retAt) r.retAt = new Date(Date.now() + 4 * 3600e3); rtRender(); }
+    else if (k === 'rob') { r.rob[b.getAttribute('data-p')] = b.getAttribute('data-v') === '1'; rtRender(); }
+  });
+  document.addEventListener('change', function (e) {
+    var b = e.target, r = st.rt; if (!r || !b.getAttribute) return;
+    var k = b.getAttribute('data-rt');
+    if (k === 'lamp') { r.lamps[b.getAttribute('data-p')] = b.checked; r.touched = true; rtRender(); }
+    else if (k === 'boiler') { r.boiler = b.checked; rtRender(); }
+    else if (k === 'retAt') { var d = new Date(b.value); r.retAt = isNaN(d) ? null : d; rtRender(); }
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && st.rt) { e.preventDefault(); e.stopPropagation(); rtClose(); } }, true);
   // ---- időpontok: a következő kapcsolás, emberi szöveg ----
   var WDN = ['vasárnap', 'hétfő', 'kedd', 'szerda', 'csütörtök', 'péntek', 'szombat'];
   function whenText(d) {
@@ -2430,6 +2648,7 @@
       h += '<div class="vpask wide" role="alertdialog" aria-label="Megerősítés"><p>Mind KI?<small>' + esc(on.map(shortName).join(', ')) + '. Egyenként, 3 mp-es szünettel; a bojler marad.</small></p><div class="row"><button type="button" class="btn sm no" data-vp="no">Mégse</button><button type="button" class="btn sm y" data-vp="ayes">Mind KI</button></div></div>';
     if (on.length) h += '<div class="vtiles">' + on.map(function (p) { return vpTile(p, ro); }).join('') + '</div>';
     if (!ro) {
+      h += rtButtonsHtml();
       var scn = SCENES.filter(function (sc) { return sc.id !== 'le'; });
       h += '<div class="vpscn">' + scn.map(function (sc) { return '<button type="button" class="vsc s-' + sc.id + (st.ctl.busy.scene === sc.id ? ' busy' : '') + '" data-vp="scene" data-id="' + sc.id + '" title="' + esc(sc.d) + '"><span class="ib"><svg aria-hidden="true"><use href="#pi-' + (SCN_ICON[sc.id] || 'star') + '"/></svg></span>' + esc(sc.n) + '</button>'; }).join('') + '</div>';
       var as = st.vp.ask && st.vp.ask.k === 'scene' ? SCENES.filter(function (x) { return x.id === st.vp.ask.id; })[0] : null;

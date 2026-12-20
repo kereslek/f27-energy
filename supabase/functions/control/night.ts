@@ -49,3 +49,11 @@ export function shouldWake(c: NightCfg, log: NightLog, min: number, onMin: numbe
   if (c.mode !== "eles" || !log?.boiler_off || log.on_at) return false;
   return min >= onMin && min < 720;
 }
+
+/** Mennyit várjon a jelenet ezen kapcsolás előtt (mp). Alapból 3. 2 mp csak akkor, ha a kérés 2-t kér (Lefekvés,
+ *  Ébredés, Elmegyek; a tulaj, 2026.12.20), és az előző és a mostani kapcsolás is lámpa, és nem ugyanaz az eszköz.
+ *  A bojler (és minden megerősítést kérő eszköz) előtt és után marad a 3 mp (CLAUDE.md 9. fejezet). */
+export function sceneGap(prev: string | null, cur: string, asked: unknown, confirm: string[]): number {
+  if (Number(asked) !== 2 || prev == null || prev === cur) return 3;
+  return confirm.includes(prev) || confirm.includes(cur) ? 3 : 2;
+}

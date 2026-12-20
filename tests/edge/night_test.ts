@@ -1,6 +1,6 @@
 // Az O2B éjszakai mód döntései (supabase/functions/control/night.ts).
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { morningWeekend, nightOf, offPlan, shouldSleep, shouldWake, type NightCfg } from "../../supabase/functions/control/night.ts";
+import { morningWeekend, nightOf, offPlan, sceneGap, shouldSleep, shouldWake, type NightCfg } from "../../supabase/functions/control/night.ts";
 
 const C: NightCfg = { mode: "eles", quiet_min: 70, start_min: 0, end_min: 300, boiler_on_min: 330 };
 const M = 60000, NOW = Date.parse("2026-12-20T00:30:00Z");
@@ -32,4 +32,15 @@ Deno.test("reggel a bojler vissza, csak ha mi kapcsoltuk le", () => {
   assert(!shouldWake(C, { ...log, on_at: "y" }, 331, 330));
   assert(!shouldWake(C, { ...log, boiler_off: false }, 331, 330));
   assert(!shouldWake({ ...C, mode: "szaraz" }, log, 331, 330));
+});
+
+Deno.test("jelenet-ütem: lámpáról lámpára 2 mp, a bojler körül és alapból 3 mp", () => {
+  const C = ["C1"];
+  assertEquals(sceneGap(null, "C3", 2, C), 3);          // az első kapcsolás: az előző (bármi) óta 3 mp
+  assertEquals(sceneGap("C3", "C2", 2, C), 2);
+  assertEquals(sceneGap("C3", "C2", undefined, C), 3);  // régi jelenetek: változatlanul 3 mp
+  assertEquals(sceneGap("C3", "C2", 1, C), 3);          // 2 mp-nél rövidebbet nem kérhet
+  assertEquals(sceneGap("C2", "C1", 2, C), 3);          // a bojler előtt
+  assertEquals(sceneGap("C1", "C2", 2, C), 3);          // a bojler után
+  assertEquals(sceneGap("C2", "C2", 2, C), 3);          // ugyanaz az eszköz kétszer
 });
