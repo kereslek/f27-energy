@@ -54,5 +54,5 @@ jobs:
           F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
           MOD: ${{ inputs.mod }}
         run: |
-          if [ "$MOD" = "elozmeny-potlas" ]; then python -m f27.bookings hist-backfill | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if [ "$MOD" = "elozmeny-potlas" ]; then set -o pipefail; python -m f27.bookings hist-backfill | tee -a "$GITHUB_STEP_SUMMARY"; exit $?; fi
           if [ -n "$HARMAS" ]; then python -m f27.bookings harmas $HARMAS; else python -m f27.bookings check $VARHATO; fi | tee -a "$GITHUB_STEP_SUMMARY"

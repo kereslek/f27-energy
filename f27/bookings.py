@@ -400,6 +400,8 @@ if __name__ == "__main__" and len(__import__("sys").argv) > 1 and __import__("sy
     from pathlib import Path
     from .crypto import password_from_env, read_encrypted_json
     rows = read_encrypted_json(Path("data/booking_backfill.json.enc"), password_from_env()).get("rows", [])
+    keys = sorted({k for r in rows for k in r})                 # PostgREST: minden sorban ugyanazok a kulcsok
+    rows = [{k: r.get(k) for k in keys} for r in rows]
     SupabaseRest.from_env().upsert("booking_hist", rows, on_conflict="id")
     print(f"Előzmény pótlása: {len(rows)} bejegyzés felírva.")    # publikus log: csak darabszám
     sys.exit(0)
