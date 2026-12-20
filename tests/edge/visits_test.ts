@@ -51,3 +51,33 @@ Deno.test("a takarító több részletben (mosás, szárítás): 90 percnél nag
   assertEquals(visits.length, 2);
   assertEquals(hhmm(visits[0].end_at), "10:52");
 });
+
+import { presenceSignals } from "../../supabase/functions/collect/index.ts";
+const hum = (p: string, d: string, h: number, m: number, v: number) =>
+  ({ pink: p, ts: new Date(at(d, h, m)).toISOString(), status: p === "12" ? { humidity_value: v } : { va_humidity: v } });
+
+Deno.test("teregetés 12.14: a polc és a kis szoba párája +9-10, a látogatás címkét kap, a jelenlét nem", () => {
+  const rows = [hum("12", "2026-12-14", 9, 0, 35), hum("12", "2026-12-14", 10, 0, 44), hum("1", "2026-12-14", 9, 0, 34),
+    hum("1", "2026-12-14", 11, 0, 41), { pink: "5", ts: new Date(at("2026-12-14", 9, 7)).toISOString(), status: { doorcontact_state: true } }];
+  const sig = presenceSignals(rows as any, {}, at("2026-12-14", 12, 0));
+  assert(sig.some((x) => x.kind === "teregetés"));
+  const { visits } = visitsFrom(sig, []);
+  assertEquals(visits.length, 1);
+  assert(visits[0].tags.includes("mosás, teregetés"));
+});
+
+Deno.test("a távozás ajtaja egyben a takarító: utána teregetés -> látogatás a távozástól", () => {
+  const sig = [door("2026-12-20", 9, 19), { kind: "teregetés", at: at("2026-12-20", 11, 0) }];
+  const books = [{ source: "booking", kind: "reservation", start_date: "2026-12-18", end_date: "2026-12-20" }];
+  const { visits, windows } = visitsFrom(sig, books);
+  assertEquals(hhmm(new Date(windows[0].left!).toISOString()), "09:19");
+  assertEquals(visits.length, 1);
+  assertEquals(hhmm(visits[0].start_at), "09:19");
+  assert(visits[0].tags.includes("mosás, teregetés"));
+});
+
+Deno.test("teregetés ajtójel nélkül is látogatás (az érzékelő kihagyhat)", () => {
+  const { visits } = visitsFrom([{ kind: "teregetés", at: at("2026-12-21", 10, 0) }, { kind: "teregetés", at: at("2026-12-21", 10, 30) }], []);
+  assertEquals(visits.length, 1);
+  assert(visits[0].tags.includes("ajtójel nélkül"));
+});

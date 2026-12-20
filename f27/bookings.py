@@ -409,13 +409,19 @@ if __name__ == "__main__" and len(__import__("sys").argv) > 1 and __import__("sy
     for pt in read_encrypted_json(Path("data/booking_backfill.json.enc"), password_from_env()).get("patches", []):
         for f in ("arrived", "left"):
             if pt.get(f + "_at"):
-                n += len(sb.update("booking_hist", {f + "_at": pt[f + "_at"], f + "_src": "ajto"}, source=f"eq.{pt['source']}",
-                                   end_date=f"eq.{pt['end_date']}", status="eq.aktiv", **{f + "_at": "is.null"}))
+                # force: a tulaj javítása (kézi), a becsültet is felülírja
+                flt = {} if pt.get("force") else {f + "_at": "is.null"}
+                n += len(sb.update("booking_hist", {f + "_at": pt[f + "_at"], f + "_src": "kezi" if pt.get("force") else "ajto"},
+                                   source=f"eq.{pt['source']}", end_date=f"eq.{pt['end_date']}", status="eq.aktiv", **flt))
         extra = {k: pt[k] for k in ("category", "channel", "reason", "note") if pt.get(k)}
         if extra:                                     # a tulaj válasza (pl. egy zárt időszak valójában vendég)
             n += len(sb.update("booking_hist", extra, source=f"eq.{pt['source']}", end_date=f"eq.{pt['end_date']}",
                                start_date=f"eq.{pt['start_date']}", status="eq.aktiv", category="is.null"))
-    print(f"Előzmény pótlása: {len(rows)} bejegyzés felírva, {n} érkezés/távozás pótolva.")    # publikus log: csak darabszám
+    vis = read_encrypted_json(Path("data/booking_backfill.json.enc"), password_from_env()).get("visits", [])
+    if vis:                                           # a tulaj által ismert látogatások (ki volt: kézi)
+        vk = sorted({k for v in vis for k in v})
+        sb.upsert("presence_visits", [{k: v.get(k) for k in vk} for v in vis], on_conflict="start_at")
+    print(f"Előzmény pótlása: {len(rows)} bejegyzés felírva, {n} érkezés/távozás pótolva, {len(vis)} látogatás.")    # publikus log: csak darabszám
     sys.exit(0)
 
 if __name__ == "__main__" and len(__import__("sys").argv) > 1 and __import__("sys").argv[1] == "harmas":

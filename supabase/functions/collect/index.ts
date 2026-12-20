@@ -223,8 +223,9 @@ function hdr(v: string) {
 // a hőtartó 2-3 perces ütemén túl, 10-90 percig fűt), főzés. Az utolsó jel 12 órán belül = "bent".
 export type PRow = { pink: string; ts: string; status: Record<string, any> };
 export const PRESENCE_RECENT_H = 12;
+export const LAUNDRY_RISE = 6, LAUNDRY_WIN_MIN = 180, LAUNDRY_ATTACH_H = 6;
 export function presenceFrom(rows: PRow[], meta: Record<string, any>, now: number) {
-  const sig = presenceSignals(rows, meta, now);
+  const sig = presenceSignals(rows, meta, now).filter((x) => x.kind !== "teregetés");   // a száradó ruha nem ember
   const last = sig[0];
   return { state: last && now - last.at <= PRESENCE_RECENT_H * 3600000 ? "bent" : "nincs_jel",
     last_at: last ? new Date(last.at).toISOString() : null, last_kind: last?.kind ?? null,
@@ -259,6 +260,17 @@ export function presenceSignals(rows: PRow[], meta: Record<string, any>, now: nu
     if (dur >= 10 && dur <= 90) add("melegvíz", heat[i][0]);
   }
   for (const r of by["X8"] || []) if ((wattsOf(r.status || {}, meta["X8"]) ?? 0) >= 300) add("főzés", Date.parse(r.ts));
+  // teregetés (a tulaj, 2026.12.20: a takarító a vendég távozása után mos, és a kis szobában teregel): a kis szoba (1)
+  // vagy a polc (12) párája 3 órán belül legalább 6 ponttal nő (2026.12.14: 34-35 -> 44-46 % 1-2 óra alatt).
+  for (const p of ["1", "12"]) {
+    const hs = (by[p] || []).map((r) => [Date.parse(r.ts), Number(r.status?.va_humidity ?? r.status?.humidity_value)] as [number, number])
+      .filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
+    for (let i = 1; i < hs.length; i++) {
+      let lo = Infinity;
+      for (let j = i - 1; j >= 0 && hs[i][0] - hs[j][0] <= LAUNDRY_WIN_MIN * 60000; j--) lo = Math.min(lo, hs[j][1]);
+      if (hs[i][1] - lo >= LAUNDRY_RISE) add("teregetés", hs[i][0]);
+    }
+  }
   sig.sort((a, b) => b.at - a.at);
   return sig;
 }
@@ -292,7 +304,17 @@ export function guestWindows(books: VBook[], sig: { kind: string; at: number }[]
 }
 export function visitsFrom(sig: { kind: string; at: number }[], books: VBook[]) {
   const win = guestWindows(books, sig);
-  const out = [...sig].filter((x) => !win.some((w) => x.at >= w.from && x.at <= w.to)).sort((a, b) => a.at - b.at);
+  const inGuest = (t: number) => win.some((w) => t >= w.from && t <= w.to);
+  const wash = sig.filter((x) => x.kind === "teregetés" && !inGuest(x.at)).map((x) => x.at).sort((a, b) => a - b);
+  const out = sig.filter((x) => x.kind !== "teregetés" && !inGuest(x.at)).sort((a, b) => a.at - b.at);
+  // a távozás ajtaja egyben a takarító érkezése is lehet: ha utána 6 órán belül teregetés jön, és közben nincs más
+  // jel, a látogatás a távozás ajtajától indul (2026.12.20: a vendég és a takarító egyszerre az ajtóban)
+  for (const w of win) {
+    if (w.left == null) continue;
+    const t = wash.find((x) => x > w.left! && x - w.left! <= LAUNDRY_ATTACH_H * 3600000);
+    if (t != null && !out.some((x) => x.at > w.left! && x.at < t)) out.unshift({ kind: "bejárati ajtó", at: w.left });
+  }
+  out.sort((a, b) => a.at - b.at);
   const visits: { start_at: string; end_at: string; who: string; kinds: Record<string, number>; tags: string[] }[] = [];
   let cur: { s: number; e: number; k: Record<string, number> } | null = null;
   const flush = () => {
@@ -302,6 +324,8 @@ export function visitsFrom(sig: { kind: string; at: number }[], books: VBook[]) 
     if (k["zuhany"]) tags.push("zuhany");
     if (k["melegvíz"]) tags.push("melegvíz");
     if (k["főzés"]) tags.push("főzés");
+    const end = cur.e;
+    if (wash.some((t) => t >= cur!.s && t <= end + LAUNDRY_ATTACH_H * 3600000)) tags.push("mosás, teregetés");
     const hr = Number(new Intl.DateTimeFormat("en-GB", { timeZone: BUD, hour: "2-digit", hourCycle: "h23" }).format(new Date(cur.s)));
     const onlyDoor = Object.keys(k).every((x) => x === "bejárati ajtó");
     if (onlyDoor && (hr >= 22 || hr < 6)) tags.push("éjszakai ajtójel");
@@ -314,6 +338,13 @@ export function visitsFrom(sig: { kind: string; at: number }[], books: VBook[]) 
     cur.e = x.at; cur.k[x.kind] = (cur.k[x.kind] || 0) + 1;
   }
   flush();
+  // teregetés ajtójel nélkül (az ajtóérzékelő kihagyhat): akkor is volt bent valaki, a takarító
+  for (const t of wash) {
+    const covered = visits.some((v) => t >= Date.parse(v.start_at) && t <= Date.parse(v.end_at) + LAUNDRY_ATTACH_H * 3600000);
+    if (!covered) visits.push({ start_at: new Date(t).toISOString(), end_at: new Date(t).toISOString(), who: "szemelyzet",
+      kinds: { "teregetés": 1 }, tags: ["mosás, teregetés", "ajtójel nélkül"] });
+  }
+  visits.sort((a, b) => a.start_at.localeCompare(b.start_at));
   return { visits, windows: win };
 }
 
@@ -488,7 +519,7 @@ async function run() {
     let presentRecent = false;
     let prows: PRow[] = [];
     try {
-      prows = (await rest("GET", `device_status?select=pink,ts,status&pink=in.(4,5,7,8,9,10,X7,X8)&ts=gte.${new Date(now - 24 * 3600000).toISOString()}&order=ts.asc&limit=3000`)) || [];
+      prows = (await rest("GET", `device_status?select=pink,ts,status&pink=in.(1,4,5,7,8,9,10,12,X7,X8)&ts=gte.${new Date(now - 24 * 3600000).toISOString()}&order=ts.asc&limit=5000`)) || [];
       const pr = presenceFrom(prows, meta, now);
       presentRecent = pr.state === "bent";
       await rest("POST", "presence?on_conflict=id", [{ id: 1, ...pr, updated_at: nowIso }], "resolution=merge-duplicates,return=minimal");
