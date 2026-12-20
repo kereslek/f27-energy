@@ -219,6 +219,18 @@ def mark_synced(sb, source: str, now: datetime) -> None:
         pass
 
 
+def hist(sb, src: str, rows: list[dict], gone: list[str]) -> None:
+    """Foglalás-előzmény (026, a tulaj kérése 2026.12.20): a lemondott foglalás 'lemondva' jellel megmarad, minden
+    látott esemény felíródik. A supabase/functions/collect megfelelője; régi sémán csendben kimarad."""
+    try:
+        if gone:
+            sb.rpc("booking_hist_gone", {"p_source": src, "p_ids": gone})
+        if rows:
+            sb.rpc("booking_hist_sync", {"p_rows": rows})
+    except SupabaseError:
+        pass
+
+
 def keep_start(rows: list[dict], old: list[dict], today: str) -> list[dict]:
     """A naptár gyökérjavítása (2026.12.19): a Booking-export a már eltelt éjszakákat elhagyja, ezért egy megkezdett
     foglalás érkezési napja előre csúszna ("ma érkezik", pedig bent van). Ugyanannak a foglalásnak (forrás +
@@ -301,6 +313,7 @@ def collect_bookings(sb: SupabaseRest, now: datetime | None = None, fetcher=None
                 # szolgáltató hibája, nem az összes foglalás lemondása. Nem törlünk; a következő óra újra próbálja.
                 problems.append(f"a {src} naptár üresen jött ({len(gone)} jövőbeli foglalás maradt), a következő futás újra próbálja")
                 gone = []
+            hist(sb, src, rows, gone)
             for i in range(0, len(gone), 50):
                 sb.delete("bookings", source=f"eq.{src}", id=f"in.({','.join(gone[i:i + 50])})")
         except SupabaseError as e:
@@ -379,6 +392,17 @@ def triple_check(sb: SupabaseRest, text: str, d0: date, d1: date, now: datetime 
     return {"raw_n": raw_n, "parsed_n": len(parsed), "nights": len(nights), "busy": busy, "agree": agree,
             "events": {k: overlap(v) for k, v in (("friss", parsed), ("nyers", raw), ("tárolt", stored))}}
 
+
+if __name__ == "__main__" and len(__import__("sys").argv) > 1 and __import__("sys").argv[1] == "hist-backfill":
+    # python -m f27.bookings hist-backfill: a már eltűnt régi foglalások pótlása az előzménybe (026), a titkosított
+    # data/booking_backfill.json.enc-ből (az ajtónaplóból és a munkamenet-jegyzetekből visszaépítve). Újrafuttatható.
+    import sys
+    from pathlib import Path
+    from .crypto import password_from_env, read_encrypted_json
+    rows = read_encrypted_json(Path("data/booking_backfill.json.enc"), password_from_env()).get("rows", [])
+    SupabaseRest.from_env().upsert("booking_hist", rows, on_conflict="id")
+    print(f"Előzmény pótlása: {len(rows)} bejegyzés felírva.")    # publikus log: csak darabszám
+    sys.exit(0)
 
 if __name__ == "__main__" and len(__import__("sys").argv) > 1 and __import__("sys").argv[1] == "harmas":
     # python -m f27.bookings harmas ÉÉÉÉ-HH-NN ÉÉÉÉ-HH-NN   (az első és az utolsó utáni nap)

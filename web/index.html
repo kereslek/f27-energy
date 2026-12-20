@@ -1721,6 +1721,7 @@ Elrendezés visszaállítása
 <span class="bk-sp"></span>
 <button class="btn xs cal-today" type="button" onClick="{{cal.today}}" disabled="{{cal.isCur}}" title="Vissza a mostani hónapra">Ma</button>
 <button class="btn xs cal-copy" type="button" onClick="{{cal.copy}}" title="A hónap foglalásai és üres szakaszai szövegként a vágólapra">Másolás</button>
+<sc-if value="{{cal.owner}}"><button class="btn xs cal-hist" type="button" onClick="{{cal.hist}}" title="Minden foglalás és zárás, kézi bejegyzés, látogatások, statisztika">Előzmény</button></sc-if>
 </div>
 <div class="cal-body">
 <div class="cal-grid">
@@ -1847,6 +1848,7 @@ Elrendezés visszaállítása
 <script src="js/walker.js"></script>
 <script src="js/battery.js"></script>
 <script src="js/access.js"></script>
+<script src="js/bookhist.js"></script>
 <script src="js/boiler.js"></script>
 <script src="js/g3-scene.js"></script>
 <script src="js/app.js"></script>

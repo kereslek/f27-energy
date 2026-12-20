@@ -224,6 +224,14 @@ function hdr(v: string) {
 export type PRow = { pink: string; ts: string; status: Record<string, any> };
 export const PRESENCE_RECENT_H = 12;
 export function presenceFrom(rows: PRow[], meta: Record<string, any>, now: number) {
+  const sig = presenceSignals(rows, meta, now);
+  const last = sig[0];
+  return { state: last && now - last.at <= PRESENCE_RECENT_H * 3600000 ? "bent" : "nincs_jel",
+    last_at: last ? new Date(last.at).toISOString() : null, last_kind: last?.kind ?? null,
+    signals: sig.slice(0, 12).map((x) => ({ kind: x.kind, at: new Date(x.at).toISOString() })) };
+}
+/** Az összes jel (a legfrissebb elöl): ajtó, ablak, zuhany, melegvíz, főzés. */
+export function presenceSignals(rows: PRow[], meta: Record<string, any>, now: number): { kind: string; at: number }[] {
   const by: Record<string, PRow[]> = {};
   for (const r of [...rows].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts))) (by[r.pink] ||= []).push(r);
   const sig: { kind: string; at: number }[] = [];
@@ -252,10 +260,61 @@ export function presenceFrom(rows: PRow[], meta: Record<string, any>, now: numbe
   }
   for (const r of by["X8"] || []) if ((wattsOf(r.status || {}, meta["X8"]) ?? 0) >= 300) add("főzés", Date.parse(r.ts));
   sig.sort((a, b) => b.at - a.at);
-  const last = sig[0];
-  return { state: last && now - last.at <= PRESENCE_RECENT_H * 3600000 ? "bent" : "nincs_jel",
-    last_at: last ? new Date(last.at).toISOString() : null, last_kind: last?.kind ?? null,
-    signals: sig.slice(0, 12).map((x) => ({ kind: x.kind, at: new Date(x.at).toISOString() })) };
+  return sig;
+}
+
+// ---- ki van bent? (a tulaj, 2026.12.20: „ha a naptár szerint üres a lakás, de valaki jön, az szinte mindig a
+// takarító, én vagy a karbantartó; a takarító több részletben is jöhet: mos, ruhát szárít”) ----------------------
+// A naptár dönt. Egy foglalás vendég-ablaka: az érkezés napján az első ajtónyitástól 14:30 után (ha nincs, 14:30-tól)
+// a távozás napján az első ajtónyitásig 06:00 és 12:00 között (ha nincs, 10:30-ig). Ami ezen kívül esik, az a
+// személyzet látogatása (90 percnél nagyobb szünet új látogatás). Fűtést soha nem indít, push nem megy.
+const BUD = "Europe/Budapest";
+/** Budapesti helyi idő (nap + óra:perc) -> epoch ms (a téli/nyári időt az Intl adja). */
+export function budAt(day: string, h: number, m = 0): number {
+  const guess = Date.parse(`${day}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00Z`);
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: BUD, hourCycle: "h23", year: "numeric",
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  const shown = Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`);
+  return guess - (shown - guess);
+}
+export const VISIT_GAP_MIN = 90;
+export type VBook = { source: string; kind?: string; start_date: string; end_date: string };
+export function guestWindows(books: VBook[], sig: { kind: string; at: number }[]) {
+  const doors = sig.filter((x) => x.kind === "bejárati ajtó").map((x) => x.at).sort((a, b) => a - b);
+  const addD = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+  return books.map((b) => {
+    const a0 = budAt(b.start_date, 14, 30), a1 = budAt(addD(b.start_date, 1), 12);
+    const d0 = budAt(b.end_date, 6), d1 = budAt(b.end_date, 12);
+    const arr = doors.find((t) => t >= a0 && t <= a1) ?? null;
+    const dep = doors.find((t) => t >= d0 && t <= d1) ?? null;
+    return { book: b, from: arr ?? a0, to: dep ?? budAt(b.end_date, 10, 30), arrived: arr, left: dep };
+  });
+}
+export function visitsFrom(sig: { kind: string; at: number }[], books: VBook[]) {
+  const win = guestWindows(books, sig);
+  const out = [...sig].filter((x) => !win.some((w) => x.at >= w.from && x.at <= w.to)).sort((a, b) => a.at - b.at);
+  const visits: { start_at: string; end_at: string; who: string; kinds: Record<string, number>; tags: string[] }[] = [];
+  let cur: { s: number; e: number; k: Record<string, number> } | null = null;
+  const flush = () => {
+    if (!cur) return;
+    const k = cur.k, tags: string[] = [];
+    if (k["ablaknyitás"]) tags.push("szellőztetés");
+    if (k["zuhany"]) tags.push("zuhany");
+    if (k["melegvíz"]) tags.push("melegvíz");
+    if (k["főzés"]) tags.push("főzés");
+    const hr = Number(new Intl.DateTimeFormat("en-GB", { timeZone: BUD, hour: "2-digit", hourCycle: "h23" }).format(new Date(cur.s)));
+    const onlyDoor = Object.keys(k).every((x) => x === "bejárati ajtó");
+    if (onlyDoor && (hr >= 22 || hr < 6)) tags.push("éjszakai ajtójel");
+    visits.push({ start_at: new Date(cur.s).toISOString(), end_at: new Date(cur.e).toISOString(), who: "szemelyzet", kinds: k, tags });
+    cur = null;
+  };
+  for (const x of out) {
+    if (cur && x.at - cur.e > VISIT_GAP_MIN * 60000) flush();
+    if (!cur) cur = { s: x.at, e: x.at, k: {} };
+    cur.e = x.at; cur.k[x.kind] = (cur.k[x.kind] || 0) + 1;
+  }
+  flush();
+  return { visits, windows: win };
 }
 
 // ---- őrkutya: fut-e a kályha-szabályzó (supabase/functions/stove), 2026.12.19 ---------------------------
@@ -427,13 +486,28 @@ async function run() {
     const cfg = mergeCfg(srow?.[0]?.config);
     // jelenlét (ajtó, ablak, zuhany, melegvíz, főzés az utolsó 24 órából)
     let presentRecent = false;
+    let prows: PRow[] = [];
     try {
-      const prows = (await rest("GET", `device_status?select=pink,ts,status&pink=in.(4,5,7,8,9,10,X7,X8)&ts=gte.${new Date(now - 24 * 3600000).toISOString()}&order=ts.asc&limit=3000`)) || [];
+      prows = (await rest("GET", `device_status?select=pink,ts,status&pink=in.(4,5,7,8,9,10,X7,X8)&ts=gte.${new Date(now - 24 * 3600000).toISOString()}&order=ts.asc&limit=3000`)) || [];
       const pr = presenceFrom(prows, meta, now);
       presentRecent = pr.state === "bent";
       await rest("POST", "presence?on_conflict=id", [{ id: 1, ...pr, updated_at: nowIso }], "resolution=merge-duplicates,return=minimal");
       (stats as any).presence = pr.state;
     } catch (_) { /* a tábla még nincs: csendben kimarad */ }
+    // látogatások és a valódi érkezés, távozás (026): a naptár dönt, a jel csak felír
+    try {
+      const sig = presenceSignals(prows, meta, now);
+      const books = (await rest("GET", `bookings?select=source,kind,start_date,end_date&end_date=gte.${budDate(now - 2 * 86400000)}&start_date=lte.${budDate(now + 86400000)}`)) || [];
+      const { visits, windows } = visitsFrom(sig, books);
+      if (visits.length) await rest("POST", "rpc/presence_visits_put", { p_rows: visits });
+      for (const w of windows) {
+        const src = w.book.source === "manual" ? "kezi" : w.book.source;
+        const q = `booking_hist?source=eq.${src}&end_date=eq.${w.book.end_date}&status=eq.aktiv`;
+        if (w.arrived) await rest("PATCH", `${q}&arrived_at=is.null`, { arrived_at: new Date(w.arrived).toISOString(), arrived_src: "ajto" }, "return=minimal");
+        if (w.left) await rest("PATCH", `${q}&left_at=is.null`, { left_at: new Date(w.left).toISOString(), left_src: "ajto" }, "return=minimal");
+      }
+      (stats as any).visits = visits.length;
+    } catch (_) { /* a 026 még nincs: csendben kimarad */ }
     // őrkutya: a kályha-szabályzó utolsó köre
     try {
       const mode = (await getState("stove_mode"))?.mode ?? null;
@@ -618,6 +692,9 @@ export async function syncBookings(now: number) {
     // üres (de érvényes) naptár, miközben nálunk vannak jövőbeli foglalások: szinte biztosan a szolgáltató
     // hibája, nem minden foglalás lemondása. Nem törlünk; a következő kör újra próbálja.
     if (!rows.length && gone.length) { gone = []; st.book_errors++; }
+    // előzmény (026): a lemondott foglalás ott megmarad 'lemondva' jellel; minden látott esemény felíródik
+    if (gone.length) await rest("POST", "rpc/booking_hist_gone", { p_source: src, p_ids: gone }).catch(() => null);
+    if (rows.length) await rest("POST", "rpc/booking_hist_sync", { p_rows: rows }).catch(() => null);
     for (let i = 0; i < gone.length; i += 50)
       await rest("DELETE", `bookings?source=eq.${src}&id=in.(${gone.slice(i, i + 50).join(",")})`, undefined, "return=minimal");
     if (rows.length || !gone.length) await markSynced(src, now);   // üres-gyanús válasz nem számít frissnek

@@ -100,6 +100,10 @@ class SupabaseRest:
             raise ValueError("update: legalább egy szűrő kell")
         return self._req("PATCH", table, dict(filters), patch, prefer="return=representation") or []
 
+    def rpc(self, fn: str, args: dict):
+        """Adatbázis-függvény hívása (POST /rpc/<fn>)."""
+        return self._req("POST", f"rpc/{fn}", None, args)
+
     def delete(self, table: str, **filters) -> None:
         """Sorok törlése PostgREST szűrőkkel (pl. id='in.(a,b)'). Szűrő nélkül nem fut:
         a teljes tábla véletlen törlését így nem lehet elkövetni."""

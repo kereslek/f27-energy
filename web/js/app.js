@@ -505,7 +505,7 @@
   var STAY = { checkin: '15:00', checkout: '10:00', heatStart: '12:00' };   // a hirdetés szerint a kijelentkezés 10:00 (a vendégek gyakran 11 körül mennek)
   var BK_REFRESH_MS = 30 * 60000;
   var BK_STALE_MS = 3 * 3600000;
-  var BK_SRC = { airbnb: 'Airbnb', booking: 'Booking' };
+  var BK_SRC = { airbnb: 'Airbnb', booking: 'Booking', manual: 'Közvetlen' };
   var DAY_NAME = ['vasárnap', 'hétfő', 'kedd', 'szerda', 'csütörtök', 'péntek', 'szombat'];
   var DAY_SHORT = ['V', 'H', 'K', 'Sze', 'Cs', 'P', 'Szo'];
   var MONTH_ABBR = ['jan.', 'febr.', 'márc.', 'ápr.', 'máj.', 'jún.', 'júl.', 'aug.', 'szept.', 'okt.', 'nov.', 'dec.'];
@@ -558,7 +558,7 @@
     var re = /^\d{4}-\d{2}-\d{2}$/;
     return (rows || []).filter(function (r) { return r && re.test(r.start_date) && re.test(r.end_date) && r.end_date > r.start_date; })
       .map(function (r) {
-        return { source: r.source === 'booking' ? 'booking' : 'airbnb', kind: r.kind === 'reservation' ? 'reservation' : 'blocked',
+        return { source: r.source === 'booking' || r.source === 'manual' ? r.source : 'airbnb', kind: r.kind === 'reservation' ? 'reservation' : 'blocked',
           s: r.start_date, e: r.end_date, arr: budMs(r.start_date, STAY.checkin), dep: budMs(r.end_date, STAY.checkout) };
       })
       .sort(function (a, b) { return a.s < b.s ? -1 : a.s > b.s ? 1 : a.kind === b.kind ? 0 : a.kind === 'reservation' ? -1 : 1; });
@@ -1833,6 +1833,8 @@
         prevDisabled: mi <= minM, nextDisabled: mi >= maxM, isCur: mon === curMon,
         prev: go(-1), next: go(1), today: function () { self.setState({ calMonth: curMon, calSel: null }); },
         copy: function () { self.copyText(calText(list, mon, dim, today, bk), 'Naptár másolva: beillesztheted (Ctrl+V).'); },
+        owner: st.role === 'owner' && !!this.sb && !!window.F27BookHist,
+        hist: function () { if (!window.F27BookHist || !self.sb) return; self.closeCal(); window.F27BookHist.openPanel({ sb: self.sb }); },
         close: function () { self.closeCal(); },
         toggle: function () { if (st.calOpen) self.closeCal(); else self.openCal(); },
         chipSub: !m ? 'nincs adat' : m.cur ? (m.cur.kind === 'reservation' ? 'ma vendég bent' : 'ma vendég bent (Booking)') : m.todayArr ? 'ma érkezik ' + STAY.checkin : m.next ? 'következő: ' + dayWord(m.next.s, today) + ' ' + STAY.checkin : 'nincs következő'

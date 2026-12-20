@@ -12,6 +12,11 @@ on:
         description: "Várt legkorábbi foglalható nap (ÉÉÉÉ-HH-NN), nem kötelező"
         required: false
         default: ""
+      mod:
+        description: "Mit futtasson: ellenorzes (alap) vagy elozmeny-potlas (a régi foglalások az előzménybe, 026)"
+        type: choice
+        options: [ellenorzes, elozmeny-potlas]
+        default: ellenorzes
       harmas:
         description: "Hármas ellenőrzés egy időszakra: 'ÉÉÉÉ-HH-NN ÉÉÉÉ-HH-NN' (első nap, az utolsó utáni nap); üresen a sima ellenőrzés"
         required: false
@@ -28,6 +33,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Csomagok az előzmény-pótláshoz (titkosítás)
+        if: ${{ inputs.mod == 'elozmeny-potlas' }}
+        run: pip install -r requirements.txt
       - name: Ellenőrzés
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
@@ -43,5 +51,8 @@ jobs:
           VARHATO: ${{ inputs.varhato }}
           HARMAS: ${{ inputs.harmas }}
           AIRBNB_ICAL_URL: ${{ secrets.AIRBNB_ICAL_URL }}
+          F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
+          MOD: ${{ inputs.mod }}
         run: |
+          if [ "$MOD" = "elozmeny-potlas" ]; then python -m f27.bookings hist-backfill | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
           if [ -n "$HARMAS" ]; then python -m f27.bookings harmas $HARMAS; else python -m f27.bookings check $VARHATO; fi | tee -a "$GITHUB_STEP_SUMMARY"
