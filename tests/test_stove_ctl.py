@@ -351,3 +351,14 @@ def test_lower_bound_20_with_guest():
     assert decide(ctx(now=now, checkout=co, stage=0, t2=20.4, tr2=-0.3, last_action=off))[0] == "none"
     assert decide(ctx(now=now, checkout=co, stage=0, t2=19.9, tr2=-0.3, last_action=off))[0] == "on1"
     assert decide(ctx(now=now, checkout=co, stage=1, t2=20.1, tr2=-0.1))[0] == "none"   # nem kapcsoljuk le
+
+
+def test_presence_ignored_after_checkout():
+    from f27.stove_ctl import presence_recent_of
+    now = datetime(2026, 12, 20, 11, 7, tzinfo=BUDAPEST)
+    pt = datetime(2026, 12, 20, 9, 55, tzinfo=BUDAPEST)
+    rows = [{"end_date": "2026-12-20"}, {"end_date": "2026-12-29"}]
+    assert not presence_recent_of(pt, rows, now)                        # ma 10:00-kor kijelentkeztek
+    assert presence_recent_of(pt, [{"end_date": "2026-12-18"}], now)    # régebbi kijelentkezés: számít
+    assert presence_recent_of(pt, [], now)
+    assert not presence_recent_of(now - timedelta(hours=9), [], now)    # 8 óránál régebbi jel

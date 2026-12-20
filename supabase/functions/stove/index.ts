@@ -206,6 +206,15 @@ export function peakAt(c: Ctx, k: number): number {
   return t2 + transit + keep + stored + wx + sun;
 }
 
+/** A jelenlét-jel (8 órán belüli ajtó, víz, főzés) csak akkor számít „bent van valaki”-nek, ha 24 órán belül nem volt
+ *  kijelentkezés: a távozó vendég reggeli ajtónyitása és a takarító ne tartsa „lakottnak” az üres lakást (2026.12.20). */
+export function presenceRecentOf(presT: number | null, rows: { end_date: string }[], now: number): boolean {
+  if (presT == null || now - presT > 8 * H) return false;
+  const cos = rows.map((r) => bpAt(r.end_date, CHECKOUT_H)).filter((t) => t <= now);
+  const lastCo = cos.length ? Math.max(...cos) : null;
+  return !(lastCo != null && now - lastCo < 24 * H);
+}
+
 /** A döntés (az f27/stove_ctl.py decide pontos megfelelője). */
 export function decide(c: Ctx): [string, string] {
   const now = c.now, t2 = c.t2, tr = c.tr2, t3 = c.t3;
@@ -546,7 +555,7 @@ export async function run(mode: string) {
     // jelenlét (a "collect" függvény írja): ha 8 órán belül volt jel, nem vesszük üresnek a lakást
     const pres = (await rest("GET", "presence?select=state,last_at,last_kind&id=eq.1").catch(() => []))?.[0];
     const presT = pres?.last_at ? Date.parse(pres.last_at) : null;
-    const presenceRecent = presT != null && now - presT <= 8 * H;
+    const presenceRecent = presenceRecentOf(presT, rows, now);
     entry.presence = pres ? { last_at: pres.last_at, last_kind: pres.last_kind } : null;
     // az utolsó 24 óra műveletei
     const acts: any[] = await rest("GET", `stove_log?select=t&done=eq.true&t=gte.${new Date(now - 24 * H).toISOString()}`).catch(() => []);

@@ -262,6 +262,16 @@ def peak_at(ctx: dict, k: int) -> float:
     return t2 + transit + keep + stored + wx + sun
 
 
+def presence_recent_of(pt: datetime | None, rows: list[dict], now: datetime) -> bool:
+    """A jelenlét-jel csak akkor számít, ha 24 órán belül nem volt kijelentkezés (a távozó vendég és a takarító ne
+    tartsa „lakottnak” az üres lakást; 2026.12.20). A Deno-változattal azonos."""
+    if pt is None or now - pt > timedelta(hours=8):
+        return False
+    cos = [datetime.fromisoformat(r["end_date"]).replace(hour=CHECKOUT_H, tzinfo=BUDAPEST) for r in rows if r.get("end_date")]
+    cos = [c for c in cos if c <= now]
+    return not (cos and now - max(cos) < timedelta(hours=24))
+
+
 def decide(ctx: dict) -> tuple[str, str]:
     """A döntés tiszta függvényként (tesztelhető). Visszaad: (action, reason); action:
     'none' | 'on1' | 'off' | 'pause' (éjszakai szünet, mint az off) | 'off3' | 'down' (2-3 fokozatról vissza 1-esre). ctx kulcsai: now, t2, tr2, t3, stage, s3_on, windows_open,
@@ -599,7 +609,7 @@ def main() -> int:
             pt = parse_ts(pr[0]["last_at"]) if pr and pr[0].get("last_at") else None
         except Exception:  # noqa: BLE001
             pt = None
-        presence_recent = pt is not None and now - pt <= timedelta(hours=8)
+        presence_recent = presence_recent_of(pt, rows, now)
         last = state.get("last_action")
         acts = [e for e in state["log"] if e.get("action") not in (None, "none") and e.get("done")
                 and now - datetime.fromisoformat(e["t"]) < timedelta(hours=24)]
