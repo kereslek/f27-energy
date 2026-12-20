@@ -402,8 +402,16 @@ if __name__ == "__main__" and len(__import__("sys").argv) > 1 and __import__("sy
     rows = read_encrypted_json(Path("data/booking_backfill.json.enc"), password_from_env()).get("rows", [])
     keys = sorted({k for r in rows for k in r})                 # PostgREST: minden sorban ugyanazok a kulcsok
     rows = [{k: r.get(k) for k in keys} for r in rows]
-    SupabaseRest.from_env().upsert("booking_hist", rows, on_conflict="id")
-    print(f"Előzmény pótlása: {len(rows)} bejegyzés felírva.")    # publikus log: csak darabszám
+    sb = SupabaseRest.from_env()
+    sb.upsert("booking_hist", rows, on_conflict="id")
+    # meglévő (szinkronból jött) foglalás valódi érkezése, távozása; csak ha még üres
+    n = 0
+    for pt in read_encrypted_json(Path("data/booking_backfill.json.enc"), password_from_env()).get("patches", []):
+        for f in ("arrived", "left"):
+            if pt.get(f + "_at"):
+                n += len(sb.update("booking_hist", {f + "_at": pt[f + "_at"], f + "_src": "ajto"}, source=f"eq.{pt['source']}",
+                                   end_date=f"eq.{pt['end_date']}", status="eq.aktiv", **{f + "_at": "is.null"}))
+    print(f"Előzmény pótlása: {len(rows)} bejegyzés felírva, {n} érkezés/távozás pótolva.")    # publikus log: csak darabszám
     sys.exit(0)
 
 if __name__ == "__main__" and len(__import__("sys").argv) > 1 and __import__("sys").argv[1] == "harmas":

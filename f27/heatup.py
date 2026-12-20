@@ -62,6 +62,11 @@ def export() -> int:
         books = sb.select("bookings", "source,kind,start_date,end_date,seen_at", order="start_date.asc")
     except Exception:                       # noqa: BLE001
         books = []
+    try:                                    # előzmény és látogatások (026)
+        hist = sb.select("booking_hist_v", "*", order="start_date.asc")
+        visits = sb.select("presence_visits", "*", order="start_at.asc")
+    except Exception:                       # noqa: BLE001
+        hist, visits = [], []
     # a mért körök nyers sorai (bojler, főzés): a jelenlét-jelek ellenőrzéséhez
     circ = paged(sb, "device_status", "pink,ts,status", pink="in.(X7,X8)",
                  ts=f"gte.{(datetime.now(timezone.utc) - timedelta(days=7)).isoformat()}", order="ts.asc")
@@ -69,7 +74,7 @@ def export() -> int:
     write_encrypted_json(OUT, {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                "metrics_hourly": mh, "weather_hourly": wx, "windows": win, "battery": bat,
                                "thermo": thermo, "presence": pres, "circuits": circ,
-                               "bookings": books}, pw)
+                               "bookings": books, "booking_hist": hist, "visits": visits}, pw)
     print(f"Órás sorok: {len(mh)}, időjárás-órák: {len(wx)}, ablakesemények: {len(win)}, hőmérő-sorok: {len(thermo)}")
     return 0
 
