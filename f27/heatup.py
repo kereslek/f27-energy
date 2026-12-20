@@ -46,9 +46,9 @@ def export() -> int:
            for r in ds if isinstance((r.get("status") or {}).get("doorcontact_state"), bool)]
     # nyers hőmérő-sorok (változáskor és óránként): a gázkonvektor felismeréséhez (12-es polc vs 1-es)
     raw = paged(sb, "device_status", "pink,ts,status", pink="in.(1,2,3,4,12,13)",
-                ts=f"gte.{(datetime.now(timezone.utc) - timedelta(days=7)).isoformat()}", order="ts.asc")
+                ts=f"gte.{(datetime.now(timezone.utc) - timedelta(days=30)).isoformat()}", order="ts.asc")
     thermo = [{"pink": r["pink"], "ts": r["ts"], "t": (r.get("status") or {}).get("va_temperature"),
-               "h": (r.get("status") or {}).get("va_humidity"), "upd": (r.get("status") or {}).get("_upd")}
+               "h": (r.get("status") or {}).get("va_humidity", (r.get("status") or {}).get("humidity_value")), "upd": (r.get("status") or {}).get("_upd")}
               for r in raw]
     try:                                    # elemtábla (f27/battery.py): a becslések ellenőrzéséhez
         bat = sb.select("battery_status", "*")
