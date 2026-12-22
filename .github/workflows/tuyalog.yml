@@ -16,6 +16,9 @@ on:
       stat_days:
         description: "Napi fogyasztási statisztika: hány nap visszamenőleg"
         default: "60"
+      site:
+        description: "Telephely: f27 vagy o2b"
+        default: "f27"
 
 permissions:
   contents: write
@@ -42,8 +45,9 @@ jobs:
           TUYA_ENDPOINT: ${{ secrets.TUYA_ENDPOINT }}
           TUYA_UID: ${{ secrets.TUYA_UID }}
           F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          F27_SITE_CONFIG: ${{ inputs.site == 'o2b' && 'sites/o2b/site.json' || '' }}
+          SUPABASE_URL: ${{ inputs.site == 'o2b' && (vars.O2B_SUPABASE_URL || secrets.O2B_SUPABASE_URL) || vars.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ inputs.site == 'o2b' && secrets.O2B_SUPABASE_SECRET_KEY || secrets.SUPABASE_SECRET_KEY }}
           TUYALOG_DAYS: ${{ inputs.days }}
           TUYALOG_STAT_DAYS: ${{ inputs.stat_days }}
         run: python -m f27.tuyalog
@@ -51,7 +55,7 @@ jobs:
         run: |
           git config user.name "f27-bot"
           git config user.email "f27-bot@users.noreply.github.com"
-          git add data/tuyalog.json.enc
+          git add data/*.enc data/o2b/*.enc
           if git diff --cached --quiet; then
             echo "Nincs változás."
           else
