@@ -577,6 +577,7 @@ export async function run(mode: string) {
     };
     let action: string, reason: string;
     if (mode === "be2") [action, reason] = stage < 2 ? ["on2", "a tulaj kérése: 2 fokozat"] : ["none", "már legalább 2 fokozaton"];
+    else if (mode === "le1") [action, reason] = stage >= 2 ? ["down", "a tulaj kérése: vissza 1-esre"] : ["none", "nincs 1-esnél feljebb"];
     else [action, reason] = decide(ctx);
     Object.assign(entry, {
       t2, tr2: ctx.tr2, t3: ctx.t3, t1: tval("1"), t4: tval("4"), t12: ctx.t12, t13: tval("13"), stage, s3_on: ctx.s3_on, w,
@@ -586,7 +587,7 @@ export async function run(mode: string) {
       switches: sw, windows: win, action, reason, done: false,
       t_out_mean12: tOutMean12, sun12, peak: t2 != null && stage > 0 ? Math.round(peakAt(ctx, stage) * 100) / 100 : null,
     });
-    if ((mode === "dontes" || mode === "be2") && action !== "none") {
+    if ((mode === "dontes" || mode === "be2" || mode === "le1") && action !== "none") {
       const offCodes = ["switch_3", "switch_2", "switch_1"].filter((c) => sw[c] === true).map((c) => [c, false]);
       const codes: [string, boolean][] = ({
         on1: [["switch_1", true]], off3: [["switch_3", false]], off: offCodes, pause: offCodes,
@@ -645,6 +646,7 @@ const handler = async (req: Request) => {
     if (mode === "ki") return json({ ok: true, mode, skipped: true });
     if (body.mode === "szaraz") mode = "szaraz";
     if (body.mode === "be2" && body.confirm === "IGEN") mode = "be2";
+    if (body.mode === "le1" && body.confirm === "IGEN") mode = "le1";
     const e = await run(mode);
     // csak a döntés szava és darabszámok (a válasz a workflow publikus logjába kerülhet)
     return json({ ok: !e.error, mode, action: e.action, done: !!e.done, error: e.error ? String(e.msg || "").slice(0, 40) : undefined });
