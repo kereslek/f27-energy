@@ -464,7 +464,7 @@ export async function run(mode: string) {
   const now = Date.now();
   const iso = (ms: number | null | undefined) => (ms == null ? null : new Date(ms).toISOString());
   const state: State = (await getState("stove")) || {};
-  state.guests ||= {}; state.stays ||= {};
+  state.guests ||= {}; state.stays ||= {}; state.ignore ||= {};
   const entry: Record<string, any> = { t: new Date(now).toISOString(), mode, src: "edge" };
   try {
     const devs: any[] = await rest("GET", "devices?select=pink,tuya_device_id,meta");
@@ -523,6 +523,15 @@ export async function run(mode: string) {
     rows = keepStarted(rows, known, today);
     const cut = bpDate(now - 14 * 24 * H);
     for (const k of Object.keys(known)) if (k.slice(k.lastIndexOf(":") + 1) < cut) delete known[k];
+    // a tulaj szerint nem valódi vendég (pl. lemondás után beragadt naptár): "ures" mód jelöli meg a mostanit
+    const ign: Record<string, string> = state.ignore;
+    if (mode === "ures") {
+      const cur = stayInfo(rows, now).guest_key;
+      if (cur) ign[cur] = new Date(now).toISOString();
+      entry.ignored = cur || null;
+    }
+    for (const k of Object.keys(ign)) if (k.slice(k.lastIndexOf(":") + 1) < cut) delete ign[k];
+    rows = rows.filter((r) => !ign[`${r.source}:${r.start_date}:${r.end_date}`]);
     const stay = stayInfo(rows, now);
     const sync: any[] = await rest("GET", "calendar_sync?select=source,synced_at").catch(() => []);
     const got: Record<string, number> = {};
@@ -587,7 +596,7 @@ export async function run(mode: string) {
       switches: sw, windows: win, action, reason, done: false,
       t_out_mean12: tOutMean12, sun12, peak: t2 != null && stage > 0 ? Math.round(peakAt(ctx, stage) * 100) / 100 : null,
     });
-    if ((mode === "dontes" || mode === "be2" || mode === "le1") && action !== "none") {
+    if ((mode === "dontes" || mode === "be2" || mode === "le1" || mode === "ures") && action !== "none") {
       const offCodes = ["switch_3", "switch_2", "switch_1"].filter((c) => sw[c] === true).map((c) => [c, false]);
       const codes: [string, boolean][] = ({
         on1: [["switch_1", true]], off3: [["switch_3", false]], off: offCodes, pause: offCodes,
@@ -647,6 +656,7 @@ const handler = async (req: Request) => {
     if (body.mode === "szaraz") mode = "szaraz";
     if (body.mode === "be2" && body.confirm === "IGEN") mode = "be2";
     if (body.mode === "le1" && body.confirm === "IGEN") mode = "le1";
+    if (body.mode === "ures" && body.confirm === "IGEN") mode = "ures";
     const e = await run(mode);
     // csak a döntés szava és darabszámok (a válasz a workflow publikus logjába kerülhet)
     return json({ ok: !e.error, mode, action: e.action, done: !!e.done, error: e.error ? String(e.msg || "").slice(0, 40) : undefined });
