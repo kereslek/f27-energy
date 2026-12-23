@@ -71,6 +71,9 @@ def booking_view(sb, now: datetime) -> dict:
     today = now.astimezone(BUDAPEST).date()
     rows = sb.select("bookings", "source,kind,start_date,end_date",
                      end_date=f"gte.{(today - timedelta(days=1)).isoformat()}", order="start_date.asc", limit="200")
+    # a tulaj szerint nem valódi vendég (a kályha-szabályzó "ures" jelölése, edge_state "stove".ignore)
+    ign = ignored_stays(sb)
+    rows = [r for r in rows if f"{r['source']}:{r['start_date']}:{r['end_date']}" not in ign]
     horizon = (today + timedelta(days=10)).isoformat()
     arr = None                     # óra a következő érkezésig (érkezés 15:00 budapesti idő)
     for r in rows:
@@ -88,6 +91,15 @@ def booking_view(sb, now: datetime) -> dict:
                                     for r in rows if r["start_date"] == today.isoformat()), None),
             "next10": [{k: r[k] for k in ("source", "kind", "start_date", "end_date")}
                        for r in rows if r["start_date"] <= horizon]}
+
+
+def ignored_stays(sb) -> set[str]:
+    """A tulaj által nem valódi vendégnek jelölt foglalások kulcsai (forrás:érkezés:távozás)."""
+    try:
+        rows = sb.select("edge_state", "value", key="eq.stove")
+    except Exception:  # noqa: BLE001 - hiányzó tábla vagy hálózati hiba: nincs jelölés
+        return set()
+    return set(((rows[0].get("value") or {}).get("ignore") or {}).keys()) if rows else set()
 
 
 def edge_stove_live(sb) -> bool:
