@@ -109,8 +109,8 @@
   var CSS = '' +
     '.bl-ov{position:fixed;inset:0;z-index:8500;display:flex;align-items:center;justify-content:center;padding:14px;background:rgba(20,28,48,.5)}' +
     '.bl-card{position:relative;width:100%;max-width:520px;max-height:calc(100% - 20px);overflow:auto;background:#fff;border:3px solid #1e2a44;border-radius:20px;box-shadow:0 6px 0 #1e2a44;font:700 14px/1.4 Nunito,system-ui,sans-serif;color:#1e2a44}' +
-    '.bl-x{position:absolute;top:10px;right:10px;width:36px;height:36px;border-radius:50%;border:2.5px solid #1e2a44;background:#fff;font:900 17px Nunito,sans-serif;cursor:pointer;z-index:1}' +
-    '.bl-hd{display:flex;align-items:center;gap:12px;padding:14px 56px 12px 14px;background:linear-gradient(90deg,#fff1c9,#ffe2a8);border-bottom:3px solid #1e2a44}' +
+    '.bl-x{position:sticky;float:right;top:10px;margin:10px 10px -54px 8px;width:44px;height:44px;padding:0;border-radius:50%;border:2.5px solid #1e2a44;background:#fff;color:#1e2a44;font:900 17px Nunito,sans-serif;cursor:pointer;z-index:5}' +
+    '.bl-hd{display:flex;align-items:center;gap:12px;padding:14px 64px 12px 14px;background:linear-gradient(90deg,#fff1c9,#ffe2a8);border-bottom:3px solid #1e2a44}' +
     '.bl-zap{flex:none;width:44px;height:44px;border-radius:50%;background:#ffd23f;border:3px solid #1e2a44;display:grid;place-items:center}.bl-zap.on{animation:blzap .9s ease-in-out infinite}.bl-zap.off{background:#e4e6ea}' +
     '@keyframes blzap{0%,100%{transform:scale(1)}40%{transform:scale(1.12) rotate(-6deg)}}' +
     '.bl-n{font:400 18px "Quest Display","Lilita One","Baloo 2",sans-serif}.bl-s{font-weight:900;font-size:12.5px;color:#9a3412}' +

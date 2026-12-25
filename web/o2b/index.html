@@ -21,6 +21,7 @@
 @font-face{font-family:"Literata";src:url("../fonts/Literata-latin.woff2") format("woff2");font-weight:500 700;font-style:normal;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Schibsted Grotesk";src:url("../fonts/SchibstedGrotesk-latin-ext.woff2") format("woff2");font-weight:400 900;font-style:normal;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:"Schibsted Grotesk";src:url("../fonts/SchibstedGrotesk-latin.woff2") format("woff2");font-weight:400 900;font-style:normal;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
 </style>
 <style>
 
@@ -1012,7 +1013,6 @@ details.vall>summary{min-height:26px;font:600 13px var(--sans)!important;color:v
 #info{overflow-y:auto;overscroll-behavior:contain}
 .sheet{display:flex;flex-direction:column}.sheet h2{display:flex;align-items:center;margin:0 0 14px;font:600 25px var(--serif);letter-spacing:-.015em}
 .sheet h2 .x,.lchead .x{margin-left:auto}
-.btn.x,#info .ix,#b-rmx{border-radius:50%!important;width:38px!important;min-height:38px!important;background:#f3efe5!important;box-shadow:none!important}
 .ddi{border:0!important;background-clip:padding-box}.ddbig{background:#f3efe5}.ddtabs{border-color:var(--line)!important}
 .ctl{background:#f7f3ea;border:0;border-radius:18px;padding:13px}
 #robomode{position:absolute;z-index:12;display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:32px;background:#fffdf9;box-shadow:var(--pop);animation:rmIn .55s ease .2s both}
@@ -1095,7 +1095,6 @@ body:not(.wide) #app{overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrollin
   #tabbar svg{width:21px;height:21px;stroke-width:1.9}#tabbar button[aria-current="page"]{background:#1d1b16;color:#fffdf9}#tabbar button:focus-visible{outline:3px solid var(--cob)}
   .tabfade{position:fixed;left:0;right:0;bottom:0;height:calc(96px + env(safe-area-inset-bottom,0px));z-index:23;pointer-events:none;background:linear-gradient(rgba(238,233,222,0),rgba(238,233,222,.92) 62%)}
   .sheet,#logincard,#info{position:fixed;left:8px;right:8px;top:auto;bottom:calc(88px + env(safe-area-inset-bottom,0px));width:auto;max-width:560px;margin:0 auto;max-height:calc(100% - 104px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));padding:18px 16px;z-index:25}
-  .sheet .btn.x,#info .ix,.lchead .x,#b-rmx{width:44px!important;min-height:44px!important}
   .sheet{animation:up .22s ease-out}#info:not([hidden]){animation:up .22s ease-out}@keyframes up{from{transform:translateY(22px);opacity:0}}
   #robomode{position:fixed;left:8px;right:8px;top:calc(8px + env(safe-area-inset-top,0px));bottom:calc(88px + env(safe-area-inset-bottom,0px));padding:16px;border-radius:28px;z-index:25}
   #toast,#undo{position:fixed;bottom:calc(98px + env(safe-area-inset-bottom,0px));z-index:46}#undo{max-width:calc(100% - 24px)}#undo span{overflow:hidden;text-overflow:ellipsis}
@@ -1114,6 +1113,21 @@ body.wide #app:has(#devsheet:not([hidden])) #routine{visibility:hidden}
 .f27a-card h3{font:600 18px/1.3 var(--serif)!important}
 @media (max-width:374px){.wkh .lb{display:none}#ring .leg{font-size:12px}#hdate{display:none}#c-in .ck,#c-out .ck{display:none}.rtg svg{display:none}#floorbar{gap:5px}#floorbar .fseg button{padding:0 11px}.onum .num{font-size:36px!important}.onum .lb b{font-size:13.5px}.two .card{padding:13px 12px!important}.ip-char{width:50px;height:50px}.ip-char svg{width:42px;height:42px}#pmlead{font-size:17.5px}}
 @media (prefers-reduced-motion:reduce){.glows ellipse,.sheet,#info,.lt.busy .tg{animation:none!important}.btn,.rtg,.tg i{transition:none}}
+/* ---- Bezárás: egyetlen, mindenhol egyforma ✕. Sötét korong, rajzolt kereszt (nem betűjel: minden telefonon ugyanaz),
+   a görgethető lapokon is mindig a sarokban marad. Őrzi: tools/o2b_close.js ---- */
+.btn.x,#info .ix,#b-rmx,#lampb .x,.f27a-ov .f27a-x,.bl-ov .bl-x,#newver .x,#b-povx{box-sizing:border-box!important;width:38px!important;height:38px!important;min-width:0!important;min-height:0!important;flex:none!important;padding:0!important;border:0!important;border-radius:50%!important;font-size:0!important;line-height:0!important;color:transparent!important;opacity:1!important;cursor:pointer;appearance:none;-webkit-appearance:none;
+  background:linear-gradient(45deg,transparent calc(50% - 1.2px),#fffdf9 calc(50% - 1.2px),#fffdf9 calc(50% + 1.2px),transparent calc(50% + 1.2px)) center/12px 12px no-repeat,linear-gradient(-45deg,transparent calc(50% - 1.2px),#fffdf9 calc(50% - 1.2px),#fffdf9 calc(50% + 1.2px),transparent calc(50% + 1.2px)) center/12px 12px no-repeat,#1d1b16!important;box-shadow:0 0 0 3px #fffdf9!important}
+#newver .x,#b-povx{background:linear-gradient(45deg,transparent calc(50% - 1.2px),#1d1b16 calc(50% - 1.2px),#1d1b16 calc(50% + 1.2px),transparent calc(50% + 1.2px)) center/12px 12px no-repeat,linear-gradient(-45deg,transparent calc(50% - 1.2px),#1d1b16 calc(50% - 1.2px),#1d1b16 calc(50% + 1.2px),transparent calc(50% + 1.2px)) center/12px 12px no-repeat,#fffdf9!important}
+#povov.peek #b-povx{background:linear-gradient(45deg,transparent calc(50% - 1.2px),#fffdf9 calc(50% - 1.2px),#fffdf9 calc(50% + 1.2px),transparent calc(50% + 1.2px)) center/12px 12px no-repeat,linear-gradient(-45deg,transparent calc(50% - 1.2px),#fffdf9 calc(50% - 1.2px),#fffdf9 calc(50% + 1.2px),transparent calc(50% + 1.2px)) center/12px 12px no-repeat,#1d1b16!important}
+#newver .x{box-shadow:none!important}#b-povx{box-shadow:0 0 0 3px #1d1b16!important}#povov.peek #b-povx{box-shadow:0 0 0 3px #fffdf9!important}
+@media (hover:hover){.btn.x:hover,#info .ix:hover,#b-rmx:hover,#lampb .x:hover,.f27a-ov .f27a-x:hover,.bl-ov .bl-x:hover{background-color:#b33a1f!important}#newver .x:hover,#b-povx:hover{background-color:#ffd9cf!important}}
+.btn.x:focus-visible,#info .ix:focus-visible,#b-rmx:focus-visible,#lampb .x:focus-visible,.f27a-ov .f27a-x:focus-visible,.bl-ov .bl-x:focus-visible,#newver .x:focus-visible,#b-povx:focus-visible{outline:3px solid #2344d8!important;outline-offset:3px!important}
+#lampb{width:max-content;min-width:236px;max-width:min(320px,calc(100% - 16px));box-sizing:border-box}#lampb .lbh{padding-right:48px}#lampb .lbh>span:last-child{min-width:0;flex:1}#lampb .lbh small{white-space:normal}.f27a-ov .f27a-hi h2{padding-right:52px}.bl-ov .bl-hd{padding-right:66px}@media (max-width:400px){.bl-ov .bl-hd{gap:8px}.bl-ov .bl-zap{width:34px;height:34px}.bl-ov .bl-big{font-size:18px!important}}#info .ix{position:sticky!important;float:right;right:auto;top:0;z-index:8;margin:-6px -6px -32px 8px!important}
+.rtbox h3{position:sticky;top:-22px;z-index:8;margin:-22px -22px 4px!important;padding:18px 18px 10px 22px;background:#fffdf9;border-radius:28px 28px 0 0}
+@media (max-width:899px){.btn.x,#info .ix,#b-rmx,#lampb .x,.f27a-ov .f27a-x,.bl-ov .bl-x,#newver .x,#b-povx{width:44px!important;height:44px!important;background-size:14px 14px,14px 14px,auto!important}#info .ix{margin:-6px -4px -38px 8px!important}#robomode .rmh{padding-right:58px}#povov.peek #povpeektx{right:60px}}
+#info .ddh{padding-right:52px!important}
+@media (max-width:899px){#newver{top:auto!important;bottom:calc(92px + env(safe-area-inset-bottom,0px));height:auto;width:max-content;font-size:13px;gap:8px;padding:6px 6px 6px 16px!important;max-width:calc(100% - 24px);box-sizing:border-box;white-space:nowrap}}
+@media (max-width:374px){#newver{font-size:12.5px;gap:6px;padding-left:12px!important}#newver .btn{padding:0 10px}}
 </style>
 </head>
 <body>

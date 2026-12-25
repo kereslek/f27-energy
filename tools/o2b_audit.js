@@ -18,7 +18,7 @@ if(app.scrollWidth>W+1||document.documentElement.scrollWidth>W+1)out.push('vízs
 const scrollX=e=>{for(let p=e.parentElement;p;p=p.parentElement){if(/auto|scroll/.test(getComputedStyle(p).overflowX)&&p.scrollWidth>p.clientWidth+1)return true}return false};
 document.querySelectorAll('#app *').forEach(e=>{if(!vis(e)||e.closest('svg')||e.closest('[hidden]')||e.closest('#povov'))return;const r=e.getBoundingClientRect(),own=[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim());
 if(own&&r.width&&(r.right>W+1||r.left<-1)&&!scrollX(e))out.push('kilóg: '+(e.id||e.className)+' '+e.textContent.trim().slice(0,24));
-if(own){const c=getComputedStyle(e),fs=parseFloat(c.fontSize);if(fs<11)out.push('apró '+fs+': '+e.textContent.trim().slice(0,20));
+if(own){const c=getComputedStyle(e),fs=parseFloat(c.fontSize);if(fs<11&&e.textContent.trim()!=='✕')out.push('apró '+fs+': '+e.textContent.trim().slice(0,20));
 const p=e.closest('.card,.lt,.sheet,.chip,button,.pmt');if(p&&p!==e&&vis(p)){const q=p.getBoundingClientRect();if(!scrollX(e)&&(r.right>q.right+1||r.left<q.left-1))out.push('kártyából kilóg: '+(p.id||p.className)+' / '+e.textContent.trim().slice(0,24))}
 if(e.scrollWidth>e.clientWidth+1&&c.overflowX==='hidden'&&c.textOverflow!=='ellipsis')out.push('levágva: '+e.textContent.trim().slice(0,24));
 if(!e.closest('#ovbody .robs,.vtile')&&c.textOverflow==='ellipsis'&&e.scrollWidth>e.clientWidth+1)out.push('…: '+(e.closest('[id]')||{}).id+' '+e.textContent.trim().slice(0,30))}});

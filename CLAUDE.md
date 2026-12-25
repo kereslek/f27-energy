@@ -314,7 +314,7 @@ A LUXION érintőkapcsoló **közvetlenül** kapcsolja a 3 × 1000 W-ot (kb. 13 
 
 ## 17. ÁLLANDÓ SZABÁLY: minden felugró ablak bezárható (a tulaj kérése, 2026.11.15)
 
-Minden dashboardon (F27, O2B és minden jövőbeli lakás) **minden felnyíló ablak, kártya, lap és képernyő bezárható**: jól látható ✕ gomb (`aria-label="Bezárás…"`), Esc (gépelés közben is), és ahol értelmes, a térképre koppintás is bezárja. Ez a bemutató link képernyőire is igaz (üdvözlő: ✕ után alul „Indítás” gomb; lejárt: ✕). Új ablaknál a tesztben ellenőrizni kell: minden látható `role="dialog"` elemben van bezárógomb.
+Minden dashboardon (F27, O2B és minden jövőbeli lakás) **minden felnyíló ablak, kártya, lap és képernyő bezárható**: jól látható ✕ gomb (`aria-label="Bezárás…"`), Esc (gépelés közben is), és ahol értelmes, a térképre koppintás is bezárja. Ez a bemutató link képernyőire is igaz (üdvözlő: ✕ után alul „Indítás” gomb; lejárt: ✕). Új ablaknál a tesztben ellenőrizni kell: minden látható `role="dialog"` elemben van bezárógomb. **Az ✕ LÁTSZÓDJON is (a tulaj, 2026.12.25):** legalább 3-szoros kontraszt a környezetével (O2B: sötét korong, rajzolt világos kereszt), telefonon 44 px, görgetés közben is a sarokban marad (sticky), szöveg nem futhat alá, és valódi koppintásra zár. Ellenőrzés: `tools/o2b_close.js <méret>` (26 felugró elem; a 3D nézet külön: `<méret> porszívó`); új ablakot oda is fel kell venni. Az O2B oldalán két `<style>` blokk van: új szabály mindig a második végére.
 
 ## 18. ÁLLANDÓ SZABÁLY: hibátlan ő és ű (a tulaj kérése, 2026.11.15)
 

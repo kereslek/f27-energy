@@ -895,7 +895,7 @@
     if (d.role === 'thermo') {
       var mins = ddToday(mh, function (x) { return x.temp_min != null ? +x.temp_min : null; }), maxs = ddToday(mh, function (x) { return x.temp_max != null ? +x.temp_max : null; });
       q = [['Most', devState(d).big || '--'], ['Ma min', mins.length ? fmt(Math.min.apply(null, mins)) + '°' : '--'], ['Ma max', maxs.length ? fmt(Math.max.apply(null, maxs)) + '°' : '--']];
-    } else if (d.role === 'robot') q = [['Akku', typeof s.battery === 'number' ? s.battery + '%' : '--'], ['Állapot', devState(d).txt.split(' · ')[0]], ['Terület', s.area_m2 != null ? fmt(+s.area_m2, 0) + ' m²' : '--']];
+    } else if (d.role === 'robot') q = [['Akku', typeof s.battery === 'number' ? s.battery + '%' : '--'], ['Állapot', s.error_key || s.state === 'error' ? 'hiba' : devState(d).txt.split(' · ')[0]], ['Terület', s.area_m2 != null ? fmt(+s.area_m2, 0) + ' m²' : '--']];
     else if (d.role === 'pir') return '';                       // a mozgásérzékelő nem fogyasztásmérő
     else {
       var kw = ddToday(mh, function (x) { return x.kwh != null ? +x.kwh : null; }), sum = kw.reduce(function (a, b) { return a + b; }, 0), w = r && r.online !== false ? watts(s) : null;
@@ -1040,7 +1040,7 @@
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && st.rm) { e.preventDefault(); rmClose(); } });
   function infoOpen(box) {
-    box.insertAdjacentHTML('beforeend', '<button class="btn ib sm ix" type="button" aria-label="Bezárás">✕</button>');
+    box.insertAdjacentHTML('afterbegin', '<button class="btn ib sm ix" type="button" aria-label="Bezárás">✕</button>');
     box.querySelector('.ix').addEventListener('click', function () { st.sel = null; box.hidden = true; drawItems('lo'); drawItems('up'); drawOverlay(); list(); });
     box.hidden = false;
   }
