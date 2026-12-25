@@ -1,6 +1,6 @@
 // Használat: node tools/o2b_fitcheck.js  (falba lógó, egymásba csúszó bútorok és vékony rések az O2B térképen)
 // Bútor-illesztés ellenőrzés (2026.11.21): falba lógás, egymásba csúszó bútorok, vékony rések a fal mellett
-const S = require(require('path').join(__dirname, '..', 'web', 'o2b', 'o2b-scene.js')).O2BScene;
+global.window = global; require(require('path').join(__dirname, '..', 'web', 'o2b', 'o2b-scene.js')); const S = global.O2BScene;
 const out = { wall: [], overlap: [], gap: [] };
 ['lo', 'up'].forEach(f => {
   const F = S.FLOORS[f], rooms = F.rooms.concat(f === 'lo' ? [{ id: 'erkely', x: F.balcony.x, y: F.balcony.y, w: F.balcony.w, d: F.balcony.d }] : []);

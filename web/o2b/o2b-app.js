@@ -348,7 +348,8 @@
     var sw = bx.seam ? bx.c[1] : LN, sw2 = bx.seam ? bx.c[2] : LN;         // a falak darabjai varrat nélkül érnek össze
     if (bx.left) el('polygon', { points: bx.left, fill: bx.c[1], stroke: sw, 'stroke-width': 1.1, 'stroke-linejoin': 'round' }, g);
     if (bx.right) el('polygon', { points: bx.right, fill: bx.c[2], stroke: sw2, 'stroke-width': 1.1, 'stroke-linejoin': 'round' }, g);
-    el('polygon', { points: bx.top, fill: bx.c[0], stroke: LN, 'stroke-width': 1.1, 'stroke-linejoin': 'round' }, g);
+    el('polygon', { points: bx.top, fill: bx.c[0], stroke: bx.seam === 2 ? bx.c[0] : LN, 'stroke-width': bx.seam === 2 ? 0.8 : 1.1, 'stroke-linejoin': 'round' }, g);
+    if (bx.edge) el('path', { d: bx.edge, stroke: LN, 'stroke-width': 1.1, fill: 'none', 'stroke-linecap': 'round' }, g);
   }
   function drawItems(f) {
     var g = layer[f]; if (!g) return;
@@ -473,11 +474,11 @@
       scene.floors[f].floors.forEach(function (fp) {
         var rt = roomTemp(fp.id); if (!rt || (rt.t == null && !st.layers.lbl)) return;
         tagged[fp.id] = true;
-        // 2026.12.25 (a tulaj: „túl nagyok, túl sokat takarnak a szobából”): alapból csak egy kis szám, a szobanév a Minden felirat réteggel vagy rámutatva
-        var fs = 11 * k, nm = !st.layers.lbl ? '' : fp.id === 'erkely' ? 'Erkély' : fp.n, tv = rt.t == null ? '--' : fmt(rt.t) + '°', dot = 5 * k, pw = tw(tv, fs) + 14 * k + dot, w = pw + (nm ? tw(nm, fs) + 6 * k : 0), h = 17 * k;
-        var offs = [[0, 0], [0, -20], [0, 20], [-36, 0], [36, 0], [0, -38], [0, 38], [-34, -24], [34, 24], [34, -24], [-34, 24], [0, -56], [0, 56], [-60, 0], [60, 0]];
-        [70, 95, 125].forEach(function (rr) { for (var a = 0; a < 360; a += 30) offs.push([Math.cos(a * Math.PI / 180) * rr * 1.4, Math.sin(a * Math.PI / 180) * rr * 0.7]); });
-        var c = offs.map(function (q) { return [fp.label[0] + q[0] * k, fp.label[1] + q[1] * k]; });
+        // 2026.12.25 (a tulaj: „jobban látni, de nem túlzóan, melyik szobában hány fok van”): kövér szám, előtte halkan a szoba rövid neve;
+        // telefonon a Ház nézetben csak a szám
+        var fs = (world.clientWidth < 700 ? 13.5 : 14.5) * k, fn = 11 * k, small = st.floor === 'both' && !st.layers.lbl && world.clientWidth < 700, nm = small ? '' : st.layers.lbl ? (fp.id === 'erkely' ? 'Erkély' : fp.n) : ({ kagylo: 'Kagyló', gyerek: 'Gyerek', halo: 'Háló', erkely: 'Erkély' }[fp.id] || fp.n), tv = rt.t == null ? '--' : fmt(rt.t) + '°', dot = 6 * k, pw = tw(tv, fs) + 17 * k + dot, w = pw + (nm ? tw(nm, fn) + 5 * k : 0), h = 23 * k;
+        // a hőfok mindig a SAJÁT szobája padlóján marad (különben a szomszéd szobáénak látszana): a címke helyétől kifelé haladva az első szabad pont
+        var c = [[fp.label[0], fp.label[1]]].concat(fp.spots.slice().sort(function (p, q) { return Math.hypot(p[0] - fp.label[0], p[1] - fp.label[1]) - Math.hypot(q[0] - fp.label[0], q[1] - fp.label[1]); }));
         // a tűk eredeti helye "puha" akadály: lehetőleg ne oda kerüljön
         obst.push.apply(obst, pinSoft);
         var mk = function (z) { return [z[0] - w / 2, z[1] - h / 2, z[0] + w / 2, z[1] + h / 2]; }, pick = best(c, mk);
@@ -486,9 +487,9 @@
         var bx = take([pick[0] - w / 2, pick[1] - h / 2, pick[0] + w / 2, pick[1] + h / 2]); tagBoxes.push(bx);
         var th = st.devs.concat(DEFAULT_DEVS).filter(function (d) { return d.role === 'thermo' && d.room === fp.id && !isOff(d.pink); })[0], tg = el('g', th ? { class: 'rtag pin', 'data-pink': th.pink } : { class: 'rtag' }, gl);
         el('rect', { x: r1(bx[0]), y: r1(bx[1]), width: r1(w), height: r1(h), rx: r1(h / 2), fill: rt.c === 'hot' ? '#fff0d3' : rt.c === 'cold' ? '#e6ebfd' : '#fffdf9', stroke: 'rgba(70,52,20,.2)', 'stroke-width': r1(k) }, tg);
-        el('circle', { cx: r1(bx[0] + 6 * k + dot / 2), cy: r1(bx[1] + h / 2), r: r1(dot / 2), fill: HEAT_COL[rt.c] }, tg);
-        if (nm) { var t2 = el('text', { x: r1(bx[0] + 10 * k + dot), y: r1(bx[1] + h / 2 + fs * 0.35), class: 'rtn', style: 'font-size:' + r1(fs) + 'px' }, tg); t2.textContent = nm; }
-        var t1 = el('text', { x: r1(bx[2] - 5 * k), y: r1(bx[1] + h / 2 + fs * 0.35), 'text-anchor': 'end', class: 'rtt', style: 'font-size:' + r1(fs) + 'px' }, tg); t1.textContent = tv;
+        el('circle', { cx: r1(bx[0] + 8 * k + dot / 2), cy: r1(bx[1] + h / 2), r: r1(dot / 2), fill: HEAT_COL[rt.c] }, tg);
+        if (nm) { var t2 = el('text', { x: r1(bx[0] + 12 * k + dot), y: r1(bx[1] + h / 2 + fn * 0.36), class: 'rtn', style: 'font-size:' + r1(fn) + 'px' }, tg); t2.textContent = nm; }
+        var t1 = el('text', { x: r1(bx[2] - 8 * k), y: r1(bx[1] + h / 2 + fs * 0.35), 'text-anchor': 'end', class: 'rtt', style: 'font-size:' + r1(fs) + 'px' }, tg); t1.textContent = tv;
         var ti = el('title', {}, tg); ti.textContent = (fp.id === 'erkely' ? 'Erkély (kint)' : fp.n) + ': ' + (rt.t == null ? 'nincs friss mérés' : fmt(rt.t) + ' °C') + (fp.id === 'erkely' ? '' : ', cél ' + target() + ' °C') + (rt.n > 1 ? ' (' + rt.n + ' hőmérő átlaga)' : '');
       });
     });

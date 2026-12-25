@@ -26,6 +26,7 @@
     WALLS: ['#3f4349', '#868d95', '#777e86'],   // a nappali TV-s keleti fala: sötétszürke dekorfal (fotó)
     LOW: ['#ffe0b0', '#d99a5e', '#b97c45'], INNER: ['#6a4c38', '#f6e7c8', '#e3cb9c'],
     SLAB: ['#e9b072', '#c97f4a', '#a8653a'], BEAM: ['#5a3a24', '#432a19', '#362114'], DECK: ['#c98d55', '#a8703f', '#8c5c33'],
+    SHELFIN: ['#7a4f2e', '#46301f', '#3a2719'], BRICK: ['#c26a55', '#a85543', '#964a3a'], SCREEN: ['#e9f1fa', '#d3e2f2', '#c3d5ea'],
     RED: ['#e8574a', '#c43f33', '#a8352b'], COGNAC: ['#b8703f', '#985a31', '#804b29'], BLUEMAT: ['#4f82d2', '#3c69b2', '#31589a'], BOOKS: ['#cfc4ae', '#a99d86', '#918670'], YELLOW: ['#ffd65a', '#e8b43a', '#c9982e'], PINKC: ['#f4b6c8', '#de94aa', '#c67d93']
   };
 
@@ -37,7 +38,7 @@
       rooms: [
         { id: 'erkely', n: 'Erkély', x: 0.75, y: -1.6, w: 3.4, d: 1.25, f: 'deck', open: true },
         { id: 'nappali', n: 'Nappali', x: 0, y: 0, w: 4.4, d: 6.2, f: 'oak' },
-        { id: 'etkezo', n: 'Étkező', x: 0, y: 6.35, w: 4.45, d: 4.7, f: 'oak' },
+        { id: 'etkezo', n: 'Étkező', x: 0, y: 6.35, w: 4.45, d: 4.7, f: 'oak', tag: [3.55, 9.35] },
         { id: 'halo', n: 'Hálószoba', x: 0, y: 11.2, w: 4.45, d: 3.2, f: 'oak' },
         { id: 'furdo_lent', n: 'Fürdő', x: 4.95, y: 5.8, w: 2.0, d: 1.5, f: 'tile' },
         { id: 'eloszoba', n: 'Előszoba', x: 4.95, y: 7.45, w: 1.85, d: 3.6, f: 'oak' },
@@ -74,8 +75,8 @@
     up: {
       name: 'Fent', H: 3.0,
       rooms: [
-        { id: 'kagylo', n: 'Kagyló szoba', x: 0, y: 0, w: 2.33, d: 4.55, f: 'lam' },
-        { id: 'gyerek', n: 'Gyerekszoba', x: 2.45, y: 0, w: 2.1, d: 4.55, f: 'lam' },
+        { id: 'kagylo', n: 'Kagyló szoba', x: 0, y: 0, w: 2.33, d: 4.55, f: 'lam', tag: [0.95, 3.95] },
+        { id: 'gyerek', n: 'Gyerekszoba', x: 2.45, y: 0, w: 2.1, d: 4.55, f: 'lam', tag: [3.5, 3.75] },
         { id: 'eloter', n: 'Előtér', x: 0, y: 4.7, w: 4.55, d: 2.35, f: 'lam' },
         { id: 'lepcsohaz', n: 'Lépcső', x: 0, y: 7.05, w: 2.25, d: 3.45, f: 'lam' },
         { id: 'furdo_fent', n: 'Fürdő', x: 4.55, y: 5.65, w: 1.95, d: 1.4, f: 'tile' }
@@ -97,13 +98,16 @@
         [4.55, 5.65, 4.55, 7.05, [[5.95, 6.75]]]
       ],
       hole: { x: 0.25, y: 7.4, w: 1.0, d: 2.6 },          // a lépcső nyílása (korláttal)
-      beams: true
+      innerH: 0.4                                         // tetőtér: alacsony válaszfalak, hogy a mögöttük álló bútor is látsszon
     }
   };
 
   // ---- bútorok: piece(id, név, szint) + dobozok [x, y, w, d, z, h, szín] méterben ------------------
   var PIECES = [];
   function piece(id, name, fl, boxes, drag) { PIECES.push({ id: id, name: name, fl: fl, drag: drag !== false, boxes: boxes }); }
+  // kész (nagyított) méterben megadott bútor: sem a falhoz illesztés, sem a szoba-nagyítás nem mozdítja;
+  // új azonosítót kap ('2'), hogy egy régi mentett elrendezés eltolása ne vigye el a helyéről
+  function abs(id, name, fl, boxes, drag) { piece(id + '2', name, fl, boxes, drag); PIECES[PIECES.length - 1].abs = true; }
   function legs(x, y, w, d, h, c, t) { t = t || 0.06; return [[x, y, t, t, 0, h, c], [x + w - t, y, t, t, 0, h, c], [x, y + d - t, t, t, 0, h, c], [x + w - t, y + d - t, t, t, 0, h, c]]; }
   function chairs6(cx, cy) {
     var out = [];
@@ -208,21 +212,46 @@
   piece('pn_shelf', 'Kamra polcai', 'lo', [[6.95, 7.45, 1.15, 0.3, 0, 2.0, C.OAK]], false);
 
   // FENT ------------------------------------------------------------------------------------------
-  // kagyló szoba: belépve jobbra, a szoba végében a falhoz tolt kanapé; az íróasztal a kék falnál
-  piece('ac_kg', 'Klíma beltéri egysége a kék falon (IR-ről)', 'up', [[2.05, 2.4, 0.26, 0.9, 2.1, 0.3, C.WHITE]], false);
-  piece('kg_sofa', 'IKEA Friheten kinyitható kanapé (konyakbarna), a jobb falnál a szoba végében', 'up', [[1.42, 0.34, 0.66, 2.1, 0, 0.42, C.COGNAC], [2.08, 0.34, 0.24, 2.1, 0, 0.82, C.COGNAC],
-    [1.42, 0.32, 0.9, 0.18, 0, 0.62, C.COGNAC], [1.42, 2.26, 0.9, 0.18, 0, 0.62, C.COGNAC], [1.95, 0.62, 0.14, 0.45, 0.42, 0.3, C.CREAM]]);
-  piece('kg_desk', 'Sötétkék ívelt íróasztal két monitorral, fehér irodai szék (a kék falnál)', 'up', [[1.6, 2.65, 0.7, 1.35, 0.72, 0.04, C.NAVY], [1.62, 2.7, 0.06, 1.25, 0, 0.72, C.NAVY], [2.22, 2.7, 0.06, 1.25, 0, 0.72, C.NAVY],
-    [2.2, 2.85, 0.06, 0.55, 0.92, 0.36, C.BLACK], [2.2, 3.45, 0.06, 0.5, 0.86, 0.5, C.BLACK], [1.0, 3.1, 0.45, 0.45, 0, 0.5, C.WHITE], [0.98, 3.12, 0.08, 0.42, 0.5, 0.5, C.WHITE]]);
-  piece('kg_shelf', 'Könyvespolc a gerendák között', 'up', [[0.05, 0.4, 0.3, 3.1, 0.3, 1.6, C.WALNUT], [0.09, 0.45, 0.25, 1.4, 0.9, 0.3, C.BOOKS], [0.09, 1.95, 0.25, 1.5, 0.9, 0.3, C.LINEN], [0.09, 0.45, 0.25, 3.0, 1.4, 0.3, C.BOOKS]]);
-  piece('kg_radiator', 'Radiátor az ablak alatt, áttört burkolattal', 'up', [[1.05, 0.12, 0.8, 0.16, 0, 0.7, C.WHITE]], false);
-  piece('kg_mat', 'Jógamatrac', 'up', [[0.4, 3.8, 0.6, 0.6, 0, 0.03, C.BLUEMAT]]);
-  piece('ac_gy', 'Klíma beltéri egysége a zöld falon, az ajtó felőli végén (IR-ről)', 'up', [[2.47, 3.5, 0.26, 0.9, 2.1, 0.3, C.WHITE]], false);
-  piece('gy_bed', 'Egyszemélyes kárpitozott ágy', 'up', [[3.6, 1.6, 0.9, 2.0, 0, 0.4, C.SAGE], [3.62, 1.62, 0.86, 1.96, 0.4, 0.12, C.LINEN], [3.65, 1.65, 0.8, 0.4, 0.52, 0.12, C.WHITE], [4.42, 1.6, 0.08, 2.0, 0.4, 0.5, C.SAGE]]);
+  // kagyló szoba, újraépítve (a tulaj, 2026.12.25: „szét vannak darabolva a bútorok”); a méretek a Porszívó-szem fotókról mért
+  // 3D-jéből (pov/scene-up.js). A bútorok a nagyított szobához igazodnak (abs: kész méter, a szoba 3,14 × 6,14), hogy ne vesszenek el benne.
+  // Szabály itt: ami lebegne (klíma, gerenda, tornagyűrű), az nem rajzolódik ki; a részletek vékony lapok a bútor elején.
+  abs('kg_shelf', 'Magas könyvespolc a gerendaoszlop mellett', 'up', (function () {
+    var o = [[0, 0.75, 0.36, 2.5, 0, 2.0, C.SHELFIN]], Y0 = 0.75, W = 2.5, fx = 0.36, t = 0.025, i, b;
+    for (i = 0; i <= 5; i++) o.push([fx, Y0, t, W, i * 0.39, 0.05, C.WALNUT]);                                   // polclapok
+    for (b = 0; b <= 2; b++) o.push([fx, Y0 + b * (W - 0.05) / 2, t, 0.05, 0.05, 1.95, C.WALNUT]);               // oldalak
+    var cols = [C.BRICK, C.LINEN, C.NAVY, C.BOOKS, C.SAGE, C.LINEN, C.YELLOW, C.NAVY, C.BOOKS, C.TERRA];
+    for (i = 0; i < 5; i++) for (b = 0; b < 2; b++) {
+      var y = Y0 + 0.09 + b * 1.225, n = 0, stop = y + [1.05, 0.8, 1.05, 0.62, 0.95][(i + b * 2) % 5];
+      while (y < stop) { var w = [0.15, 0.1, 0.19, 0.12][(n + i) % 4]; o.push([fx, y, 0.012, w, i * 0.39 + 0.05, [0.27, 0.23, 0.29, 0.21][(n + b + i) % 4], cols[(n * 3 + i * 2 + b) % 10]]); y += w; n++; }
+    }
+    return o;
+  })());
+  abs('kg_post', 'Gerendaoszlop, rajta narancs karateöv', 'up', [[0.42, 3.5, 0.2, 0.2, 0, 2.6, C.BEAM], [0.4, 3.48, 0.24, 0.24, 1.35, 0.08, C.ORANGE], [0.62, 3.58, 0.03, 0.06, 0.85, 0.5, C.ORANGE]], false);
+  abs('kg_radiator', 'Radiátor az ablak alatt, fehér rácsos burkolattal, LEGO-figurákkal', 'up', (function () {
+    var o = [[1.4, 0, 1.1, 0.24, 0, 0.68, C.WHITE], [1.37, 0, 1.16, 0.27, 0.68, 0.04, C.WHITE]], i, c = [C.RED, C.YELLOW, C.BLUEMAT, C.LEAF];
+    for (i = 0; i < 9; i++) o.push([1.48 + i * 0.105, 0.24, 0.012, 0.012, 0.1, 0.48, C.TAUPE]);
+    for (i = 0; i < 4; i++) o.push([1.5 + i * 0.22, 0.1, 0.07, 0.07, 0.72, 0.12, c[i]]);
+    return o;
+  })(), false);
+  abs('kg_curtain', 'Bézs-barna kockás függöny', 'up', [[2.42, 0, 0.42, 0.07, 0.95, 1.6, C.LINEN], [2.5, 0.07, 0.06, 0.012, 0.95, 1.6, C.TAUPE], [2.68, 0.07, 0.06, 0.012, 0.95, 1.6, C.TAUPE],
+    [2.42, 0.083, 0.42, 0.012, 1.25, 0.06, C.TAUPE], [2.42, 0.083, 0.42, 0.012, 1.7, 0.06, C.TAUPE], [2.42, 0.083, 0.42, 0.012, 2.15, 0.06, C.TAUPE], [1.35, 0.02, 1.55, 0.04, 2.55, 0.04, C.BLACK]], false);
+  abs('kg_sofa', 'IKEA Friheten kinyitható kanapé (konyakbarna), a jobb falnál a szoba végében', 'up', [
+    [2.0, 0.62, 0.9, 2.2, 0, 0.26, C.COGNAC], [2.0, 0.62, 0.9, 1.1, 0.26, 0.14, C.COGNAC], [2.0, 1.72, 0.9, 1.1, 0.26, 0.14, C.COGNAC],
+    [1.98, 0.42, 1.14, 0.2, 0, 0.54, C.COGNAC], [1.98, 2.82, 1.14, 0.2, 0, 0.54, C.COGNAC], [2.9, 0.62, 0.22, 2.2, 0, 0.6, C.COGNAC],
+    [2.66, 0.78, 0.2, 0.46, 0.4, 0.3, C.NAVY], [2.66, 2.2, 0.2, 0.46, 0.4, 0.3, C.LINEN]]);
+  abs('kg_desk', 'Sötétkék sarok-íróasztal két monitorral és laptoppal', 'up', [
+    [3.02, 3.52, 0.05, 0.05, 0, 0.68, C.BLACK], [1.9, 3.52, 0.05, 0.05, 0, 0.68, C.BLACK], [1.9, 4.07, 0.05, 0.05, 0, 0.68, C.BLACK], [2.46, 5.1, 0.05, 0.05, 0, 0.68, C.BLACK], [3.02, 5.1, 0.05, 0.05, 0, 0.68, C.BLACK],
+    [1.86, 3.48, 0.56, 0.68, 0.68, 0.06, C.NAVY], [2.42, 3.48, 0.7, 1.7, 0.68, 0.06, C.NAVY],
+    [2.92, 3.66, 0.05, 0.36, 0.8, 0.52, C.BLACK], [2.9, 3.69, 0.02, 0.3, 0.83, 0.46, C.SCREEN], [2.92, 4.2, 0.05, 0.74, 0.86, 0.38, C.BLACK], [2.9, 4.23, 0.02, 0.68, 0.89, 0.32, C.SCREEN],
+    [2.55, 4.42, 0.2, 0.34, 0.74, 0.02, C.STEEL], [2.05, 3.62, 0.24, 0.32, 0.74, 0.02, C.STEEL]]);
+  abs('kg_chair', 'Fehér irodai szék', 'up', [{ cyl: [1.92, 4.72, 0.2, 0, 0.04], c: C.WHITE }, { cyl: [1.92, 4.72, 0.03, 0.04, 0.36], c: C.STEEL }, [1.7, 4.5, 0.46, 0.44, 0.4, 0.09, C.WHITE], [1.66, 4.52, 0.07, 0.4, 0.49, 0.42, C.WHITE]]);
+  abs('kg_mat', 'Feltekert kék jógamatrac a fal mellett', 'up', [{ cyl: [0.2, 5.72, 0.1, 0, 0.62], c: C.BLUEMAT }]);
+  // gyerekszoba: szürke fejvég délen, sötétzöld takaró, plüssök (ugyanonnan)
+  abs('gy_bed', 'Egyszemélyes ágy szürke kárpitos fejvéggel, sötétzöld takaróval', 'up', [[5.12, 2.0, 1.0, 2.1, 0, 0.3, C.GREY], [5.15, 2.03, 0.94, 2.04, 0.3, 0.14, C.LINEN], [5.13, 2.62, 0.98, 1.46, 0.44, 0.04, C.VELVET],
+    [5.27, 2.1, 0.7, 0.36, 0.44, 0.1, C.WHITE], [5.1, 4.1, 1.04, 0.1, 0, 0.62, C.GREY], [5.4, 2.2, 0.15, 0.15, 0.54, 0.17, C.TERRA], [5.68, 2.18, 0.15, 0.15, 0.54, 0.17, C.OAK]]);
   piece('gy_desk', 'Beépített sötét fa íróasztal az ablak előtt', 'up', [[2.55, 0.1, 1.9, 0.55, 0.72, 0.05, C.WALNUT], [2.55, 0.1, 0.45, 0.55, 0, 0.72, C.WALNUT], [4.0, 0.1, 0.45, 0.55, 0, 0.72, C.WALNUT]], false);
-  piece('gy_chair', 'Kis fotel', 'up', [[2.6, 0.75, 0.6, 0.6, 0, 0.38, C.YELLOW], [2.55, 0.75, 0.12, 0.6, 0, 0.75, C.YELLOW]]);
-  piece('gy_rug', 'Zöld szőnyeg', 'up', [[2.7, 1.3, 0.8, 1.2, 0, 0.02, C.LEAF2]]);
-  piece('gy_rings', 'Tornagyűrűk a gerendáról', 'up', [[3.0, 2.2, 0.04, 0.04, 1.6, 1.3, C.CREAM], [3.4, 2.2, 0.04, 0.04, 1.6, 1.3, C.CREAM], [2.95, 2.15, 0.14, 0.14, 1.45, 0.15, C.WOOD], [3.35, 2.15, 0.14, 0.14, 1.45, 0.15, C.WOOD]]);
+  abs('gy_chair', 'Kis fa karosszék zöld párnával', 'up', [[3.55, 1.35, 0.56, 0.56, 0, 0.34, C.OAK], [3.58, 1.38, 0.5, 0.5, 0.34, 0.08, C.SAGE], [3.5, 1.33, 0.09, 0.6, 0, 0.74, C.OAK]]);
+  abs('gy_rug', 'Zöld szőnyeg', 'up', [[3.75, 2.3, 1.1, 1.7, 0, 0.02, C.LEAF2]]);
   piece('et_chest', 'Fehér fiókos komód a déli falon, rajta növények', 'up', [[3.3, 6.6, 1.2, 0.45, 0, 0.85, C.WHITE], [3.5, 6.7, 0.25, 0.25, 0.85, 0.3, C.LEAF], [4.0, 6.7, 0.25, 0.25, 0.85, 0.22, C.LEAF2]]);
   piece('et_shelf', 'Kis fehér nyitott polc a két szobaajtó között', 'up', [[2.15, 4.7, 0.4, 0.3, 0, 1.05, C.WHITE], [2.18, 4.73, 0.34, 0.24, 0.5, 0.03, C.CREAM]]);
   piece('ub_bath', 'Kád csempézett előfallal', 'up', [[5.85, 5.65, 0.65, 1.4, 0, 0.55, C.WHITE], [5.92, 5.73, 0.51, 1.24, 0.5, 0.06, C.BLUEC]], false);
@@ -233,7 +262,7 @@
   // a fürdő között (a tulaj jelölése a képernyőképen, 2026.11.15) (R2)
   piece('ub_robot', 'Roborock S7 robotporszívó a dokkjában (R2)', 'up', [[2.84, 6.9, 0.32, 0.1, 0, 0.12, C.WHITE],
     { cyl: [3.0, 6.66, 0.17, 0, 0.09], c: C.WHITE }, { cyl: [3.0, 6.66, 0.05, 0.09, 0.03], c: C.ORANGE }]);
-  piece('ub_boiler', 'Villanybojler: kerek, álló, a fürdő mennyezete fölötti térben', 'up', [{ cyl: [5.45, 6.32, 0.28, 2.38, 1.0], c: C.WHITE }, { cyl: [5.45, 6.32, 0.29, 2.38, 0.08], c: C.STEEL }], false);
+  piece('ub_boiler', 'Villanybojler: kerek, álló, a fürdő mennyezete fölötti térben', 'up', [{ cyl: [6.2, 5.95, 0.28, 0.95, 0.95], c: C.WHITE }, { cyl: [6.2, 5.95, 0.29, 0.95, 0.07], c: C.STEEL }], false);
 
   // ---- eszközök (tűk): pink -> [szint, x, y, z (m)] ----------------------------------------------
   var PINS = {
@@ -242,8 +271,8 @@
     C2: ['lo', 0.3, 7.25, 1.55], C3: ['lo', 4.05, 2.9, 0.9], C4: ['lo', 1.6, 10.2, 1.4], C5: ['lo', 0.1, 7.95, 2.25],
     C6: ['lo', 3.75, 10.05, 1.9], C7: ['lo', 1.05, 0.5, 1.0], C8: ['lo', 4.0, -0.5, 1.0],
     IR1: ['lo', 0.5, 1.0, 2.2], IR2: ['lo', 4.3, 13.85, 2.75],
-    T5: ['up', 1.4, 0.25, 1.0], T6: ['up', 3.3, 2.8, 1.2], K3: ['up', 2.1, 2.85, 2.45], K4: ['up', 2.6, 3.95, 2.45],
-    C1: ['up', 5.45, 6.32, 3.5], R1: ['lo', 4.0, 5.8, 0.6], R2: ['up', 3.0, 6.66, 0.6], X1: ['up', 6.3, 6.9, 1.6], M1: ['up', 0.75, 7.25, 0.3],
+    T5: ['up', 1.4, 0.25, 1.0], T6: ['up', 3.3, 2.8, 1.2], K3: ['up', 2.3, 2.3, 0.7], K4: ['up', 2.5, 3.9, 0.7],
+    C1: ['up', 6.25, 6.0, 1.55], R1: ['lo', 4.0, 5.8, 0.6], R2: ['up', 3.0, 6.66, 0.6], X1: ['up', 6.3, 6.9, 1.6], M1: ['up', 0.75, 7.25, 0.3],
     IR3: ['up', 0.3, 3.4, 2.2], IR4: ['up', 2.6, 3.2, 2.2]
   };
   // nem okos, de fontos tárgyak jelölése (nem kattintható eszköz, csak felirat)
@@ -257,6 +286,7 @@
   // falhoz tolódik (a belső elrendezése nem változik). Így nem látszik vékony padlócsík a fal és a bútor között.
   (function snapPieces() {
     PIECES.forEach(function (p) {
+      if (p.abs) return;
       var arr = p.boxes.filter(Array.isArray); if (!arr.length) return;
       var F = FLOORS[p.fl], rooms = F.rooms.concat(p.fl === 'lo' ? [F.balcony] : []);
       var x0 = Math.min.apply(null, arr.map(function (q) { return q[0]; })), y0 = Math.min.apply(null, arr.map(function (q) { return q[1]; }));
@@ -336,6 +366,7 @@
       return R0 + (c - r0) * K - c;
     }
     PIECES.forEach(function (pc) {
+      if (pc.abs) return;
       var xs = [], ys = [];
       pc.boxes.forEach(function (q) { if (Array.isArray(q)) { xs.push(q[0], q[0] + q[2]); ys.push(q[1], q[1] + q[3]); } else if (q.cyl) { xs.push(q.cyl[0] - q.cyl[2], q.cyl[0] + q.cyl[2]); ys.push(q.cyl[1] - q.cyl[2], q.cyl[1] + q.cyl[2]); } });
       if (!xs.length) return;
@@ -422,7 +453,7 @@
       top: pts([Q(u0, v0, zt), Q(u1, v0, zt), Q(u1, v1, zt), Q(u0, v1, zt)]),
       left: h > 0.001 ? pts([Q(u0, v1, z), Q(u1, v1, z), Q(u1, v1, zt), Q(u0, v1, zt)]) : '',
       right: h > 0.001 ? pts([Q(u1, v0, z), Q(u1, v1, z), Q(u1, v1, zt), Q(u1, v0, zt)]) : '',
-      c: c
+      c: c, e: [u0, u1, v0, v1, z, zt]
     };
   }
 
@@ -431,7 +462,29 @@
     var rc = pj.rot(cx, cy), T = pj.P(cx, cy, z + h), B = pj.P(cx, cy, z), rx = r * U * Math.SQRT2, ry = rx / 2;
     var side = 'M' + r1(T[0] - rx) + ',' + r1(T[1]) + 'L' + r1(B[0] - rx) + ',' + r1(B[1]) + 'A' + r1(rx) + ',' + r1(ry) + ' 0 0 0 ' + r1(B[0] + rx) + ',' + r1(B[1]) +
       'L' + r1(T[0] + rx) + ',' + r1(T[1]) + 'A' + r1(rx) + ',' + r1(ry) + ' 0 0 1 ' + r1(T[0] - rx) + ',' + r1(T[1]) + 'Z';
-    return { key: rc[0] + rc[1] + z * 0.01, cyl: { side: side, tx: r1(T[0]), ty: r1(T[1]), rx: r1(rx), ry: r1(ry) }, c: c };
+    return { key: rc[0] + rc[1] + z * 0.01, cyl: { side: side, tx: r1(T[0]), ty: r1(T[1]), rx: r1(rx), ry: r1(ry) }, c: c, e: [rc[0] - r * U, rc[0] + r * U, rc[1] - r * U, rc[1] + r * U, z, z + h] };
+  }
+
+  // Egy bútor dobozainak valódi takarási sorrendje: A előbb rajzolódik, mint B, ha A teljesen mögötte (kisebb u vagy v) vagy
+  // alatta van. A középpont szerinti régi sorrend hosszú bútornál téved (a könyvek fele eltűnt a polcról, a takaró az ágyról).
+  function depthSort(b) {
+    var n = b.length, E = 0.02, done = [], out = [], i, j;
+    b.sort(function (a, c) { return a.key - c.key; });
+    function before(p, q) {            // p-nek q előtt kell kirajzolódnia
+      var A = p.e, B = q.e, ab = A[1] <= B[0] + E || A[3] <= B[2] + E || A[5] <= B[4] + 0.002, ba = B[1] <= A[0] + E || B[3] <= A[2] + E || B[5] <= A[4] + 0.002;
+      return ab && !ba;
+    }
+    while (out.length < n) {
+      var pick = -1;
+      for (i = 0; i < n && pick < 0; i++) {
+        if (done[i]) continue;
+        for (j = 0; j < n; j++) if (j !== i && !done[j] && before(b[j], b[i])) break;
+        if (j === n) pick = i;
+      }
+      if (pick < 0) for (i = 0; i < n && pick < 0; i++) if (!done[i]) pick = i;      // körkörös takarás: marad a középpont szerinti
+      done[pick] = true; out.push(b[pick]);
+    }
+    return out;
   }
 
   // a fal oldala a nézőtől távol esik-e (forgatva)
@@ -499,6 +552,9 @@
   // ---- falak --------------------------------------------------------------------------------------
   function wallBoxes(pj, F, k) {
     var out = [], H = F.H, T = 0.22, TI = 0.12;
+    var bu = -1, bv = -1, bt; for (var bi = 0; bi < k; bi++) { bt = bu; bu = bv; bv = -bt; }
+    // dir 1: a nézőtől távolodva, -1: a néző felé van-e másik szoba a pont mögött / előtt
+    function roomBehind(x, y, dir) { for (var d = 0.3; d <= 2.7; d += 0.3) if (F.rooms.some(function (q) { var p = x + bu * d * (dir || 1), r = y + bv * d * (dir || 1); return p > q.x && p < q.x + q.w && r > q.y && r < q.y + q.d; })) return true; return false; }
     function spans(a, b, gaps) {
       var r = [[a, b]];
       (gaps || []).forEach(function (g) {
@@ -508,7 +564,9 @@
       });
       return r;
     }
-    function seg(axis, line, a, b, z, h, c, t, bias, alpha) {
+    function seg(axis, line, a, b, z, h, c, t, bias, alpha, wall, ends) {
+      // wall: 'far' = teljes magas távoli fal (ami mögött nincs szoba, az minden bútor ELŐTT rajzolódik ki, így nem vág bele
+      // semmibe), 'low' = alacsony fal; mindkettő varrat nélkül, csak a hosszanti éleken és a végein körvonallal
       // hosszú falat darabolunk, hogy a mélységrendezés a bútorokkal is jó legyen
       for (var s = a; s < b - 0.001; s += 0.7) {
         var e = Math.min(b, s + 0.7), bx;
@@ -516,27 +574,44 @@
         else bx = box(pj, line - t / 2, s, t, e - s, z, h, c, bias);
         if (alpha) bx.alpha = alpha;
         if (h > 0.9 && t > 0.08) bx.seam = true;
+        if (wall === 'far') { bx.seam = true; var mx = axis === 'x' ? (s + e) / 2 : line, my = axis === 'x' ? line : (s + e) / 2; if (!roomBehind(mx, my)) bx.key -= 1e5; }
+        if (wall) {
+          var e0 = line - t / 2, e1 = line + t / 2, zt = z + h, Pt = function (q, l, zz) { return axis === 'x' ? pj.P(q, l, zz) : pj.P(l, q, zz); }, ln = function (p, q) { return 'M' + r1(p[0]) + ',' + r1(p[1]) + 'L' + r1(q[0]) + ',' + r1(q[1]); };
+          // a legközelebbi alacsony külső fal minden bútor UTÁN: így semmi nem lóg át rajta
+          if (smoothNear && !roomBehind(axis === 'x' ? (s + e) / 2 : line, axis === 'x' ? line : (s + e) / 2, -1)) bx.key += 1e5;
+          if (wall === 'low') {
+            var nearL = pj.rot(axis === 'x' ? 0 : 1, axis === 'x' ? 1 : 0), org = pj.rot(0, 0), pos = (nearL[0] - org[0]) + (nearL[1] - org[1]) > 0, front = pos ? e1 : e0;   // a néző felőli oldal
+            bx.seam = 2; bx.edge = ln(Pt(s, e0, zt), Pt(e, e0, zt)) + ln(Pt(s, e1, zt), Pt(e, e1, zt)) + ln(Pt(s, front, z), Pt(e, front, z));
+            // a darab belső véglapja (ahol a fal folytatódik) nem rajzolódik ki
+            var dr = pj.rot(axis === 'x' ? 1 : 0, axis === 'x' ? 0 : 1), du = dr[0] - org[0], dz = dr[1] - org[1], endAt = du + dz > 0 ? [e, b] : [s, a];
+            if (Math.abs(endAt[0] - endAt[1]) > 0.002 || (ends && ends.some(function (v) { return Math.abs(endAt[1] - v) < 0.002; }))) { if (Math.abs(du) > Math.abs(dz)) bx.right = ''; else bx.left = ''; }
+            [[s, a], [e, b]].forEach(function (q) { if (Math.abs(q[0] - q[1]) < 0.002 && !(ends && ends.some(function (v) { return Math.abs(q[1] - v) < 0.002; }))) bx.edge += ln(Pt(q[0], e0, zt), Pt(q[0], e1, zt)) + ln(Pt(q[0], front, z), Pt(q[0], front, zt)); });
+          }
+        }
         out.push(bx);
       }
     }
     // befelé (a szoba felé) mutató irány a fal oldalából
     var INWARD = { N: [0, 1], S: [0, -1], E: [-1, 0], W: [1, 0] };
+    var smoothNear = false;
     F.outer.forEach(function (w) {
+      smoothNear = !far(w[4], k);
       var axis = w[1] === w[3] ? 'x' : 'y', line = axis === 'x' ? w[1] : w[0];
       var a = axis === 'x' ? Math.min(w[0], w[2]) : Math.min(w[1], w[3]), b = axis === 'x' ? Math.max(w[0], w[2]) : Math.max(w[1], w[3]);
       var isFar = tallWall(F, w, k), side = w[4], low = w[6] && w[6].low;
       var off = (side === 'N' || side === 'W') ? -T / 2 : T / 2;     // a fal a szoba külső oldalán áll
       var col = F === FLOORS.up ? C.WALLW : (side === 'E' && w[1] < 6 ? C.WALLS : C.WALL);
-      var h = isFar ? (low || H) : 0.4, L = line + off;
-      spans(a, b, (w[5] || []).map(function (g) { return [g[0], g[1]]; })).forEach(function (sp) { seg(axis, L, sp[0], sp[1], 0, h, isFar && !low ? col : C.LOW, T); });
+            var h = isFar ? (low || H) : 0.4, L = line + off, smooth = [a, b];     // itt nem kell végzárás: a sarok és az ablak alatti fal folytatódik
+      (w[5] || []).forEach(function (g) { if ((g[3] != null ? g[3] : g[2] === 'w' ? 0.9 : 0) >= h) smooth.push(g[0], g[1]); });
+      spans(a, b, (w[5] || []).map(function (g) { return [g[0], g[1]]; })).forEach(function (sp) { seg(axis, L, sp[0], sp[1], 0, h, isFar && !low ? col : C.LOW, T, 0, 0, isFar && !low ? 'far' : 'low', smooth); });
       (w[5] || []).forEach(function (g) {
         var kind = g[2], sill = g[3] != null ? g[3] : (kind === 'w' ? 0.9 : 0), top = g[4] != null ? g[4] : (kind === 'w' ? 2.4 : kind === 'g' ? 2.5 : 2.15);
         var solid = isFar && !low, frame = C.WHITE;
-        if (sill > 0) seg(axis, L, g[0], g[1], 0, Math.min(sill, h), solid ? col : C.LOW, T);
-        if (solid && top < H) seg(axis, L, g[0], g[1], top, H - top, col, T);
+        if (sill > 0) seg(axis, L, g[0], g[1], 0, Math.min(sill, h), solid ? col : C.LOW, T, 0, 0, solid ? 'far' : 'low', smooth);
+        if (solid && top < H) seg(axis, L, g[0], g[1], top, H - top, col, T, 0, 0, 'far');
         if (kind === 'w' || kind === 'g') {
           // üveg: távoli falon telt, közeli/alacsony falon áttetsző, hogy belássunk
-          seg(axis, L, g[0], g[1], sill, top - sill, C.GLASS, 0.04, 0.05, solid ? 0 : 0.42);
+          seg(axis, L, g[0], g[1], sill, top - sill, C.GLASS, 0.04, 0.05, solid ? 0 : 0.42, solid ? 'far' : null);
         }
         if (!solid) {
           // keret: két oldaltok és a szemöldök, hogy a közeli falon is látsszon az ablak / ajtó
@@ -558,10 +633,32 @@
         }
       });
     });
+    // kiugró sarkok: a két fal közti hiányzó négyzet kitöltése (különben csorba a ház sarka)
+    var inRoom = function (x, y) { return F.rooms.some(function (q) { return !q.open && x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.d; }); }, NV = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
+    F.outer.forEach(function (w) { if (w[1] !== w[3]) return; F.outer.forEach(function (v) {
+      if (v[0] !== v[2]) return;
+      [w[0], w[2]].forEach(function (x) { [v[1], v[3]].forEach(function (y) {
+        if (Math.abs(x - v[0]) > 0.01 || Math.abs(y - w[1]) > 0.01) return;
+        var nx = NV[v[4]][0], ny = NV[w[4]][1];
+        if (!inRoom(x - nx * 0.2, y - ny * 0.2) || inRoom(x + nx * 0.2, y - ny * 0.2) || inRoom(x - nx * 0.2, y + ny * 0.2)) return;
+        var full = function (q) { return tallWall(F, q, k) && !(q[6] && q[6].low); }, tall = full(w) && full(v), h = tall ? H : 0.4;
+        var bx = box(pj, Math.min(x, x + nx * T), Math.min(y, y + ny * T), T, T, 0, h, tall ? (F === FLOORS.up ? C.WALLW : C.WALL) : C.LOW);
+        if (tall) { bx.seam = true; bx.key -= 1e5; } else {
+          var X = x + nx * T, Y = y + ny * T, p = pj.P, ln = function (a, b) { return 'M' + r1(a[0]) + ',' + r1(a[1]) + 'L' + r1(b[0]) + ',' + r1(b[1]); };
+          var o0 = pj.rot(0, 0), dv = pj.rot(nx, 0), dw = pj.rot(0, ny), fv = dv[0] + dv[1] - o0[0] - o0[1] > 0, fw = dw[0] + dw[1] - o0[0] - o0[1] > 0;
+          bx.seam = 2; bx.edge = ln(p(X, y, h), p(X, Y, h)) + ln(p(x, Y, h), p(X, Y, h));
+          if (fv) bx.edge += ln(p(X, y, 0), p(X, Y, 0)); if (fw) bx.edge += ln(p(x, Y, 0), p(X, Y, 0));
+          if (fv && fw && !roomBehind(X, Y, -1)) bx.key += 1e5;
+          if (fv || fw) bx.edge += ln(p(X, Y, 0), p(X, Y, h));
+        }
+        out.push(bx);
+      }); });
+    }); });
+    smoothNear = false;
     F.inner.forEach(function (w) {
       var axis = w[1] === w[3] ? 'x' : 'y', line = axis === 'x' ? w[1] : w[0];
       var a = axis === 'x' ? w[0] : w[1], b = axis === 'x' ? w[2] : w[3];
-      var o = w[5] || {}; spans(a, b, w[4]).forEach(function (s) { seg(axis, line, s[0], s[1], 0, 0.75, o.col ? C[o.col] : C.INNER, o.t || TI); });
+      var o = w[5] || {}; spans(a, b, w[4]).forEach(function (s) { seg(axis, line, s[0], s[1], 0, F.innerH || 0.75, o.col ? C[o.col] : C.INNER, o.t || TI, 0, 0, 'low'); });
     });
     return out;
   }
@@ -587,7 +684,8 @@
       var floorPolys = F.rooms.map(function (r) {
         var pat = floorPattern(pj, r);
         return { id: r.id, n: r.n, p: pts([P(r.x, r.y, 0), P(r.x + r.w, r.y, 0), P(r.x + r.w, r.y + r.d, 0), P(r.x, r.y + r.d, 0)]),
-          fill: pat.fill, lc: pat.lc, lines: pat.lines, label: P(r.x + r.w / 2, r.y + r.d / 2, 0), open: !!r.open };
+          fill: pat.fill, lc: pat.lc, lines: pat.lines, label: r.tag ? P(r.tag[0] * K, r.tag[1] * K, 0) : P(r.x + r.w / 2, r.y + r.d / 2, 0), open: !!r.open,
+          spots: (function () { var o = [], i, j; for (i = 1; i < 8; i++) for (j = 1; j < 10; j++) o.push(P(r.x + r.w * i / 8, r.y + r.d * j / 10, 0)); return o; })() };
       });
       // födém (vastag lemez a szint alatt), szobánként, hogy az L-alak is jó legyen
       var slab = F.rooms.map(function (r) { return box(pj, r.x - 0.12, r.y - 0.12, r.w + 0.24, r.d + 0.24, -0.45, 0.45, r.open ? C.DECK : C.SLAB); });
@@ -598,14 +696,7 @@
         items.push({ kind: 'wall', key: 0, boxes: [box(pj, hl.x, hl.y, hl.w, hl.d, -0.02, 0.03, C.DARK, -999)] });
         items.push({ kind: 'wall', key: 0, boxes: [box(pj, hl.x + hl.w, hl.y, 0.05, hl.d, 0, 0.95, C.WHITE)] });
       }
-      if (F.beams) {
-        // látszó sötét gerendák (fogópár) a tetőtérben
-        [[0, 1.4], [0, 3.2], [2.45, 1.4], [2.45, 3.2]].forEach(function (g) {
-          var w = g[0] === 0 ? 2.33 : 2.1;
-          items.push({ kind: 'wall', key: 0, boxes: [box(pj, g[0], g[1], w, 0.14, 2.55, 0.16, C.BEAM, 2)] });
-        });
-        items.forEach(function (it) { it.key = it.boxes[0].key; });
-      }
+      items.forEach(function (it) { it.key = it.boxes[0].key; });
       if (f === 'lo') {
         var bc = F.balcony, rail = [];
         // áttört díszes mellvéd: korlátpálcák, felső korlát, rajta a LED-füzér (C8)
@@ -639,7 +730,7 @@
         if (!bxs.length) return;
         var key = bxs.reduce(function (m, q) { return Math.max(m, q.key); }, -1e9);
         // a doboz-csoporton belül a kirajzolás a saját mélység szerint
-        bxs.sort(function (a, c) { return a.key - c.key; });
+        bxs = depthSort(bxs);
         items.push({ kind: 'piece', id: p.id, name: p.name, drag: p.drag, key: key, boxes: bxs });
       });
       items.sort(function (a, c) { return a.key - c.key; });
