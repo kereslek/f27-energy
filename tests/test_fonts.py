@@ -22,9 +22,25 @@ class HungarianFontTest(unittest.TestCase):
     def test_font_file_and_face(self):
         self.assertTrue((ROOT / "web/fonts/QuestDisplay-Regular.woff2").is_file())
         self.assertTrue((ROOT / "web/fonts/OFL-QuestDisplay.txt").is_file())
-        for page in ("web/index.html", "web/o2b/index.html"):
-            s = (ROOT / page).read_text(encoding="utf-8")
-            self.assertRegex(s, r'@font-face\{font-family:"Quest Display";src:url\("(\.\./)?fonts/QuestDisplay-Regular\.woff2"\)')
+        s = (ROOT / "web/index.html").read_text(encoding="utf-8")
+        self.assertRegex(s, r'@font-face\{font-family:"Quest Display";src:url\("(\.\./)?fonts/QuestDisplay-Regular\.woff2"\)')
+
+    def test_o2b_fonts(self):
+        """O2B (C2 dizájn, 2026.12.25): Literata a címsor, Schibsted Grotesk a többi, saját szerverről, ő ű Ő Ű-vel."""
+        s = (ROOT / "web/o2b/index.html").read_text(encoding="utf-8")
+        for name in ("Literata", "SchibstedGrotesk"):
+            for part in ("latin", "latin-ext"):
+                self.assertIn(f"../fonts/{name}-{part}.woff2", s)
+            self.assertTrue((ROOT / f"web/fonts/OFL-{name}.txt").is_file())
+            try:
+                from fontTools.ttLib import TTFont
+            except ImportError:
+                self.skipTest("fontTools nincs telepítve")
+            cmap = set()
+            for part in ("latin", "latin-ext"):
+                cmap |= set(TTFont(ROOT / f"web/fonts/{name}-{part}.woff2").getBestCmap())
+            for cp in (0x151, 0x171, 0x150, 0x170, 0xF6, 0xFC, 0xF3, 0xFA, 0xE9, 0xE1, 0xED):
+                self.assertIn(cp, cmap, f"{name} {hex(cp)}")
 
     def test_font_has_hungarian_glyphs(self):
         try:

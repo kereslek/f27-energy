@@ -282,7 +282,7 @@
         '<label class="f27a-f"><span>KINEK? (nem kötelező, csak neked)</span><input id="f27a-note" maxlength="60" placeholder="pl. Péter, Kati néni"></label>' +
         '<label class="f27a-f"><span>MEDDIG ÉLJEN?</span><select id="f27a-dur"><option value="">59:59 (bemutató)</option><option value="24">1 nap</option><option value="168">7 nap (pl. menedzser, takarító)</option></select></label>' +
         '<button class="f27a-btn" type="button" id="f27a-mk">Új bemutató link</button><div class="f27a-err" id="f27a-e1"></div>' +
-        '<div id="f27a-new"></div><h3 style="margin:14px 0 4px;font:400 18px \'Quest Display,Lilita One\',sans-serif">Az elmúlt 7 nap linkjei</h3><ul class="f27a-list" id="f27a-links"><li class="s">Betöltés…</li></ul>';
+        '<div id="f27a-new"></div><h3 style="margin:14px 0 4px;font:400 18px \'Quest Display\',\'Lilita One\',sans-serif">Az elmúlt 7 nap linkjei</h3><ul class="f27a-list" id="f27a-links"><li class="s">Betöltés…</li></ul>';
       body.querySelector('#f27a-mk').addEventListener('click', function () {
         var btn = this, note = body.querySelector('#f27a-note').value, hrs = +(body.querySelector('#f27a-dur').value || 0);
         btn.disabled = true; body.querySelector('#f27a-e1').textContent = '';

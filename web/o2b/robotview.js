@@ -119,8 +119,8 @@
       }
     });
     var drawn = m.src === 'roborock';                  // a Roborock képén a robot és a dokk már rajta van
-    if (m.charger && !drawn) ov += '<g transform="translate(' + m.charger[0] + ',' + m.charger[1] + ')"><rect x="-7" y="-7" width="14" height="14" rx="3" fill="#2fa56b" stroke="#fff" stroke-width="2"/><path d="M-2 -4 L2 -1 L-1 0 L2 4" stroke="#fff" stroke-width="1.6" fill="none"/></g>';
-    if (m.robot && !drawn) ov += '<g class="rv-bot" transform="translate(' + m.robot[0] + ',' + m.robot[1] + ')"><circle r="12" fill="#14a38b" opacity=".25" class="rv-pulse"/><circle r="7.5" fill="#14a38b" stroke="#fff" stroke-width="2.5"/></g>';
+    if (m.charger && !drawn) ov += '<g transform="translate(' + m.charger[0] + ',' + m.charger[1] + ')"><rect x="-7" y="-7" width="14" height="14" rx="3" fill="#17915c" stroke="#fff" stroke-width="2"/><path d="M-2 -4 L2 -1 L-1 0 L2 4" stroke="#fff" stroke-width="1.6" fill="none"/></g>';
+    if (m.robot && !drawn) ov += '<g class="rv-bot" transform="translate(' + m.robot[0] + ',' + m.robot[1] + ')"><circle r="12" fill="#0d7a5a" opacity=".25" class="rv-pulse"/><circle r="7.5" fill="#0d7a5a" stroke="#fff" stroke-width="2.5"/></g>';
     ov += '</svg>';
     return '<div class="rv"><div class="rv-map" style="aspect-ratio:' + m.w + '/' + m.h + '"><img src="' + src + '" alt="A robot saját térképe" draggable="false">' + ov + '</div>' +
       '<div class="rv-leg"><span><i class="b"></i>robot</span><span><i class="d"></i>dokk</span>' + (m.updated_at ? '<span class="t">frissítve ' + esc(ago(Date.parse(m.updated_at))) + ' ezelőtt</span>' : '') + '</div>' +

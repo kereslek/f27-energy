@@ -16,7 +16,7 @@
   var DAYS = ['H', 'K', 'Sze', 'Cs', 'P', 'Szo', 'V'];
   var DAYS_L = ['hétfő', 'kedd', 'szerda', 'csütörtök', 'péntek', 'szombat', 'vasárnap'];
   var PS = [['Éjjel', '0-6', 0, 6], ['Reggel', '6-9', 6, 9], ['Napközben', '9-17', 9, 17], ['Este', '17-22', 17, 22], ['Késő este', '22-24', 22, 24]];
-  var PAL = ['#eef0f5', '#e6e2ff', '#c9c1fb', '#a99cf2', '#8a7fe0', '#6a5cc8', '#4b3fa3'];
+  var PAL = ['#f3efe5', '#e0e4fa', '#bcc7f5', '#90a1ee', '#6277e5', '#2344d8', '#172f9e'];
   var fmt = null, hcache = {};
   try { fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Budapest', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }); } catch (e) { fmt = null; }
 
@@ -107,7 +107,7 @@
     return mo[x.getUTCMonth()] + ' ' + x.getUTCDate() + '.';
   }
   function col(v) { return PAL[v <= 0 ? 0 : v <= 1 ? 1 : v <= 3 ? 2 : v <= 5 ? 3 : v <= 8 ? 4 : v <= 11 ? 5 : 6]; }
-  function dcol(v) { return Math.abs(v) < 1 ? '#eef0f5' : v > 0 ? (v > 3 ? '#ff7a45' : '#ffc2a6') : (v < -3 ? '#4f86e8' : '#bcd2fb'); }
+  function dcol(v) { return Math.abs(v) < 1 ? '#f3efe5' : v > 0 ? (v > 3 ? '#d4462a' : '#ffc2a6') : (v < -3 ? '#2344d8' : '#bcd2fb'); }
   function num(v) { return String(Math.round(v * 10) / 10).replace('.', ','); }
 
   function stateMsg() {
@@ -131,15 +131,15 @@
     var avgSum = prev.length ? avg.reduce(function (a, b) { return a + b; }, 0) : null;
     var avgSoFar = prev.length ? avg.slice(0, td.h + 1).reduce(function (a, b) { return a + b; }, 0) : null;
     var pk = today.slice(0, td.h + 1), pkH = pk.indexOf(Math.max.apply(null, pk));
-    var mx = Math.max.apply(null, today.concat(avg)) || 1, bw = 300 / 24, s = '<line x1="0" y1="80" x2="300" y2="80" stroke="#cfd3df" stroke-width="1"/>';
-    for (var h = 0; h <= td.h; h++) { var y = 80 - today[h] / mx * 66; s += '<rect x="' + (h * bw + 2).toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + (bw - 4).toFixed(1) + '" height="' + (80 - y).toFixed(1) + '" rx="2" fill="' + (h === td.h ? '#4b3fa3' : '#8a7fe0') + '"><title>' + h + ':00-' + (h + 1) + ':00: ' + today[h] + '</title></rect>'; }
-    if (prev.length) s += '<polyline points="' + avg.map(function (v, h) { return (h * bw + bw / 2).toFixed(1) + ',' + (80 - v / mx * 66).toFixed(1); }).join(' ') + '" fill="none" stroke="#6b7488" stroke-width="1.6" stroke-dasharray="4 3"/>';
-    [0, 6, 12, 18].forEach(function (h) { s += '<text x="' + (h * bw + 2) + '" y="93" font-size="10" fill="#6b7488">' + h + '</text>'; });
+    var mx = Math.max.apply(null, today.concat(avg)) || 1, bw = 300 / 24, s = '<line x1="0" y1="80" x2="300" y2="80" stroke="#d9d1be" stroke-width="1"/>';
+    for (var h = 0; h <= td.h; h++) { var y = 80 - today[h] / mx * 66; s += '<rect x="' + (h * bw + 2).toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + (bw - 4).toFixed(1) + '" height="' + (80 - y).toFixed(1) + '" rx="2" fill="' + (h === td.h ? '#4b3fa3' : '#2344d8') + '"><title>' + h + ':00-' + (h + 1) + ':00: ' + today[h] + '</title></rect>'; }
+    if (prev.length) s += '<polyline points="' + avg.map(function (v, h) { return (h * bw + bw / 2).toFixed(1) + ',' + (80 - v / mx * 66).toFixed(1); }).join(' ') + '" fill="none" stroke="#5e584c" stroke-width="1.6" stroke-dasharray="4 3"/>';
+    [0, 6, 12, 18].forEach(function (h) { s += '<text x="' + (h * bw + 2) + '" y="93" font-size="10" fill="#5e584c">' + h + '</text>'; });
     var cmp = avgSoFar ? Math.round((sum - avgSoFar) / Math.max(1, avgSoFar) * 100) : null;
     return '<div class="mo"><div class="sub">Mozgás ma <small>(mozgásos percek, óránként)</small></div>' +
       '<div class="mo-k"><div><small>Ma eddig</small><b>' + sum + '</b>' + (cmp != null ? '<em class="' + (cmp > 25 ? 'up' : cmp < -25 ? 'dn' : '') + '">' + (cmp > 0 ? '+' : '') + cmp + '%</em>' : '') + '</div>' +
       '<div><small>Átlagos ' + DAYS_L[td.wd] + '</small><b>' + (avgSum != null ? Math.round(avgSum) : '–') + '</b></div>' +
-      '<div><small>Csúcs ma</small><b>' + (sum ? pkH + 'h' : '–') + '</b></div></div>' +
+      '<div><small>Csúcs ma</small><b>' + (sum ? pkH + ' óra' : '–') + '</b></div></div>' +
       '<svg class="mo-sp" viewBox="0 0 300 96" role="img" aria-label="Mai mozgás óránként' + (prev.length ? ', szaggatottan egy átlagos ' + DAYS_L[td.wd] : '') + '">' + s + '</svg>' +
       (prev.length ? '<div class="mo-l"><i class="b"></i>ma <i class="d"></i>átlagos ' + DAYS_L[td.wd] + ' (előző ' + prev.length + ' hét)</div>' : '<div class="mo-l">Az átlaghoz legalább egy hét adat kell.</div>') +
       '<button type="button" class="btn sm mo-more" data-mo="open">Hetek és napszakok ›</button>' + demoNote() + '</div>';
@@ -154,7 +154,7 @@
     h += '<div class="mo-wk"><button type="button" class="mo-nav" data-mo="prev" aria-label="Előző hét"' + (prevOk ? '' : ' disabled') + '>‹</button><b aria-live="polite">' + (M.w === 0 ? 'Ez a hét' : M.w === 1 ? 'Múlt hét' : M.w + ' hete') + '<small>' + dayLbl(mon) + ' - ' + dayLbl(mon + 6) + '</small></b><button type="button" class="mo-nav" data-mo="next" aria-label="Következő hét"' + (M.w > 0 ? '' : ' disabled') + '>›</button></div>';
     var tot = 0, mx = [0, 0, 0], night = 0;
     wg.g.forEach(function (row, d) { row.forEach(function (v, x) { tot += v; if (v > mx[0]) mx = [v, d, x]; if (x < 6) night += v; }); });
-    h += '<div class="mo-k"><div><small>Összesen</small><b>' + tot + '</b></div><div><small>Csúcs</small><b>' + (tot ? DAYS[mx[1]] + ' ' + mx[2] + 'h' : '–') + '</b></div><div><small>Éjjel 0-6</small><b>' + night + '</b></div></div>';
+    h += '<div class="mo-k"><div><small>Összesen</small><b>' + tot + '</b></div><div><small>Csúcs</small><b>' + (tot ? DAYS[mx[1]] + ' ' + mx[2] + ' óra' : '–') + '</b></div><div><small>Éjjel 0-6</small><b>' + night + '</b></div></div>';
     var avg = avgGrid(M.w);
     if (M.view === 'wk') {
       h += '<div class="mo-seg sm" role="group" aria-label="Színezés"><button type="button" data-mo="cmp" data-c="0" aria-pressed="' + !M.cmp + '">Ez a hét</button><button type="button" data-mo="cmp" data-c="1" aria-pressed="' + M.cmp + '"' + (avg ? '' : ' disabled') + '>Eltérés a 4 hetes átlagtól</button></div>';
@@ -170,7 +170,7 @@
         });
       });
       h += '<div class="mo-hmw"><div class="mo-hm" role="group" aria-label="Mozgás napok és órák szerint">' + g + '</div></div>';
-      h += '<div class="mo-leg">' + (cmp ? '<span>kevesebb</span><i style="background:#4f86e8"></i><i style="background:#bcd2fb"></i><i style="background:#eef0f5"></i><i style="background:#ffc2a6"></i><i style="background:#ff7a45"></i><span>több az átlagnál</span>' :
+      h += '<div class="mo-leg">' + (cmp ? '<span>kevesebb</span><i style="background:#2344d8"></i><i style="background:#bcd2fb"></i><i style="background:#f3efe5"></i><i style="background:#ffc2a6"></i><i style="background:#d4462a"></i><span>több az átlagnál</span>' :
         '<span>0</span>' + PAL.slice(1).map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('') + '<span>12+ perc/óra</span>') + '</div>';
       if (M.sel) {
         var sd = M.sel[0], sh = M.sel[1], sv = wg.g[sd][sh];

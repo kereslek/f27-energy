@@ -1,0 +1,31 @@
+// O2B felület-ellenőrzés. Előtte: (cd web && python3 -m http.server 8765). A képek a rendszer ideiglenes mappájába mennek.
+const {chromium,devices}=require('playwright');
+(async()=>{const m=process.argv[2],b=await chromium.launch();let ok=0,bad=0;const chk=(c,t)=>{if(c)ok++;else{bad++;console.log(m,'HIBA',t)}};
+const c=await b.newContext(m==='desk'?{viewport:{width:1440,height:900}}:{...devices['iPhone 13']});const p=await c.newPage();p.on('pageerror',e=>chk(0,'oldalhiba '+e.message));
+await p.route('**/*',r=>r.request().url().startsWith('http://localhost')?r.continue():r.abort());
+await p.goto('http://localhost:8765/o2b/?walker=0&pov=0');await p.waitForTimeout(1200);
+const on=x=>p.getAttribute(`#dock [data-lt=${x}] .tg`,'aria-checked'),vis=s=>p.isVisible(s);
+if(m==='phone'){const y0=await p.evaluate(()=>document.getElementById('app').scrollTop);const cdp=await c.newCDPSession(p);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:180,y:420}]});for(let i=1;i<=12;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:180,y:420-22*i}]});await p.waitForTimeout(16)}await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await p.waitForTimeout(300);const y1=await p.evaluate(()=>document.getElementById('app').scrollTop);chk(y1>y0+150,'a térképen kezdett húzás nem görget '+y0+'->'+y1);chk(!(await vis('#info'))&&!(await vis('#lampb')),'görgetés koppintásnak számított')}
+await p.click('#dock [data-lt=C2] .tg');await p.waitForTimeout(250);chk(await on('C2')==='false','lámpa KI');chk(/két lámpa/.test(await p.textContent('#hh1')),'címsor követi');chk(await vis('#undo'),'visszavonás látszik');
+await p.click('#b-undoact');await p.waitForTimeout(3900);chk(await on('C2')==='true','visszavonva');await p.waitForTimeout(5300);
+await p.click('.allk');await p.waitForTimeout(500);chk(await on('C3')==='false'&&/pihen/.test(await p.textContent('#hh1')),'Mind KI');
+const ov=await p.evaluate(()=>{const a=document.getElementById('toast'),u=document.getElementById('undo');if(a.hidden||u.hidden)return 0;const x=a.getBoundingClientRect(),y=u.getBoundingClientRect();return Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)});chk(ov<=0,'üzenet a visszavonáson '+ov);
+chk(await p.isDisabled('.allk'),'Mind KI letiltva');await p.click('#b-undoact');await p.waitForTimeout(9500);chk(await on('C3')==='true','Mind KI visszavonva');
+await p.click('#dock [data-lt=C3] .more');await p.waitForTimeout(300);chk(await vis('#info'),'adatlap a ⋯-ból');await p.keyboard.press('Escape');chk(!(await vis('#info')),'Esc adatlap');
+if(m==='phone')await p.evaluate(()=>document.getElementById('app').scrollTo(0,0));
+for(const r of ['lefekves','ebredes','elmegyek']){await p.click(`#routine [data-id=${r}]`);await p.waitForTimeout(200);chk(await vis('#rtd'),r+' nyílik');const f=await p.evaluate(()=>{const r=document.getElementById('rtbox').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth});chk(f,r+' elfér');chk(await p.locator('#rtbox [aria-label^="Bezárás"]').count()>0,r+' ✕');await p.keyboard.press('Escape');await p.waitForTimeout(120);chk(!(await vis('#rtd')),r+' Esc')}
+if(m==='phone')await p.evaluate(()=>document.getElementById('app').scrollTo(0,0));
+await p.waitForTimeout(200);
+// térképes lámpa
+const pin=await p.evaluate(()=>{const e=[...document.querySelectorAll('#pins .pin')].find(x=>x.outerHTML.includes('Dupla lámpa')||x.getAttribute('data-pink')==='C2');if(!e)return null;const cs=[...e.querySelectorAll('circle')],c=cs[cs.length-1];const r=(c||e).getBoundingClientRect();return[r.x+r.width/2,r.y+r.height/2]});
+if(pin){if(m==='phone')await p.touchscreen.tap(...pin);else await p.mouse.click(...pin);await p.waitForTimeout(300);chk(await vis('#lampb'),'térképi lámpa buborék');const g=await p.evaluate(()=>{const r=document.getElementById('lampb').getBoundingClientRect();return[r.left>=0,r.right<=innerWidth,r.top>=0]});chk(g.every(Boolean),'buborék a képen '+g);await p.screenshot({path:`${require('os').tmpdir()}/f-${m}-lamp.png`});await p.keyboard.press('Escape');chk(!(await vis('#lampb')),'Esc buborék')}else chk(0,'nincs C2 tű');
+// menük, szerkesztés
+for(const x of ['b-lay','b-more']){await p.click('#'+x);await p.waitForTimeout(150);await p.keyboard.press('Escape');await p.waitForTimeout(100)}
+await p.click('#b-more');await p.click('#b-edit');await p.waitForTimeout(400);await p.screenshot({path:`${require('os').tmpdir()}/f-${m}-edit.png`});chk(await p.evaluate(()=>document.getElementById('app').classList.contains('editing')||window.__o2b.st.edit),'szerkesztés');
+if(!(await vis('#b-edit')))await p.click('#b-more');await p.click('#b-edit');
+await p.waitForTimeout(200);if(m==='desk'){await p.mouse.move(500,450);await p.mouse.wheel(0,-400);await p.waitForTimeout(200);await p.screenshot({path:require('os').tmpdir()+'/f-desk-zoom.png'});await p.click('#b-fit');
+const a=await p.evaluate(()=>window.__o2b.st.vb.join());await p.setViewportSize({width:700,height:800});await p.waitForTimeout(500);chk(await vis('#tabbar'),'átméretezés keskenyre');chk(await p.evaluate(()=>!!document.querySelector('#stage>#floorbar')),'szintváltó átköltözik');await p.screenshot({path:require('os').tmpdir()+'/f-700.png'});await p.setViewportSize({width:1440,height:900});await p.waitForTimeout(500);chk(!(await vis('#tabbar')),'vissza szélesre');chk(a===await p.evaluate(()=>window.__o2b.st.vb.join()),'azonos illesztés')}
+else for(const t of ['ctl','heat','rob','pam']){await p.click(`#tabbar [data-tab=${t}]`);await p.waitForTimeout(250);const s=await p.evaluate(()=>[...document.querySelectorAll('[role=dialog]')].filter(e=>e.getClientRects().length).map(e=>!!e.querySelector('[aria-label^="Bezárás"]')));chk(s.length&&s.every(Boolean),t+' ✕');await p.keyboard.press('Escape');await p.waitForTimeout(150);chk(await p.getAttribute('#tabbar [data-tab=home]','aria-current')==='page',t+' Esc vissza')}
+// ő ű: a betűk tényleg a saját készletből
+chk(await p.evaluate(()=>{const x=document.createElement('canvas').getContext('2d');return['Literata','Schibsted Grotesk'].every(f=>[...'őűŐŰ'].every(ch=>{x.font=`600 80px "${f}",monospace`;const a=x.measureText(ch).width;x.font=`600 80px "${f}",cursive`;return Math.abs(a-x.measureText(ch).width)<.01}))}),'ő ű hiányzik');
+console.log(m,'OK',ok,'HIBA',bad);await b.close()})()

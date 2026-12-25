@@ -15,14 +15,14 @@
   // ---- színek (a F27 palettája) ----------------------------------------------------------------
   var C = {
     WOOD: ['#d99b5e', '#a8703f', '#8c5c33'], OAK: ['#e0b27a', '#c18f57', '#a87a45'], WALNUT: ['#7a4f2e', '#5e3c22', '#4d311c'],
-    DARK: ['#4a3324', '#36241a', '#2b1d14'], WHITE: ['#ffffff', '#e4e6ea', '#cfd3d9'], CREAM: ['#fff7e6', '#e6d8bc', '#d4c4a3'],
+    DARK: ['#4a3324', '#36241a', '#2b1d14'], WHITE: ['#fbf5ea', '#e8dcc6', '#d6c7ad'], CREAM: ['#fff7e6', '#e6d8bc', '#d4c4a3'],
     GREY: ['#cfd4d8', '#aab2b9', '#949da5'], DGREY: ['#8e969e', '#6f7780', '#5d646c'], BLACK: ['#3a3532', '#26221f', '#1c1916'],
     SAGE: ['#a9c1a0', '#8eaa86', '#7c9775'], VELVET: ['#3f8a5a', '#2f6f47', '#255a3a'], NAVY: ['#3d5a8a', '#2e4670', '#253a5e'],
     ORANGE: ['#d9874a', '#b86c35', '#9c5a2b'], BLUEC: ['#c3dcf0', '#9cc0de', '#86abcb'], GLASS: ['#cfeaff', '#a9d4f5', '#93c2e8'],
     STEEL: ['#b8bec8', '#8f96a3', '#7a818e'], LAMP: ['#fff0b3', '#ffd060', '#e8b440'], LEAF: ['#6dbb5a', '#4f9a40', '#3f8233'],
     LEAF2: ['#8fd16f', '#6cb354', '#5a9a45'], TERRA: ['#d8875c', '#b86c45', '#9c5a3a'], RUGB: ['#9fb8cf', '#7f9bb5', '#6c88a3'],
     LINEN: ['#fbf8f1', '#e3dccb', '#d2c9b4'], TAUPE: ['#b9a58a', '#9a8770', '#86755f'], SHAKER: ['#dfe3e3', '#c3c9c9', '#b0b7b7'], MARBLE: ['#f2f0ec', '#d9d5cd', '#c8c3b9'],
-    WALL: ['#6a4c38', '#f6e7c8', '#ead3a6'], WALLW: ['#6a4c38', '#ffffff', '#eef0f2'], WALLB: ['#6a4c38', '#4a6a9a', '#3d5a85'], WALLG: ['#6a4c38', '#a9c1a0', '#8eaa86'],
+    WALL: ['#5a3f2e', '#efdcc0', '#dcc4a0'], WALLW: ['#5a3f2e', '#f3ece0', '#e2d8c8'], WALLB: ['#6a4c38', '#4a6a9a', '#3d5a85'], WALLG: ['#6a4c38', '#a9c1a0', '#8eaa86'],
     WALLS: ['#3f4349', '#868d95', '#777e86'],   // a nappali TV-s keleti fala: sötétszürke dekorfal (fotó)
     LOW: ['#ffe0b0', '#d99a5e', '#b97c45'], INNER: ['#6a4c38', '#f6e7c8', '#e3cb9c'],
     SLAB: ['#e9b072', '#c97f4a', '#a8653a'], BEAM: ['#5a3a24', '#432a19', '#362114'], DECK: ['#c98d55', '#a8703f', '#8c5c33'],
@@ -307,13 +307,52 @@
     var a = PLAN_NORTH * Math.PI / 180;
     var d = [Math.sin(a), -Math.cos(a)];                        // észak a terven
     var e = [Math.sin(a + Math.PI / 2), -Math.cos(a + Math.PI / 2)];   // kelet a terven
-    var c = [4.8 + e[0] * 7.6, 7.2 + e[1] * 7.6];
-    return { c: c, d: d, e: e, len: 5.2 };
+    var c = [4.8 * K + e[0] * 7.6 * K, 7.2 * K + e[1] * 7.6 * K];
+    return { c: c, d: d, e: e, len: 5.2 * K };
   }
 
   // az iránytű a talajon (méterben, a lenti szint rendszerében): a lakástól keletre, szabad helyen
   var COMPASS = [10.2, 1.4];
 
+
+  // ---- a szobák K-szorosra nagyítva, hogy levegős legyen a térkép (a tulaj, 2026.12.21); a bútorok mérete marad ----
+  var K = (window.O2B_INFLATE || 1.35);
+  (function inflate() {
+    if (K === 1) return;
+    var sc = function (v) { return v * K; };
+    var mid = function (a, b) { var c = (a + b) / 2, h = (b - a) / 2; return [sc(c) - h, sc(c) + h]; };
+    ['lo', 'up'].forEach(function (f) {
+      var F = FLOORS[f];
+      F.rooms.forEach(function (r) { r.x = sc(r.x); r.y = sc(r.y); r.w = sc(r.w); r.d = sc(r.d); });
+      F.outer.forEach(function (w) { w[0] = sc(w[0]); w[1] = sc(w[1]); w[2] = sc(w[2]); w[3] = sc(w[3]); (w[5] || []).forEach(function (g) { var m = mid(g[0], g[1]); g[0] = m[0]; g[1] = m[1]; }); });
+      F.inner.forEach(function (w) { w[0] = sc(w[0]); w[1] = sc(w[1]); w[2] = sc(w[2]); w[3] = sc(w[3]); (w[4] || []).forEach(function (g) { var m = mid(g[0], g[1]); g[0] = m[0]; g[1] = m[1]; }); });
+      ['stairs', 'balcony', 'hole'].forEach(function (k) { var o = F[k]; if (!o) return; if (k === 'stairs') { o.x = sc(o.x); o.y = sc(o.y + o.d / 2) - o.d / 2; } else { o.x = sc(o.x); o.y = sc(o.y); o.w = sc(o.w); o.d = sc(o.d); } });
+    });
+    // a bútor: a falhoz simuló oldal a falnál marad, különben a szoba arányában vándorol
+    function shift1(a0, a1, r0, r1) {
+      var R0 = sc(r0), R1 = sc(r1), c = (a0 + a1) / 2;
+      if (a0 - r0 < 0.4) return R0 - r0;
+      if (r1 - a1 < 0.4) return R1 - r1;
+      return R0 + (c - r0) * K - c;
+    }
+    PIECES.forEach(function (pc) {
+      var xs = [], ys = [];
+      pc.boxes.forEach(function (q) { if (Array.isArray(q)) { xs.push(q[0], q[0] + q[2]); ys.push(q[1], q[1] + q[3]); } else if (q.cyl) { xs.push(q.cyl[0] - q.cyl[2], q.cyl[0] + q.cyl[2]); ys.push(q.cyl[1] - q.cyl[2], q.cyl[1] + q.cyl[2]); } });
+      if (!xs.length) return;
+      var x0 = Math.min.apply(0, xs), x1 = Math.max.apply(0, xs), y0 = Math.min.apply(0, ys), y1 = Math.max.apply(0, ys), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      var room = null;
+      FLOORS[pc.fl].rooms.forEach(function (r) { var rx = r.x / K, ry = r.y / K, rw = r.w / K, rd = r.d / K; if (cx >= rx - 0.05 && cx <= rx + rw + 0.05 && cy >= ry - 0.05 && cy <= ry + rd + 0.05) room = [rx, ry, rx + rw, ry + rd]; });
+      var dx = room ? shift1(x0, x1, room[0], room[2]) : sc(cx) - cx, dy = room ? shift1(y0, y1, room[1], room[3]) : sc(cy) - cy;
+      pc.boxes = pc.boxes.map(function (q) {
+        if (Array.isArray(q)) { var n = q.slice(); n[0] += dx; n[1] += dy; return n; }
+        if (q.cyl) { var cc = Object.assign({}, q); cc.cyl = q.cyl.slice(); cc.cyl[0] += dx; cc.cyl[1] += dy; return cc; }
+        return q;
+      });
+    });
+    Object.keys(PINS).forEach(function (k) { PINS[k][1] = sc(PINS[k][1]); PINS[k][2] = sc(PINS[k][2]); });
+    CAT_ROUTE.forEach(function (p) { p[1] = sc(p[1]); p[2] = sc(p[2]); });
+    COMPASS[0] = sc(COMPASS[0]); COMPASS[1] = sc(COMPASS[1]);
+  })();
   // ---- vetítés ------------------------------------------------------------------------------------
   function bounds(f) {
     var xs = [], ys = [];
@@ -329,7 +368,7 @@
   // jobb láthatóságért LIFT méterrel a valódi helye fölé emelve lebeg. Egy közös forgatási középpont
   // (az alsó szinté), így forgatva is egymás fölött maradnak.
   var LIFT = 4.6;
-  var OFF = { lo: [0, 0, 0], up: [0.2, 0.15, 3.0 + LIFT] };   // a hirdetés két alaprajza egyformán tájolt: a két szoba a nappali fölött, a felső fürdő a lenti fölött
+  var OFF = { lo: [0, 0, 0], up: [0.2 * (window.O2B_INFLATE || 1.35), 0.15, 3.0 + LIFT] };   // a hirdetés két alaprajza egyformán tájolt: a két szoba a nappali fölött, a felső fürdő a lenti fölött
   // A felső szint a valódi helyén áll az alaprajz szerint (OFF), a képernyőn viszont minden forgatásnál
   // a lenti fölé lebeg (képernyő-eltolás, SEP): így egyik nézetben sem lóg bele a lentibe, és nem
   // látszik "kiugrásnak" a ház oldalán. A szaggatott vezetők mutatják, mi van mi fölött.
@@ -462,6 +501,7 @@
         if (axis === 'x') bx = box(pj, s, line - t / 2, e - s, t, z, h, c, bias);
         else bx = box(pj, line - t / 2, s, t, e - s, z, h, c, bias);
         if (alpha) bx.alpha = alpha;
+        if (h > 0.9 && t > 0.08) bx.seam = true;
         out.push(bx);
       }
     }
@@ -618,7 +658,7 @@
           walk: pts([at(-S0.len, -1.6), at(S0.len, -1.6), at(S0.len, -0.8), at(-S0.len, -0.8)]),
           line: 'M' + r1(la[0]) + ',' + r1(la[1]) + 'L' + r1(lb[0]) + ',' + r1(lb[1]),
           lamps: [],
-          trees: [-0.1, 1.6, 3.3, 5.0].map(function (x) { return P(x, -2.6, 0); }),
+          trees: [-0.1, 1.6, 3.3, 5.0].map(function (x) { return P(x * K, -2.6 * K, 0); }),
           label: at(S0.len * 0.45, 0), ang: ang
         };
       }
@@ -633,6 +673,6 @@
 
   root.O2BScene = {
     U: U, INK: INK, FLOORS: FLOORS, PIECES: PIECES, PINS: PINS, CAT_ROUTE: CAT_ROUTE,
-    build: build, Proj: Proj, COMPASS: COMPASS, stairZ: stairZ, OFF: OFF, LIFT: LIFT, PLAN_NORTH: PLAN_NORTH, roomCenter: roomCenter, far: far
+    K: K, build: build, Proj: Proj, COMPASS: COMPASS, stairZ: stairZ, OFF: OFF, LIFT: LIFT, PLAN_NORTH: PLAN_NORTH, roomCenter: roomCenter, far: far
   };
 })(typeof window !== 'undefined' ? window : this);
