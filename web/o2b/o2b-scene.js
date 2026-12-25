@@ -439,7 +439,7 @@
   // a bútor doboza (x0, y0, x1, y1) 0,75 m-en belül van-e egy most a néző felé eső (alacsony) külső falhoz
   function nearOuter(F, k, x0, y0, x1, y1) {
     return F.outer.some(function (wl) {
-      if (far(wl[4], k)) return false;
+      if (tallWall(F, wl, k)) return false;
       if (wl[1] === wl[3]) { var a = Math.min(wl[0], wl[2]), b = Math.max(wl[0], wl[2]); return x0 < b && x1 > a && Math.min(Math.abs(y0 - wl[1]), Math.abs(y1 - wl[1])) < 0.75; }
       var a2 = Math.min(wl[1], wl[3]), b2 = Math.max(wl[1], wl[3]); return y0 < b2 && y1 > a2 && Math.min(Math.abs(x0 - wl[0]), Math.abs(x1 - wl[0])) < 0.75;
     });
@@ -448,6 +448,20 @@
     var n = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[side], u = n[0], v = n[1], t;
     for (var i = 0; i < k; i++) { t = u; u = -v; v = t; }
     return u < -0.5 || v < -0.5;
+  }
+
+  // 2026.12.25 (a tulaj: „a lenti fürdő hátsó fala kitakar egy csomó mindent”): csak az a távoli külső fal áll teljes
+  // magasságban, amely mögött (a nézőtől nézve) nincs másik szoba; a többi alacsony, mint a közeli falak
+  function tallWall(F, w, k) {
+    if (!far(w[4], k)) return false;
+    if (w[6] && w[6].low) return true;      // az erkélyfal eleve alacsony, a magassága és a függönye marad
+    var u = -1, v = -1, t, i, n = 12, hit = 0; for (i = 0; i < k; i++) { t = u; u = v; v = -t; }
+    for (i = 0; i < n; i++) {
+      var x = w[0] + (w[2] - w[0]) * (i + 0.5) / n, y = w[1] + (w[3] - w[1]) * (i + 0.5) / n, h = false;
+      for (var d = 0.3; d <= 2.4 && !h; d += 0.3) h = F.rooms.some(function (q) { var a = x + u * d, b = y + v * d; return a > q.x && a < q.x + q.w && b > q.y && b < q.y + q.d; });
+      if (h) hit++;
+    }
+    return hit / n < 0.35;
   }
 
   // ---- padlóminták --------------------------------------------------------------------------------
@@ -510,7 +524,7 @@
     F.outer.forEach(function (w) {
       var axis = w[1] === w[3] ? 'x' : 'y', line = axis === 'x' ? w[1] : w[0];
       var a = axis === 'x' ? Math.min(w[0], w[2]) : Math.min(w[1], w[3]), b = axis === 'x' ? Math.max(w[0], w[2]) : Math.max(w[1], w[3]);
-      var isFar = far(w[4], k), side = w[4], low = w[6] && w[6].low;
+      var isFar = tallWall(F, w, k), side = w[4], low = w[6] && w[6].low;
       var off = (side === 'N' || side === 'W') ? -T / 2 : T / 2;     // a fal a szoba külső oldalán áll
       var col = F === FLOORS.up ? C.WALLW : (side === 'E' && w[1] < 6 ? C.WALLS : C.WALL);
       var h = isFar ? (low || H) : 0.4, L = line + off;

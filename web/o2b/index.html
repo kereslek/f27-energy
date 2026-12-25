@@ -1128,6 +1128,44 @@ body.wide #app:has(#devsheet:not([hidden])) #routine{visibility:hidden}
 #info .ddh{padding-right:52px!important}
 @media (max-width:899px){#newver{top:auto!important;bottom:calc(92px + env(safe-area-inset-bottom,0px));height:auto;width:max-content;font-size:13px;gap:8px;padding:6px 6px 6px 16px!important;max-width:calc(100% - 24px);box-sizing:border-box;white-space:nowrap}}
 @media (max-width:374px){#newver{font-size:12.5px;gap:6px;padding-left:12px!important}#newver .btn{padding:0 10px}}
+/* 2026.12.25: karcsúbb felület (a tulaj: „túl vaskos gombok, túl nagy hőfokok”): kisebb vezérlők, nagyobb ház */
+#labels .rtag.pin{pointer-events:auto;cursor:pointer}
+#hhead h1{font-size:clamp(24px,3.6cqw,34px);margin-top:2px}
+#hstat{margin-top:8px;gap:5px}#hstat .chip{height:26px;font-size:12px;padding:0 10px 0 9px;gap:6px}#hstat .chip::before{width:7px;height:7px}
+#hbig .num,.wide #hbig .num{font-size:34px!important}
+#dtiles{gap:6px;border-radius:13px}
+#dock .lt,body.wide #dock.many .lt{flex:1 0 auto;flex-direction:row;align-items:center;gap:8px;min-width:0;min-height:42px;padding:0 2px 0 9px;border-radius:13px}
+#dock .lt .tx{width:auto}#dock .lt b{font-size:13px;font-weight:600}#dock .lt small{font-size:11.5px;line-height:1.2}
+#dock .lt:not(.on):not(.busy):not(.off) small{display:none}
+#dock .lt.on{box-shadow:0 0 0 1px rgba(160,104,0,.24)}
+#dock .tg{width:34px;height:20px;border-radius:10px}#dock .tg i{width:16px;height:16px;margin:2px}#dock .tg[aria-checked="true"] i{transform:translateX(14px);box-shadow:0 1px 3px rgba(0,0,0,.4)}
+#dock .tg::before{border-radius:13px}
+#dock .lt .more,body.wide #dock.many .more{position:relative;right:auto;top:auto;width:24px;height:42px}#dock .lt .more svg{width:15px;height:15px}
+#dock .allk{width:auto;padding:0 13px;border-radius:13px;font-size:13px;font-weight:600}
+body.wide #dock{left:12px;right:12px;bottom:12px;padding:6px;border-radius:19px}#dock{gap:6px}
+body.wide #hbig,body.wide #dock.many~#hbig,body.wide #stage:has(~#dock.many) #hbig{bottom:78px;right:24px}
+#routine .rtg{height:44px;border-radius:14px;font-size:13.5px;font-weight:600;gap:8px;box-shadow:0 0 0 1px rgba(70,52,20,.13)}
+#routine .rtg.now{box-shadow:none}#routine .rtg svg{width:17px;height:17px}
+body.wide #morehint:not([hidden]){bottom:50px;width:26px;height:26px;font-size:13px;box-shadow:0 0 0 3px #f3eee3}
+#chips{height:38px}#chips .chip+.chip::before{top:11px}
+#acts .btn{min-height:36px;font-size:13px}#acts #b-dev,#floorbar .fddb,#acts .fdd .btn{width:36px;height:36px;min-height:36px}
+.fseg{padding:3px}#floorbar .fseg button{min-height:30px;padding:0 13px;font-size:13px}#floorbar svg{width:16px;height:16px}
+#tools{right:14px;top:14px;padding:3px}#tools .btn{min-height:28px}#tools .btn.ib.sm{width:28px}
+.ip-char{width:52px;height:52px;border-radius:15px}.ip-char svg{width:43px;height:43px}#pmlead{font-size:17px}
+.pmt .r{min-height:42px}#pam .pmt .btn{min-height:32px;min-width:80px;font-size:13px;border-radius:10px}
+.onum .num{font-size:38px!important}
+body.wide #top{height:42px;top:14px}body.wide #page{top:68px}
+@media (max-width:899px){
+  #stage{height:clamp(350px,calc(100svh - 284px),560px)}#hstat .chip{height:28px}
+  #chips{height:40px}#chips .chip{height:40px}#chips .chip+.chip::before{top:12px}
+  #floorbar .fseg button{min-height:38px;padding:0 14px}#floorbar .fddb{width:42px;height:42px}
+  #acts .btn{min-height:40px}#dock{padding:8px}#dock .lt{min-height:44px;gap:7px;padding-left:8px}#dock .lt .more{width:28px;height:44px}#dock .allk{padding:0 11px}
+  #tabbar{padding:4px;border-radius:20px}#tabbar button{height:46px;border-radius:16px;gap:2px;font-size:11px}#tabbar svg{width:19px;height:19px}
+  #page{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}.tabfade{height:calc(76px + env(safe-area-inset-bottom,0px))}
+  #pam .pmt .btn{min-height:40px}
+}
+@media (max-width:374px){#hhead h1{font-size:21px}#cmp{transform:scale(.8);transform-origin:100% 0;top:6px}}
+body.wide #toast,body.wide #undo{bottom:86px}body.wide #app:has(#undo:not([hidden])) #toast{bottom:138px}
 </style>
 </head>
 <body>

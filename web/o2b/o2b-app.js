@@ -358,7 +358,7 @@
       var ig = el('g', it.kind === 'piece' ? { class: 'pc' + (it.drag ? ' mv' : '') + (st.sel === 'p:' + it.id ? ' sel' : '') + (drag && drag.id === it.id ? ' drag' : ''), 'data-piece': it.id } : { class: 'wall' }, g);
       it.boxes.forEach(function (bx) { drawBox(bx, ig); });
       if (it.kind === 'piece') {
-        var ti = el('title', {}, ig); ti.textContent = it.name + (it.drag && st.edit ? ' (húzható)' : '');
+        if (st.edit && it.drag) { var ti = el('title', {}, ig); ti.textContent = it.name + ' (húzható)'; }
       }
     });
   }
@@ -452,13 +452,13 @@
     })();
     // 1. szintfeliratok (csak ha mindkét szint látszik)
     if (st.floor === 'both') ['lo', 'up'].forEach(function (f) {
-      var b = scene.floors[f].bbox, fs = 20 * k, t = f === 'up' ? 'Fent, tetőtér' : 'Lent', x = Math.max(b.x0 + 6 * k, st.vb[0] + 10 * k), y = (b.y0 + b.y1) / 2 + (f === 'up' ? -10 : 40) * k;
+      var b = scene.floors[f].bbox, fs = 13 * k, t = f === 'up' ? 'Fent, tetőtér' : 'Lent', x = Math.max(b.x0 + 6 * k, st.vb[0] + 10 * k), y = (b.y0 + b.y1) / 2 + (f === 'up' ? -10 : 40) * k;
       var lv = el('text', { x: r1(x), y: r1(y), class: 'lvlab', style: 'font-size:' + r1(fs) + 'px;stroke-width:' + r1(5 * k) + 'px' }, gl);
       lv.textContent = t; take([x, y - fs, x + tw(t, fs), y + 4 * k]);
     });
     // 2. a látszó tűk listája (réteg, szint, offline)
     var byPink = {}; st.devs.forEach(function (d) { byPink[d.pink] = d; });
-    var R = 13 * k, P = [];
+    var R = (world.clientWidth < 700 ? 8.5 : 9.5) * k, P = [];
     FL.forEach(function (f) {
       scene.floors[f].pins.forEach(function (pn) {
         var d = byPink[pn.id] || DEFAULT_DEVS.filter(function (x) { return x.pink === pn.id; })[0];
@@ -471,10 +471,10 @@
     var pinSoft = P.map(function (q) { return [q.x - R, q.y - R, q.x + R, q.y + R]; });
     if (st.layers.heat) FL.forEach(function (f) {
       scene.floors[f].floors.forEach(function (fp) {
-        var rt = roomTemp(fp.id); if (!rt) return;
+        var rt = roomTemp(fp.id); if (!rt || (rt.t == null && !st.layers.lbl)) return;
         tagged[fp.id] = true;
-        // 2026.12.20 (a tulaj: „a hőmérők jelölői sokkal nagyobbak, mint az F27-ben, túl sokat takarnak”): F27-méret
-        var fs = 12.5 * k, nm = fp.id === 'erkely' ? 'Erkély' : fp.n, tv = rt.t == null ? '--' : fmt(rt.t) + '°', dot = 7 * k, pw = tw(tv, fs) + 20 * k + dot, w = pw + tw(nm, fs) + 7 * k, h = 26 * k;
+        // 2026.12.25 (a tulaj: „túl nagyok, túl sokat takarnak a szobából”): alapból csak egy kis szám, a szobanév a Minden felirat réteggel vagy rámutatva
+        var fs = 11 * k, nm = !st.layers.lbl ? '' : fp.id === 'erkely' ? 'Erkély' : fp.n, tv = rt.t == null ? '--' : fmt(rt.t) + '°', dot = 5 * k, pw = tw(tv, fs) + 14 * k + dot, w = pw + (nm ? tw(nm, fs) + 6 * k : 0), h = 17 * k;
         var offs = [[0, 0], [0, -20], [0, 20], [-36, 0], [36, 0], [0, -38], [0, 38], [-34, -24], [34, 24], [34, -24], [-34, 24], [0, -56], [0, 56], [-60, 0], [60, 0]];
         [70, 95, 125].forEach(function (rr) { for (var a = 0; a < 360; a += 30) offs.push([Math.cos(a * Math.PI / 180) * rr * 1.4, Math.sin(a * Math.PI / 180) * rr * 0.7]); });
         var c = offs.map(function (q) { return [fp.label[0] + q[0] * k, fp.label[1] + q[1] * k]; });
@@ -484,11 +484,11 @@
         if (cost(mk(pick)) > 0) { var w0 = w, p0 = pick; w = pw; pick = best(c, mk); if (cost(mk(pick)) > 0) { w = w0; pick = p0; } else nm = ''; }   // szűk helyen csak a hőfok
         obst.length -= pinSoft.length;
         var bx = take([pick[0] - w / 2, pick[1] - h / 2, pick[0] + w / 2, pick[1] + h / 2]); tagBoxes.push(bx);
-        var tg = el('g', { class: 'rtag' }, gl);
+        var th = st.devs.concat(DEFAULT_DEVS).filter(function (d) { return d.role === 'thermo' && d.room === fp.id && !isOff(d.pink); })[0], tg = el('g', th ? { class: 'rtag pin', 'data-pink': th.pink } : { class: 'rtag' }, gl);
         el('rect', { x: r1(bx[0]), y: r1(bx[1]), width: r1(w), height: r1(h), rx: r1(h / 2), fill: rt.c === 'hot' ? '#fff0d3' : rt.c === 'cold' ? '#e6ebfd' : '#fffdf9', stroke: 'rgba(70,52,20,.2)', 'stroke-width': r1(k) }, tg);
-        el('circle', { cx: r1(bx[0] + 9 * k + dot / 2), cy: r1(bx[1] + h / 2), r: r1(dot / 2), fill: HEAT_COL[rt.c] }, tg);
-        if (nm) { var t2 = el('text', { x: r1(bx[0] + 14 * k + dot), y: r1(bx[1] + h / 2 + fs * 0.35), class: 'rtn', style: 'font-size:' + r1(fs) + 'px' }, tg); t2.textContent = nm; }
-        var t1 = el('text', { x: r1(bx[2] - 10 * k), y: r1(bx[1] + h / 2 + fs * 0.35), 'text-anchor': 'end', class: 'rtt', style: 'font-size:' + r1(fs) + 'px' }, tg); t1.textContent = tv;
+        el('circle', { cx: r1(bx[0] + 6 * k + dot / 2), cy: r1(bx[1] + h / 2), r: r1(dot / 2), fill: HEAT_COL[rt.c] }, tg);
+        if (nm) { var t2 = el('text', { x: r1(bx[0] + 10 * k + dot), y: r1(bx[1] + h / 2 + fs * 0.35), class: 'rtn', style: 'font-size:' + r1(fs) + 'px' }, tg); t2.textContent = nm; }
+        var t1 = el('text', { x: r1(bx[2] - 5 * k), y: r1(bx[1] + h / 2 + fs * 0.35), 'text-anchor': 'end', class: 'rtt', style: 'font-size:' + r1(fs) + 'px' }, tg); t1.textContent = tv;
         var ti = el('title', {}, tg); ti.textContent = (fp.id === 'erkely' ? 'Erkély (kint)' : fp.n) + ': ' + (rt.t == null ? 'nincs friss mérés' : fmt(rt.t) + ' °C') + (fp.id === 'erkely' ? '' : ', cél ' + target() + ' °C') + (rt.n > 1 ? ' (' + rt.n + ' hőmérő átlaga)' : '');
       });
     });
@@ -546,7 +546,7 @@
         opts = full !== q.s.big ? [full, q.s.big] : [q.s.big];
       }
       for (var oi = 0; oi < opts.length; oi++) {
-        var lb = opts[oi], w = tw(lb, 12 * k) + 16 * k, h = 22 * k, c = [];
+        var lb = opts[oi], w = tw(lb, 11 * k) + 12 * k, h = 18 * k, c = [];
         c.push([q.x + R + 3 * k, q.y - h / 2, 0], [q.x - R - 3 * k - w, q.y - h / 2, 0], [q.x - w / 2, q.y - R - h - 3 * k, 0], [q.x - w / 2, q.y + R + 5 * k, 0],
           [q.x + R + 3 * k, q.y - h - 8 * k, 0], [q.x + R + 3 * k, q.y + 8 * k, 0], [q.x - R - 3 * k - w, q.y - h - 8 * k, 0], [q.x - R - 3 * k - w, q.y + 8 * k, 0]);
         [2.2, 3.4, 4.8].forEach(function (m) {
@@ -579,11 +579,11 @@
         var t = el('text', { x: r1(pick[0]), y: r1(pick[1] + 4 * k), 'text-anchor': 'middle', class: 'mark', style: 'font-size:' + r1(fs) + 'px' }, mg); t.textContent = m.t;
       });
     });
-    // 7. sima szobanevek (ahol nincs hőfok-címke)
-    FL.forEach(function (f) {
+    // 7. sima szobanevek (ahol nincs hőfok-címke), csak a Minden felirat réteggel
+    if (st.layers.lbl) FL.forEach(function (f) {
       scene.floors[f].floors.forEach(function (fp) {
         if (!fp.n || tagged[fp.id] || fp.id === 'erkely' || fp.id === 'lepcsohaz') return;
-        var fs = 14 * k, w = tw(fp.n, fs), h = fs * 1.05, lx = fp.label[0], ly = fp.label[1];
+        var fs = 11.5 * k, w = tw(fp.n, fs), h = fs * 1.05, lx = fp.label[0], ly = fp.label[1];
         var c = [[0, 0], [0, -18], [0, 18], [-34, 0], [34, 0], [0, -34], [0, 34], [-30, -22], [30, 22], [30, -22], [-30, 22]], pick = null;
         for (var n = 0; n < c.length; n++) { var x = lx + c[n][0] * k, y = ly + c[n][1] * k, b = [x - w / 2, y - h / 2, x + w / 2, y + h / 2]; if (!hits(b)) { pick = [x, y, b]; break; } }
         if (!pick) return;
@@ -601,16 +601,17 @@
         var lx = Math.max(q.vb[0], Math.min(q.x, q.vb[2])), ly = Math.max(q.vb[1], Math.min(q.y, q.vb[3]));
         el('line', { x1: r1(q.x), y1: r1(q.y), x2: r1(lx), y2: r1(ly), stroke: LN, 'stroke-width': r1(1.2 * k), opacity: 0.7 }, pg);
       }
-      if (pc.on) el('circle', { class: 'glow', cx: r1(q.x), cy: r1(q.y), r: r1(R + 7 * k), fill: pc.glow }, pg);
+      if (pc.on) el('circle', { class: 'glow', cx: r1(q.x), cy: r1(q.y), r: r1(R + 5 * k), fill: pc.glow }, pg);
       if (pc.alert) el('circle', { class: 'ring', cx: r1(q.x), cy: r1(q.y), r: r1(R), style: 'stroke-width:' + r1(3 * k) + 'px' }, pg);
       el('circle', { cx: r1(q.x), cy: r1(q.y + 2 * k), r: r1(R + 0.5 * k), fill: '#4a3710', opacity: 0.28 }, pg);
-      el('circle', { class: 'dot', cx: r1(q.x), cy: r1(q.y), r: r1(R), fill: pc.fill, style: 'stroke-width:' + r1(2.6 * k) + 'px' }, pg);
-      var is = 15 * k;
+      el('circle', { class: 'dot', cx: r1(q.x), cy: r1(q.y), r: r1(R), fill: pc.fill, style: 'stroke-width:' + r1(1.6 * k) + 'px' }, pg);
+      el('circle', { cx: r1(q.x), cy: r1(q.y), r: r1((world.clientWidth < 700 ? 18 : 13) * k), fill: 'transparent' }, pg);      // nagyobb koppintási terület, a rajz kicsi marad
+      var is = R * 1.2;
       el('use', { href: '#pi-' + pinIcon(d), x: r1(q.x - is / 2), y: r1(q.y - is / 2), width: r1(is), height: r1(is), style: 'color:' + pc.ic + ';stroke-width:' + r1(2.3) }, pg);
       if (q.vb) {
         var b = q.vb, w = b[2] - b[0];
-        el('rect', { class: 'vbg', x: r1(b[0]), y: r1(b[1]), width: r1(w), height: r1(b[3] - b[1]), rx: r1(11 * k), fill: s.cls === 'hot' ? '#fbe0d8' : s.cls === 'cold' ? '#e6ebfd' : pc.on && d.role === 'plug' ? '#ffedc2' : '#fffdf9', style: 'stroke-width:' + r1(k) + 'px' }, pg);
-        var vt = el('text', { class: 'vt', x: r1(b[0] + w / 2), y: r1(b[1] + 15.2 * k), 'text-anchor': 'middle', fill: INK, style: 'font-size:' + r1(12 * k) + 'px' }, pg); vt.textContent = q.lbl;
+        el('rect', { class: 'vbg', x: r1(b[0]), y: r1(b[1]), width: r1(w), height: r1(b[3] - b[1]), rx: r1(9 * k), fill: s.cls === 'hot' ? '#fbe0d8' : s.cls === 'cold' ? '#e6ebfd' : pc.on && d.role === 'plug' ? '#ffedc2' : '#fffdf9', style: 'stroke-width:' + r1(k) + 'px' }, pg);
+        var vt = el('text', { class: 'vt', x: r1(b[0] + w / 2), y: r1(b[1] + 12.8 * k), 'text-anchor': 'middle', fill: INK, style: 'font-size:' + r1(11 * k) + 'px' }, pg); vt.textContent = q.lbl;
       }
       // a bojler fűt (C1 konnektor, kb. 1,8 kW): villám és felszálló hőhullám a tű fölött
       if (pn.id === 'C1') {
@@ -798,7 +799,8 @@
         // a koppintást itt kezeljük: a pointer-elfogás miatt a böngésző a click eseményt a térképre küldheti a tű helyett
         var pg = p.target && p.target.closest ? p.target.closest('.pin') : null;
         if (pg) { st.tapAt = Date.now(); pinTap(pg.getAttribute('data-pink')); return; }
-        var pc = p.target && p.target.closest ? p.target.closest('[data-piece]') : null;
+        // 2026.12.25 (a tulaj: „vakajtó?! erre nincs szükségem”): bútorról és falról csak Szerkesztés módban nyílik kártya, akkor is csak a húzhatóról
+        var pc = st.edit && p.target && p.target.closest ? p.target.closest('.pc.mv') : null;
         if (pc) selectPiece(pc.getAttribute('data-piece')); else if (!(p.target && p.target.closest && (p.target.closest('.pin') || p.target.closest('#cat')))) { st.sel = null; if (st.lb) { st.lb = null; lbRender(); } showInfo(); drawItems('lo'); drawItems('up'); drawPins(); }
       }
     }
@@ -1208,7 +1210,7 @@
       var t = bx.querySelector('[data-lt="' + p + '"]'), on = plugOn(p), off = st.live && !plugOnline(p), w = on ? watts(st.latest[p].status) : null, busy = !!st.ctl.busy[p], b = t.querySelector('.tg');
       t.className = 'lt' + (on ? ' on' : '') + (off ? ' off' : '') + (busy ? ' busy' : '');
       b.setAttribute('aria-checked', on); b.disabled = ro || off || busy; t.title = ro ? roClause() : '';
-      var tx = off ? 'offline' : busy ? 'kapcsol…' : on ? (w ? fmt(w, 0) + ' W, ' + fmt(w / 1000 * A1_PRICE, 1) + ' Ft/óra' : 'ég') : 'nem ég', sm = t.querySelector('small'); if (sm.textContent !== tx) sm.textContent = tx;
+      var tx = off ? 'offline' : busy ? 'kapcsol…' : on ? (w ? fmt(w, 0) + ' W' : 'ég') : 'nem ég', sm = t.querySelector('small'); if (sm.textContent !== tx) sm.textContent = tx;
     });
     var al = bx.querySelector('.allk'); if (al) al.disabled = !litNow().length || !!st.ctl.busy.scene;
     dockEdge();
