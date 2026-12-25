@@ -131,6 +131,17 @@ Deno.test("kijelentkezés napján a megkezdett foglalás marad", () => {
   assertEquals(keepStarted(rows, { "airbnb:2026-12-17": "2026-12-14" }, "2026-12-13").length, 1);
   assertEquals(keepStarted(rows, { "airbnb:2026-12-17": "2026-12-13" }, "2026-12-13").length, 1);
 });
+Deno.test("az érkezés előtt eltűnt foglalás az érkezés után sem jön vissza", () => {
+  const known = { "airbnb:2026-12-26": "2026-12-24" };
+  const rows = [{ source: "airbnb", start_date: "2026-12-26", end_date: "2026-12-29" }];
+  // utoljára 12.21-én láttuk (érkezés előtt): 12.25-én nem vendég
+  assertEquals(keepStarted(rows, known, "2026-12-25", { "airbnb:2026-12-26": "2026-12-21" }).length, 1);
+  // az érkezés napján még a naptárban volt: a távozás napjáig bent marad
+  assertEquals(keepStarted(rows, known, "2026-12-25", { "airbnb:2026-12-26": "2026-12-24" }).length, 2);
+  const seen: Record<string, string> = {};
+  mergeStays([{ source: "booking", start_date: "2026-12-11", end_date: "2026-12-13" }], {}, seen, "2026-12-12");
+  assertEquals(seen["booking:2026-12-13"], "2026-12-12");
+});
 Deno.test("előfűtés csak hideg lakásnál", () => {
   const e = ctx({ guest_key: null, checkout: null, next_arrival: T0 + 12 * H, stage: 0 });
   assertEquals(a({ ...e, t2: 19.0 }), "on1");

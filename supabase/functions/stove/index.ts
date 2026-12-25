@@ -107,18 +107,23 @@ export function series(hist: Pt[], anchor: number | null, now: number, t2: numbe
   return pts;
 }
 type Bk = { source?: string; kind?: string; start_date: string; end_date: string };
-export function keepStarted(rows: Bk[], known: Record<string, string>, today: string): Bk[] {
+// seen: mikor láttuk utoljára a naptárban (forrás:távozás). Csak azt a foglalást tartjuk bent, amely az
+// érkezése napján vagy utána még a naptárban volt; az érkezés előtt eltűnt (lemondott) nem jön vissza
+// (2026.12.25: egy 12.22-én eltűnt 12.24-26-os foglalás 12.25 éjjel "vendégként" visszajött).
+export function keepStarted(rows: Bk[], known: Record<string, string>, today: string, seen?: Record<string, string>): Bk[] {
   const have = new Set(rows.map((r) => `${r.source}:${r.end_date}`));
   const out = [...rows];
   for (const [k, start] of Object.entries(known)) {
     const i = k.lastIndexOf(":"), src = k.slice(0, i), end = k.slice(i + 1);
+    if (seen && !(seen[k] && seen[k] >= start)) continue;
     if (!have.has(k) && start < today && today <= end) out.push({ source: src, kind: "kept", start_date: start, end_date: end });
   }
   return out;
 }
-export function mergeStays(rows: Bk[], known: Record<string, string>): Bk[] {
+export function mergeStays(rows: Bk[], known: Record<string, string>, seen?: Record<string, string>, today?: string): Bk[] {
   return rows.map((r) => {
     const k = `${r.source}:${r.end_date}`, first = known[k];
+    if (seen && today) seen[k] = today;
     if (first && first < r.start_date) return { ...r, start_date: first };
     known[k] = r.start_date;
     return r;
@@ -464,7 +469,7 @@ export async function run(mode: string) {
   const now = Date.now();
   const iso = (ms: number | null | undefined) => (ms == null ? null : new Date(ms).toISOString());
   const state: State = (await getState("stove")) || {};
-  state.guests ||= {}; state.stays ||= {}; state.ignore ||= {};
+  state.guests ||= {}; state.stays ||= {}; state.ignore ||= {}; state.seen ||= {};
   const entry: Record<string, any> = { t: new Date(now).toISOString(), mode, src: "edge" };
   try {
     const devs: any[] = await rest("GET", "devices?select=pink,tuya_device_id,meta");
@@ -519,10 +524,12 @@ export async function run(mode: string) {
     const yday = bpDate(now - 24 * H);
     let rows: Bk[] = await rest("GET", `bookings?select=source,kind,start_date,end_date&end_date=gte.${yday}&order=start_date.asc&limit=200`);
     const known: Record<string, string> = state.stays;
-    rows = mergeStays(rows, known);
-    rows = keepStarted(rows, known, today);
+    const seen: Record<string, string> = state.seen;
+    rows = mergeStays(rows, known, seen, today);
+    rows = keepStarted(rows, known, today, seen);
     const cut = bpDate(now - 14 * 24 * H);
     for (const k of Object.keys(known)) if (k.slice(k.lastIndexOf(":") + 1) < cut) delete known[k];
+    for (const k of Object.keys(seen)) if (k.slice(k.lastIndexOf(":") + 1) < cut) delete seen[k];
     // a tulaj szerint nem valódi vendég (pl. lemondás után beragadt naptár): "ures" mód jelöli meg a mostanit
     const ign: Record<string, string> = state.ignore;
     if (mode === "ures") {

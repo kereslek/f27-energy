@@ -177,6 +177,14 @@ def test_checkout_day_booking_kept():
     assert len(keep_started(rows, {"airbnb:2026-12-17": "2026-12-13"}, "2026-12-13")) == 1
 
 
+def test_cancelled_before_arrival_not_resurrected():
+    from f27.stove_ctl import keep_started
+    known = {"airbnb:2026-12-26": "2026-12-24"}
+    rows = [{"source": "airbnb", "start_date": "2026-12-26", "end_date": "2026-12-29"}]
+    assert len(keep_started(rows, known, "2026-12-25", {"airbnb:2026-12-26": "2026-12-21"})) == 1
+    assert len(keep_started(rows, known, "2026-12-25", {"airbnb:2026-12-26": "2026-12-24"})) == 2
+
+
 def test_preheat_only_when_cold():
     """A tulaj (2026.12.13): kb. 12 órával az érkezés előtt 1-es fokozat, de csak ha hideg a lakás;
     a vendéget 20,5-21,5 °C-os nagy szobába fogadjuk."""
