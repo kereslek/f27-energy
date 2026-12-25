@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { band, bpAt, CAP_TAG, Ctx, decide, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { band, bpAt, CAP_TAG, Ctx, decide, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -277,4 +277,23 @@ Deno.test("jelenlét: kijelentkezés után 24 óráig nem számít", async () =>
   assert(presenceRecentOf(pt, [], now, true));
   assert(!presenceRecentOf(now - 9 * H, [], now, true));
   assert(!presenceRecentOf(pt, [], now));          // 2026.12.20 óta kikapcsolva: csak a naptár dönt
+});
+
+Deno.test("a jövőbe csúszott érkezés (rövidebb foglalás) nem tart fűtést a régi dátumtól", () => {
+  const known: Record<string, string> = { "airbnb:2026-12-29": "2026-12-26" };
+  const r = mergeStays([{ source: "airbnb", start_date: "2026-12-27", end_date: "2026-12-29" }], known, {}, "2026-12-25");
+  assertEquals(r[0].start_date, "2026-12-27");
+  // a letöltött éjszaka miatti csúszás (az új érkezés ma): a régi marad
+  const k2: Record<string, string> = { "booking:2026-12-13": "2026-12-11" };
+  const r2 = mergeStays([{ source: "booking", start_date: "2026-12-12", end_date: "2026-12-13" }], k2, {}, "2026-12-12");
+  assertEquals(r2[0].start_date, "2026-12-11");
+});
+Deno.test("fantomvendég: 12 órája bent a naptár szerint, de semmi jel", () => {
+  const g = { guest_key: "airbnb:2026-12-24:2026-12-26" };
+  const arr = bpAt("2026-12-24", 15);
+  assertEquals(ghostGuest(g, null, arr + 13 * H), true);
+  assertEquals(ghostGuest(g, null, arr + 6 * H), false);
+  assertEquals(ghostGuest(g, arr + 1 * H, arr + 13 * H), false);
+  assertEquals(ghostGuest(g, arr - 30 * H, arr + 13 * H), true);
+  assertEquals(ghostGuest({ guest_key: null }, null, arr + 13 * H), false);
 });

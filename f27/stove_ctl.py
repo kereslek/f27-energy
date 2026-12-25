@@ -214,7 +214,8 @@ def merge_stays(rows: list[dict], known: dict, seen: dict | None = None, today: 
         if seen is not None and today:
             seen[k] = today
         first = known.get(k)
-        if first and first < r["start_date"]:
+        # csak az eltelt éjszakák miatti csúszás (az új érkezés legfeljebb ma); a jövőbe csúszott érkezés érvényes
+        if first and first < r["start_date"] and (not today or r["start_date"] <= today):
             r = dict(r, start_date=first)
         else:
             known[k] = r["start_date"]

@@ -124,10 +124,22 @@ export function mergeStays(rows: Bk[], known: Record<string, string>, seen?: Rec
   return rows.map((r) => {
     const k = `${r.source}:${r.end_date}`, first = known[k];
     if (seen && today) seen[k] = today;
-    if (first && first < r.start_date) return { ...r, start_date: first };
+    // a Booking-export a letöltött éjszakákat elhagyja: ekkor az új érkezés legfeljebb ma. Ha a jövőbe csúszott
+    // (a vendég később jön, rövidebb lett a foglalás), az új dátum érvényes, a régi nem tart fűtést
+    if (first && first < r.start_date && (!today || r.start_date <= today)) return { ...r, start_date: first };
     known[k] = r.start_date;
     return r;
   });
+}
+// Naptár szerint vendég van bent, de az érkezés óta GHOST_H órája semmi jel (ajtó, víz, főzés, ablak):
+// valószínűleg nincs vendég (lemondás, beragadt naptár). Csak jelez, nem kapcsol.
+export const GHOST_H = 12;
+export function ghostGuest(stay: { guest_key: string | null }, presT: number | null, now: number): boolean {
+  if (!stay.guest_key) return false;
+  const start = stay.guest_key.split(":")[1];
+  const arr = bpAt(start, CHECKIN_H);
+  if (now - arr < GHOST_H * H) return false;
+  return presT == null || presT < arr - 2 * H;
 }
 export type Stay = { guest_key: string | null; checkout: number | null; next_arrival: number | null; arrival?: number };
 export function stayInfo(rows: Bk[], now: number): Stay {
@@ -628,6 +640,15 @@ export async function run(mode: string) {
       await push(hardWord ? `${TAG} kályha: ${hardWord}, ${word}` : `${TAG} kályha: ${word}`, `${reason}\nNagy szoba ${t2 == null ? "?" : f1(t2)} °C, kályha mögött ${ctx.t3 == null ? "?" : f1(ctx.t3)} °C. Most ${stage2} fokozat.`);
     } else if (!mine) {
       state.set = { stage, at: new Date(now).toISOString() };
+    }
+    // fantomvendég: a naptár szerint bent van, de az érkezés óta semmi jel; foglalásonként egyszer szól
+    entry.ghost = ghostGuest(stay, presT, now);
+    state.ghost ||= {};
+    for (const k of Object.keys(state.ghost)) if (k.slice(k.lastIndexOf(":") + 1) < cut) delete state.ghost[k];
+    if (mode === "dontes" && entry.ghost && stay.guest_key && !state.ghost[stay.guest_key]) {
+      state.ghost[stay.guest_key] = new Date(now).toISOString();
+      await push(`${TAG} kályha: vendég a naptárban, de semmi jel`,
+        `A naptár szerint vendég van bent (${stay.guest_key.split(":")[1]} óta), de az érkezés óta ${GHOST_H}+ órája nem volt ajtónyitás, melegvíz, főzés vagy ablaknyitás. Ha nincs vendég: Kályha-szabályzó telepítése (Supabase) > ures. A kályha most ${entry.stage_after ?? stage} fokozaton.`, true);
     }
     // hideg vendéggel: javaslat a tulajnak a 2-es fokozatra (azt csak ő kapcsolhatja), 6 óránként legfeljebb egyszer
     if (mode === "dontes" && t2 != null && t2 < 19.5 && (stay.guest_key || presenceRecent) && (entry.stage_after ?? stage) <= 1) {
