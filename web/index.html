@@ -624,8 +624,9 @@ button.ov-sec:hover,.ov-pr:hover,.ov-door:hover,.ov-t:hover{background:#fff1c9}
 .ov-stove.dark .ov-stage.sx{color:#cfd6e8}
 button.ov-sec.ov-stove.dark:hover{background:#26355a}
 .ov-stove.dark .ov-mis{margin-top:2px}
-.ov-tgt{display:flex;align-items:center;gap:8px;grid-column:1/-1;padding:4px 4px 4px 10px;border-radius:12px;background:#fff3d6;color:#1e2a44;font-size:12px;font-weight:700}
+.ov-tgt{display:flex;flex-wrap:wrap;align-items:center;gap:8px;grid-column:1/-1;padding:4px 4px 4px 10px;border-radius:12px;background:#fff3d6;color:#1e2a44;font-size:12px;font-weight:700}
 .ov-tgt .t{flex:1;min-width:0}
+.ov-tgt .g{flex:1 0 100%;min-width:0;padding-bottom:3px;font-size:11px;color:#45507a}
 .ov-tgt button{flex:none;min-height:32px;padding:4px 10px;border:2px solid #1e2a44;border-radius:10px;background:#fff;color:#1e2a44;font:inherit;cursor:pointer}
 .ov-tgt button:hover{background:#ffd23f}
 @media (pointer:coarse){.ov-tgt button{min-height:44px}}
@@ -1598,7 +1599,7 @@ Elrendezés visszaállítása
 <sc-if value="{{ov.stove.hasMismatch}}"><span class="ov-mis">{{ov.stove.mismatch}}</span></sc-if>
 <sc-if value="{{ov.stove.hasStale}}"><span class="ov-stale" title="Az adatgyűjtő (GitHub Actions) ritkán fut: a kályha valódi állapota ennél frissebb lehet.">{{ov.stove.staleText}}</span></sc-if>
 </button>
-<sc-if value="{{ov.tgt.has}}"><div class="ov-tgt"><span class="t" title="{{ov.tgt.tip}}">{{ov.tgt.text}}</span><button type="button" onClick="{{ov.tgt.mine}}" title="Ha te kapcsoltad a kályhát (appból vagy a lakásban): a 2 órán belüli kapcsolásból a rendszer nem a vendég kívánságára következtet.">Én kapcsoltam</button></div></sc-if>
+<sc-if value="{{ov.tgt.has}}"><div class="ov-tgt"><span class="t" title="{{ov.tgt.tip}}">{{ov.tgt.text}}</span><button type="button" onClick="{{ov.tgt.mine}}" title="Ha te kapcsoltad a kályhát (appból vagy a lakásban): a 2 órán belüli kapcsolásból a rendszer nem a vendég kívánságára következtet.">Én kapcsoltam</button><span class="g" title="Becslés, nem mérés (kb. ±35%): a konvektor fölötti polc és a kis szoba hőfokának különbségéből. Gázmérő-fotóval pontosodik.">{{ov.tgt.gas}}</span></div></sc-if>
 <div class="ov-sec">
 <span class="ov-h" title="A világítás, a hűtő és a TV nincs mérve.">FOGYASZTÁS MOST <b class="ov-tot">{{ov.power.total}}</b><span class="ov-ft">{{ov.power.totalFt}}</span></span>
 <sc-for list="{{ov.power.rows}}" as="r"><button class="ov-pr" type="button" onClick="{{r.pick}}" data-ov="{{r.id}}" title="{{r.tip}}"><span class="n">{{r.short}}</span><span class="{{r.tagCls}}">{{r.tag}}</span><span class="bar"><span style="width: {{r.pct}}; background: {{r.color}}"></span></span><span class="w">{{r.wText}}</span></button><sc-if value="{{r.hasSub}}"><button class="ov-sub" type="button" onClick="{{r.openSub}}" title="Bojler-napló: mennyit ment ma, mit jelent, mihez képest">{{r.sub}} ›</button></sc-if></sc-for>
@@ -1630,7 +1631,7 @@ Elrendezés visszaállítása
 <sc-if value="{{ov.stove.hasMismatch}}"><span class="ov-mis">{{ov.stove.mismatch}}</span></sc-if>
 <sc-if value="{{ov.stove.hasStale}}"><span class="ov-stale" title="Az adatgyűjtő (GitHub Actions) ritkán fut: a kályha valódi állapota ennél frissebb lehet.">{{ov.stove.staleText}}</span></sc-if>
 </button>
-<sc-if value="{{ov.tgt.has}}"><div class="ov-tgt"><span class="t" title="{{ov.tgt.tip}}">{{ov.tgt.text}}</span><button type="button" onClick="{{ov.tgt.mine}}" title="Ha te kapcsoltad a kályhát (appból vagy a lakásban): a 2 órán belüli kapcsolásból a rendszer nem a vendég kívánságára következtet.">Én kapcsoltam</button></div></sc-if>
+<sc-if value="{{ov.tgt.has}}"><div class="ov-tgt"><span class="t" title="{{ov.tgt.tip}}">{{ov.tgt.text}}</span><button type="button" onClick="{{ov.tgt.mine}}" title="Ha te kapcsoltad a kályhát (appból vagy a lakásban): a 2 órán belüli kapcsolásból a rendszer nem a vendég kívánságára következtet.">Én kapcsoltam</button><span class="g" title="Becslés, nem mérés (kb. ±35%): a konvektor fölötti polc és a kis szoba hőfokának különbségéből. Gázmérő-fotóval pontosodik.">{{ov.tgt.gas}}</span></div></sc-if>
 <div class="ov-tile wide">
 <span class="ov-h">FOGYASZTÁS MOST <b class="ov-tot">{{ov.power.total}}</b></span>
 <div class="ov-mini"><sc-for list="{{ov.power.rows}}" as="r"><button type="button" onClick="{{r.pick}}" data-ov="{{r.id}}"><span class="vb"><span style="height: {{r.pct}}; background: {{r.color}}"></span></span><span class="n">{{r.short}}</span><span class="w">{{r.wText}}</span><span class="{{r.tagCls}}">{{r.tag}}</span></button></sc-for></div>
@@ -1651,7 +1652,7 @@ Elrendezés visszaállítása
 <div class="{{ov.doors.heroCls}}"><span class="ov-h">NYITVA</span><span class="ov-big3">{{ov.doors.openCount}}</span><span class="ov-sub">ablak, ajtó</span></div>
 </div>
 <sc-if value="{{ov.stove.hasMismatch}}"><span class="ov-mis">{{ov.stove.mismatch}}</span></sc-if>
-<sc-if value="{{ov.tgt.has}}"><div class="ov-tgt"><span class="t" title="{{ov.tgt.tip}}">{{ov.tgt.text}}</span><button type="button" onClick="{{ov.tgt.mine}}" title="Ha te kapcsoltad a kályhát (appból vagy a lakásban): a 2 órán belüli kapcsolásból a rendszer nem a vendég kívánságára következtet.">Én kapcsoltam</button></div></sc-if>
+<sc-if value="{{ov.tgt.has}}"><div class="ov-tgt"><span class="t" title="{{ov.tgt.tip}}">{{ov.tgt.text}}</span><button type="button" onClick="{{ov.tgt.mine}}" title="Ha te kapcsoltad a kályhát (appból vagy a lakásban): a 2 órán belüli kapcsolásból a rendszer nem a vendég kívánságára következtet.">Én kapcsoltam</button><span class="g" title="Becslés, nem mérés (kb. ±35%): a konvektor fölötti polc és a kis szoba hőfokának különbségéből. Gázmérő-fotóval pontosodik.">{{ov.tgt.gas}}</span></div></sc-if>
 <div class="ov-tabs" role="tablist"><sc-for list="{{ov.tabs}}" as="t"><button class="{{t.cls}}" type="button" role="tab" aria-selected="{{t.sel}}" onClick="{{t.pick}}">{{t.label}}</button></sc-for></div>
 <div class="ov-tabp">
 <sc-if value="{{ov.tabPower}}">

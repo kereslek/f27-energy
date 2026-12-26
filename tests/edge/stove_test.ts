@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { autoCount, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { autoCount, gasPower, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -422,4 +422,14 @@ Deno.test("a tulaj kérései nem fogyasztják a napi 4 kapcsolást, a 6-ot igen"
   const w = { t2: 20.6, tr2: 0, t3: 29, stage: 0 };
   assert(decide(ctx({ ...w, actions_24h: 5 }))[1].includes("kímélem"));
   assert(!decide(ctx({ ...w, actions_24h: 5, auto_24h: 3 }))[1].includes("kímélem"));
+});
+
+Deno.test("gázkonvektor becslése a polc és a kis szoba különbségéből", () => {
+  const p = (v: number, v0 = v): Pt[] => [[T0 - 3 * H, v0], [T0 - 90 * 60000, v0], [T0 - H, v], [T0, v]];
+  assertEquals(gasPower(p(18.4), p(18.0), T0)!.kw, 0);                    // elzárva: 0,4 °C
+  const lo = gasPower(p(20.6), p(19.0), T0)!, hi = gasPower(p(21.5), p(19.0), T0)!;
+  assert(lo.kw > 0.6 && lo.kw < 1.0 && hi.kw > lo.kw && hi.kw < 1.7, `${lo.kw} ${hi.kw}`);
+  assert(gasPower(p(23, 19), p(21, 19), T0)!.kw > 1.8);                   // gyors felfűtés
+  assert(Math.abs(hi.m3h * 24 - 4.3) < 0.3 && hi.fth > 12 && hi.fth < 22);
+  assertEquals(gasPower([], p(19), T0), null);
 });

@@ -2274,12 +2274,17 @@
       stove.hasStale = !!frs.stale;
       stove.staleText = frs.stale ? '⚠ ' + budTime(frs.last) + '-kori adat (' + frs.ago + '), azóta változhatott' : '';
       // célsáv és a vendég gesztusaiból számolt eltolás (029, csak a tulajnak)
-      var tg = st.live && st.role === 'owner' && st.stTgt, tgt = { has: !!tg, text: '', tip: '', mine: function () { self.stoveMine(); } };
+      var tg = st.live && st.role === 'owner' && st.stTgt, tgt = { has: !!tg, gas: '', text: '', tip: '', mine: function () { self.stoveMine(); } };
       if (tg) {
         var hB = +new Date(now).toLocaleString('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', hour12: false }) % 24;
         var tLo = Math.max(20, Math.min(22, (hB >= 22 || hB < 6 ? 20 : 21) + (+tg.off || 0)));
         tgt.text = 'Cél ' + fmtNum(tLo, 1) + '-' + fmtNum(tLo + 0.5, 1) + ' °C' + (+tg.off ? ' · vendég ' + (tg.off > 0 ? '+' : '-') + fmtNum(Math.abs(tg.off), 1) : '') + (tg.win ? ' · nyitott ablak' : '');
         tgt.tip = 'A nagy szoba célsávja: nappal 21-21,5, éjjel 20-20,5 °C. A vendég kapcsolásai fél fokonként, legfeljebb egy fokkal tolják el.';
+        // gázkonvektor: becslés a polc és a kis szoba különbségéből (030)
+        var gz = tg.gas, gOld = !gz || !gz.at || now - Date.parse(gz.at) > 90 * 60000;
+        tgt.gas = gOld ? 'Gázkonvektor: nincs friss becslés'
+          : (+gz.kw > 0.1 ? 'Gázkonvektor kb. ' + fmtNum(+gz.kw, 1) + ' kW · ' + Math.round(+gz.fth) + ' Ft/óra' : 'Gázkonvektor: elzárva vagy alig megy')
+            + (gz.today != null ? ' · ma kb. ' + fmtNum(+gz.today, 1) + ' m³' : '');
       }
       // nyitott ablak fűtés közben, ma (a naplókból, percre pontosan)
       var oh = { has: false, rows: [], head: '' };

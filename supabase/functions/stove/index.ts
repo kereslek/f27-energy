@@ -260,6 +260,28 @@ export function gasSignal(h12in: Pt[], h1in: Pt[], now: number, radiation: numbe
     base: base == null ? null : r2(base), sun: radiation, why: jump ? "ugrás" : high ? "magas különbség" : "nincs jel" } as Record<string, any>;
 }
 
+/** A gázkonvektor leadott hőjének BECSLÉSE (a tulaj, 2026.12.26): a polc (12) közvetlenül a konvektor fölött van, a
+ *  kis szobához (1) képest annyival melegebb, amennyire a konvektor megy (elzárva 0,3-0,5 °C); a gyors felfűtést a
+ *  kis szoba emelkedése adja hozzá. A GAS_KW a 11.28-12.13-i mérőfotókból és a kis szoba hőmérlegéből, kb. ±35%;
+ *  új gázmérő-fotóval pontosítandó (tools/gas_fit.py). Csak napló és kijelzés, a döntést nem befolyásolja. */
+export const GAS_KW = 0.7, GAS_GAP0 = 0.45, GAS_GAP_MIN = 0.6, GAS_RISE_KW = 1.0, GAS_MAX_KW = 4.5;
+const GAS_EFF = 0.85, GAS_MJ = 34, GAS_FT_MJ = 2.87;
+export function gasPower(h12in: Pt[], h1in: Pt[], now: number): { kw: number; m3h: number; fth: number } | null {
+  const h12 = [...h12in].sort((a, b) => a[0] - b[0]), h1 = [...h1in].sort((a, b) => a[0] - b[0]);
+  const gaps: number[] = [];
+  for (const m of [0, 20, 40, 60]) {
+    const a = atOrBefore(h12, now - m * 60000), b = atOrBefore(h1, now - m * 60000);
+    if (a != null && b != null) gaps.push(a - b);
+  }
+  if (!gaps.length) return null;
+  const gap = gaps.reduce((x, y) => x + y, 0) / gaps.length;
+  const t1 = atOrBefore(h1, now), t1b = atOrBefore(h1, now - 2 * H);
+  const rise = t1 != null && t1b != null ? Math.max(0, (t1 - t1b) / 2) : 0;
+  const kw = gap < GAS_GAP_MIN ? 0 : Math.min(GAS_MAX_KW, GAS_KW * (gap - GAS_GAP0) + GAS_RISE_KW * rise);
+  const mj = kw / GAS_EFF * 3.6;
+  return { kw: r2(kw), m3h: Math.round(mj / GAS_MJ * 1000) / 1000, fth: Math.round(mj * GAS_FT_MJ * 10) / 10 };
+}
+
 // ---- előrejelzés a nagy szobára (a tulaj, 2026.12.26: „ne várjuk meg az esés tényét”) ------------------------
 // Órás hőmérleg-modell, a 2026.11.06-12.26. közti 1 077 órára illesztve, kihagyott hetekkel ellenőrizve (tools/
 // stove_fit.py): a változás = a kályhatest tárolt hője + a kis szobából átjövő hő + kinti hőfok + napsütés
@@ -803,6 +825,7 @@ export async function run(mode: string) {
     entry.pref = { off: pr.off, why: pr.why };
     // gáz
     const gs = gasSignal(gser["12"], gser["1"], now, rad);
+    gs.est = gasPower(gser["12"], gser["1"], now);
     let gst = state.gas || {};
     if (gs.boost) gst = { since: gst.since || new Date(now).toISOString(), seen: new Date(now).toISOString(), sig: gs };
     else if (gst.seen && (now - Date.parse(gst.seen) > GAS_HOLD_H * H || (gs.base != null && gs.gap != null && gs.gap < gs.base + 0.4))) gst = {};
