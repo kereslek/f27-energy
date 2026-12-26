@@ -371,6 +371,8 @@ Deno.test("gesztusok: fél fok jelenként, legfeljebb egy fok", () => {
 });
 Deno.test("a tulaj időzítője", () => {
   assert(timerBetween(B("2026-12-12", 11, 37), B("2026-12-12", 12, 7)));
+  assert(timerBetween(B("2026-12-12", 15, 37), B("2026-12-12", 16, 7)));   // 2026.12.26: a tulaj felvette a 16:00-t is
+  assert(!timerBetween(B("2026-12-12", 16, 7), B("2026-12-12", 16, 37)));
   assert(!timerBetween(B("2026-12-12", 12, 7), B("2026-12-12", 12, 37)));
   assert(timerBetween(B("2026-12-12", 23, 37), B("2026-12-13", 0, 7)));
 });

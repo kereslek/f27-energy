@@ -131,7 +131,7 @@ export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: str
 /** A tulaj napi időzítője (Smart Life: Switch 3 OFF) lejárt-e a két időpont között. */
 export function timerBetween(from: number, to: number): boolean {
   for (const d of [bpDate(from), bpDate(to)])
-    for (const [h, m] of [[4, 0], [8, 0], [12, 0], [20, 0], [22, 0], [23, 59]]) {
+    for (const [h, m] of [[4, 0], [8, 0], [12, 0], [16, 0], [20, 0], [22, 0], [23, 59]]) {
       const t = bpAt(d, h, m);
       if (t > from - 60000 && t <= to) return true;
     }
