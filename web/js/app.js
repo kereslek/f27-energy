@@ -1109,6 +1109,7 @@
   // update_time-ja nem mindig frissül adatküldéskor (12-es polci hőmérő, 2026.12.15)
   function alLast(d) {
     var st = (d && d.status) || {}, u = st._upd;
+    if (typeof st._chg === 'number' && !(u >= st._chg)) u = st._chg;       // az utolsó valódi értékváltás: a Tuya ideje beragadhat (13-as, 2026.12.26)
     var t = d && d.ts ? Date.parse(d.ts) : NaN;
     if (typeof u === 'number' && u > 0) {
       var powered = !['battery_percentage', 'va_battery', 'battery_value', 'battery_state'].some(function (c) { return c in st; });
@@ -1432,8 +1433,8 @@
           details = [{ k: 'Táp', v: '9-es okos kismegszakító (k9)', cls: '' }, { k: 'Állapot', v: acd.text, cls: '' },
             { k: 'Vezérlés', v: 'infravörös, a Smart IR egységen át (kis szoba, ajtó melletti polc)', cls: '' }, { k: 'Visszajelzés', v: 'csak a 9-es kör méréséből', cls: '' }];
         } else {
-          var keys = Object.keys(stt).sort(function (a, b) { var fa = FRIENDLY[a] ? 0 : 1, fb = FRIENDLY[b] ? 0 : 1; if (a === '_upd') fa = 2; if (b === '_upd') fb = 2; return fa - fb || a.localeCompare(b); });
-          details = keys.map(function (k) { return { k: FRIENDLY[k] || k, v: codeValue(k, stt[k], meta), cls: FRIENDLY[k] ? '' : 'raw' }; });
+          var keys = Object.keys(stt).filter(function (k) { return k !== '_chg' && k !== '_src'; }).sort(function (a, b) { var fa = FRIENDLY[a] ? 0 : 1, fb = FRIENDLY[b] ? 0 : 1; if (a === '_upd') fa = 2; if (b === '_upd') fb = 2; return fa - fb || a.localeCompare(b); });
+          details = keys.map(function (k) { return { k: FRIENDLY[k] || k, v: codeValue(k, k === '_upd' && upd ? upd / 1000 : stt[k], meta), cls: FRIENDLY[k] ? '' : 'raw' }; });
           if (LOADS[id]) { var cs = circuitState(src, id); details.unshift({ k: 'Táplálja', v: LOADS[id].what + ': ' + cs.short, cls: '' }); }
           if (d && d.ts) details.push({ k: 'Tárolva', v: budTime(Date.parse(d.ts)), cls: '' });
           if (!details.length) details.push({ k: 'Állapot', v: 'nincs részlet', cls: '' });

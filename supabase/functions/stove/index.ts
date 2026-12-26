@@ -405,8 +405,9 @@ export function wattsOf(st: Record<string, any>, meta: any): number | null {
 const openOf = (st: Record<string, any>) => { const v = st?.doorcontact_state ?? st?.contact_state; return v == null ? null : !!v; };
 const parseTs = (s: any) => { const t = Date.parse(String(s || "")); return Number.isFinite(t) ? t : null; };
 export function lastReport(d: { pink?: string; status?: Record<string, any>; ts?: string }): number | null {
-  const u = d.status?._upd, ts = parseTs(d.ts);
-  if (typeof u === "number" && u > 0) {
+  // _chg: az utolsó valódi értékváltás (a collect írja), mert a Tuya update_time-ja (_upd) beragadhat
+  const u = Math.max(Number(d.status?._upd) || 0, Number(d.status?._chg) || 0), ts = parseTs(d.ts);
+  if (u > 0) {
     const t = u * 1000;
     return d.pink && POWERED.has(d.pink) && ts != null && ts > t ? ts : t;
   }

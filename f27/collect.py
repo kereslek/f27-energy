@@ -72,6 +72,19 @@ def signature(status: dict) -> dict:
             if k not in SIG_IGNORE and k != "cur_power" and not str(k).startswith("_")}
 
 
+def value_change_time(prev: dict | None, status: dict, now: datetime) -> int | None:
+    """Az utolsó valódi értékváltás ideje (epoch mp), mint a Supabase-es gyűjtő chgOf-ja: a Tuya
+    update_time-ja (_upd) beragadhat, miközben az érték frissül (2026.12.26). None: nem tudni."""
+    if not prev:
+        return None
+    p = prev.get("status") or {}
+    if signature(p) != signature(status):
+        return int(now.timestamp())
+    if isinstance(p.get("_chg"), (int, float)):
+        return int(p["_chg"])
+    return p.get("_upd") if p.get("_src") == "log" else None
+
+
 def device_update_time(t: dict) -> int | None:
     """A Tuya eszközlista utolsó jelentés-ideje (epoch másodperc): update_time, vagy active_time.
     Milliszekundumban érkező értéket másodpercre vált."""
@@ -229,6 +242,9 @@ def collect(client: TuyaClient, sb: SupabaseRest, now: datetime | None = None, u
         stats["received"] += 1
         if d.get("role") in METER_ROLES and counter_check(status, meta, pink, now, cache):
             stats["power_fixed"] += 1
+        chg = value_change_time(latest.get(pink), status, now)
+        if chg is not None:
+            status["_chg"] = chg
         if needs_write(latest.get(pink), status, online, now, meta):
             rows.append({"pink": pink, "online": online, "status": status, "ts": now.isoformat()})
         else:

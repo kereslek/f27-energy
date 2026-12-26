@@ -65,6 +65,23 @@ export function needsWrite(prev: Row | undefined, st: Record<string, unknown>, o
   const t = Date.parse(prev.ts);
   return !Number.isFinite(t) || now - t >= HEARTBEAT_MS;
 }
+/** Mikor változott utoljára ténylegesen az érték (epoch mp). A Tuya update_time-ja (_upd) sok eszköznél beragad,
+ * miközben az érték frissül (2026.12.26: a 13-asé 3 napja, az 1-2-3-asé órákkal késett), ezért az "utolsó
+ * jelentés" a kettő közül a frissebb. null: nem tudni (az első kör az előzményből pótolja: chgFromRows). */
+export function chgOf(prev: Row | undefined, st: Record<string, unknown>, now: number): number | null {
+  if (!prev) return null;
+  if (signature(prev.status || {}) !== signature(st)) return Math.floor(now / 1000);
+  const p = prev.status || {};
+  if (typeof p._chg === "number") return p._chg;
+  return p._src === "log" && typeof p._upd === "number" ? p._upd : null;     // naplósor: az esemény ideje
+}
+/** Az utolsó értékváltás ideje a (legújabbtól visszafelé rendezett) előzményből; 0, ha nincs benne váltás. */
+export function chgFromRows(rows: { ts: string; status: Record<string, unknown> }[]): number {
+  for (let i = 0; i + 1 < rows.length; i++) {
+    if (signature(rows[i].status || {}) !== signature(rows[i + 1].status || {})) return Math.floor(Date.parse(rows[i].ts) / 1000);
+  }
+  return 0;
+}
 export function updTime(t: any): number | null {
   for (const k of ["update_time", "active_time"]) {
     const v = t?.[k];
@@ -113,9 +130,9 @@ function battery(st: Record<string, any>): number | null {
   for (const c of ["battery_percentage", "va_battery", "battery_value"]) if (typeof st[c] === "number") return st[c];
   return ({ low: 12, middle: 55, high: 90 } as Record<string, number>)[st.battery_state] ?? null;
 }
-function lastReport(d: { status: Record<string, any>; ts: string }): number | null {
-  const u = d.status?._upd;
-  if (typeof u === "number" && u > 0) return u * 1000;
+export function lastReport(d: { status: Record<string, any>; ts: string }): number | null {
+  const u = Math.max(Number(d.status?._upd) || 0, Number(d.status?._chg) || 0);
+  if (u > 0) return u * 1000;
   const t = Date.parse(d.ts);
   return Number.isFinite(t) ? t : null;
 }
@@ -481,7 +498,15 @@ async function run() {
     if (upd != null) st._upd = upd;
     const row: Row = { pink: d.pink, online: t.online ?? null, status: st, ts: nowIso };
     cur[d.pink] = row;
-    if (needsWrite(latest[d.pink], st, row.online, now, d.meta)) rows.push(row);
+    let chg = chgOf(latest[d.pink], st, now), seeded = false;
+    if (chg == null && latest[d.pink]) {               // egyszeri pótlás az előzményből (utána a sorok viszik tovább)
+      try {
+        chg = chgFromRows((await rest("GET", `device_status?select=ts,status&pink=eq.${encodeURIComponent(d.pink)}&order=ts.desc&limit=100`)) || []);
+        seeded = true;
+      } catch (_) { /* a következő kör újra próbálja */ }
+    }
+    if (chg != null) st._chg = chg;
+    if (seeded || needsWrite(latest[d.pink], st, row.online, now, d.meta)) rows.push(row);
   }
   // nyitás- és mozgásérzékelők: a pontos események a naplóból. Az eszközlista update_time-ja a Zigbee-
   // érzékelőknél nyitáskor nem mindig nő (2026.11.29, első éles kör), ezért lekérjük, ha (a) nőtt, (b) az

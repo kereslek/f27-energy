@@ -235,9 +235,11 @@ def last_report(dev: dict) -> datetime | None:
     """Utolsó jelentés. Alapból a Tuya update_time-ja (_upd). Hálózati (nem elemes) eszköznél ez nem mindig
     frissül adatküldéskor (a 12-es polci hőmérő 12.13 óta "hallgatott", közben a hőfoka és a párája
     változott, 2026.12.15), ezért ott a sor saját ideje is számít, a frissebb dönt. Elemesnél marad a
-    Tuya-idő, hogy a csendben elhaló érzékelő ne tűnjön frissnek az óránkénti életjel-soroktól."""
+    Tuya-idő, hogy a csendben elhaló érzékelő ne tűnjön frissnek az óránkénti életjel-soroktól.
+    _chg: az utolsó valódi értékváltás (a gyűjtő írja); a Tuya-idő elemesnél is beragadhat (a 13-as 3 napig,
+    2026.12.26), ezért a kettő közül a frissebb számít."""
     st = dev.get("status") or {}
-    upd = st.get("_upd")
+    upd = max((v for v in (st.get("_upd"), st.get("_chg")) if isinstance(v, (int, float)) and not isinstance(v, bool)), default=None)
     ts = parse_ts(dev.get("ts"))
     if isinstance(upd, (int, float)) and not isinstance(upd, bool) and upd > 0:
         t = datetime.fromtimestamp(upd, timezone.utc)

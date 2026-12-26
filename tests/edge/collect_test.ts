@@ -1,6 +1,6 @@
 // COLLECT_TEST=1 deno test --allow-env tests/edge/collect_test.ts  (a "collect" Supabase-függvény tiszta részei)
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { needsWrite, logRows, openHeatStep, mergeCfg, compose, updTime } from "../../supabase/functions/collect/index.ts";
+import { needsWrite, logRows, openHeatStep, mergeCfg, compose, updTime, chgOf, chgFromRows, lastReport } from "../../supabase/functions/collect/index.ts";
 
 const T = Date.parse("2026-11-29T19:00:00Z");
 const iso = (m: number) => new Date(T + m * 60000).toISOString();
@@ -82,4 +82,16 @@ Deno.test("compose: egy esemény címe", () => {
   const m = compose([{ key: "k", kind: "fired", title: "F27: ablak nyitva fűtés közben", short: "x", text: "t", send: true }]);
   assertEquals(m.title, "F27: ablak nyitva fűtés közben");
   assertEquals(m.priority, "high");
+});
+Deno.test("utolsó értékváltás: beragadt Tuya-idő mellett is friss (13-as hőmérő, 2026.12.26)", () => {
+  const stuck = Math.floor(T / 1000) - 3 * 86400;
+  const row = (h: number, chg?: number) => ({ pink: "13", online: true, ts: iso(-60), status: { va_temperature: 20, humidity_value: h, _upd: stuck, ...(chg ? { _chg: chg } : {}) } });
+  assert(chgOf(row(35) as any, { va_temperature: 20, humidity_value: 36, _upd: stuck }, T) === Math.floor(T / 1000));
+  assert(chgOf(row(35, 777) as any, { va_temperature: 20, humidity_value: 35, _upd: stuck }, T) === 777);
+  assert(chgOf(row(35) as any, { va_temperature: 20, humidity_value: 35, _upd: stuck }, T) === null);
+  const back = chgFromRows([{ ...row(35), ts: iso(-60) }, { ...row(35), ts: iso(-120) }, { ...row(36), ts: iso(-180) }]);
+  assert(back === Math.floor(Date.parse(iso(-120)) / 1000));
+  assert(chgFromRows([row(35), row(35)]) === 0);
+  assert(lastReport({ ts: iso(0), status: { _upd: stuck, _chg: back } } as any) === back * 1000);
+  assert(lastReport({ ts: iso(0), status: { _upd: stuck, _chg: 0 } } as any) === stuck * 1000);   // valóban néma eszköz: marad réginek
 });

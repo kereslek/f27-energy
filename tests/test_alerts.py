@@ -654,3 +654,21 @@ def test_last_report_powered_uses_row_time():
     p1 = {"pink": "1", "status": {"_upd": old, "battery_state": "high"}, "ts": row}
     assert A.last_report(p12) == datetime(2026, 12, 15, 20, tzinfo=timezone.utc)
     assert A.last_report(p1) == datetime(2026, 12, 13, 14, tzinfo=timezone.utc)
+
+
+def test_last_report_uses_value_change_when_tuya_time_is_stuck():
+    """13-as konyhai hőmérő, 2026.12.26: a Tuya-idő 3 napja áll, a pára közben változik."""
+    from datetime import datetime, timedelta, timezone
+    from f27 import alerts as A
+    from f27.collect import value_change_time
+    now = datetime(2026, 12, 26, 14, 0, tzinfo=timezone.utc)
+    stuck = int((now - timedelta(days=3)).timestamp())
+    prev = {"status": {"va_temperature": 20, "humidity_value": 35, "_upd": stuck}}
+    chg = value_change_time(prev, {"va_temperature": 20, "humidity_value": 36, "_upd": stuck}, now)
+    assert chg == int(now.timestamp())
+    dev = {"pink": "13", "ts": now.isoformat(), "status": {"battery_percentage": 100, "_upd": stuck, "_chg": chg}}
+    assert A.last_report(dev) == now
+    dev["status"]["_chg"] = 0
+    assert A.last_report(dev) == now - timedelta(days=3)      # valóban néma: marad réginek
+    keep = {"status": dict(prev["status"], _chg=777)}
+    assert value_change_time(keep, prev["status"], now) == 777
