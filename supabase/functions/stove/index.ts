@@ -8,7 +8,7 @@
 //   * KI: a BE álló fokozatokat egyenként (3, 2, 1), 3,5 mp-re;
 //   * kímélés: KI után 3, BE után 4 óra, 24 órán belül legfeljebb 4 művelet; a vendég kézi kapcsolását tiszteli;
 //   * kemény határok (2026.12.19): a vendég kézzel legfeljebb 23,5 °C-ig fűthet, a rendszer magától 22,5-ig,
-//     és amíg vendég van bent, a nagy szoba nem mehet 20 °C alá; előre, a várható hőfok szerint.
+//     és amíg vendég van bent, a nagy szoba nem mehet 20 °C alá; előre, a 6 órás előrejelzés szerint (forecast).
 // Mód (edge_state "stove_mode"): "ki" = nem fut, "szaraz" = csak dönt és naplóz, "dontes" = kapcsol is.
 // Állapot: edge_state "stove"; napló: stove_log tábla (csak titkos kulccsal). Kapcsolásról és hibáról push (ntfy).
 // Titkok (a projektben már megvannak a "collect" miatt): TUYA_*, SITE_SECRET, NTFY_*, SITE_TAG; saját: STOVE_CRON_KEY.
@@ -196,6 +196,72 @@ export function gasSignal(h12in: Pt[], h1in: Pt[], now: number, radiation: numbe
     base: base == null ? null : r2(base), sun: radiation, why: jump ? "ugrás" : high ? "magas különbség" : "nincs jel" } as Record<string, any>;
 }
 
+// ---- előrejelzés a nagy szobára (a tulaj, 2026.12.26: „ne várjuk meg az esés tényét”) ------------------------
+// Órás hőmérleg-modell, a 2026.11.06-12.26. közti 1 077 órára illesztve, kihagyott hetekkel ellenőrizve (tools/
+// stove_fit.py): a változás = a kályhatest tárolt hője + a kis szobából átjövő hő + kinti hőfok + napsütés
+// (napkelte és napnyugta az órás sugárzás-előrejelzésben) - nyitott ablak, plusz ami az elmúlt 3 órában a modellhez
+// képest eltért (gáz, nyitott ajtó, emberek), lassan lecsengve. Átlagos hiba KI állásban 3 óra: 0,12, 6 óra: 0,17 °C.
+export const FM = { kS: 0.0966, cS: 0.7199, loss: 0.1301, k12: 0.1185, kO: 0.0122, sun: 0.05, win: 0.1248,
+  c: -0.0805, cy: 0.1023, mix: 0.9531, rr: 0.9622, r1: 0.3619 };
+export const FC_H = 12;                         // ennyi órára számol előre
+export const FLOOR_H = 6;                       // ennyi órán belül nem mehet a határ alá (a kályha 3-6 óra alatt hat)
+export const FLOOR_ON = 0.1, FLOOR_OFF = 0.3;   // ráhagyás: visszakapcsoláshoz 20,1; lekapcsoláshoz 20,3 °C kell
+export type HRow = { t: number; w: number | null; t1: number | null; t2: number | null; to: number | null; win: boolean };
+export type Fc = { off: number[]; one: number[]; now: number[] };
+/** hist: a stove_log sorai időrendben (kb. 48 óra), az utolsó a mostani; fut: órás előrejelzés [ms, °C, W/m²]. */
+export function forecast(hist: HRow[], fut: [number, number, number][], now: number, watts: number): Fc | null {
+  const rows = hist.filter((r) => r.t <= now + 1000);
+  if (rows.length < 2 || !fut.length) return null;
+  const N = Math.min(48, Math.floor((now - rows[0].t) / H));
+  if (N < 12) return null;                      // kevés előzmény: marad a régi, trend szerinti szabály
+  const at = (k: "t1" | "t2" | "to", ms: number): number | null => {
+    let v: number | null = null;
+    for (const r of rows) { if (r.t > ms + 1000 && v != null) break; if (r[k] != null) v = r[k]; }
+    return v;
+  };
+  // j órával ezelőtti pillanatok; egy óra átlagos kW-ja a naplóból (hiányzó óra: az előző)
+  const T1: number[] = [], T2: number[] = [], TO: number[] = [], P: number[] = [], W: number[] = [];
+  let lastP = 0;
+  for (let j = N; j >= 0; j--) {
+    const ms = now - j * H, a = at("t1", ms), b = at("t2", ms), o = at("to", ms);
+    if (a == null || b == null || o == null) return null;
+    T1[j] = a; T2[j] = b; TO[j] = o;
+    const inH = rows.filter((r) => r.t > ms - 60000 && r.t <= ms + H);
+    const ws = inH.map((r) => r.w).filter((x) => x != null) as number[];
+    if (ws.length) lastP = ws.reduce((x, y) => x + y, 0) / ws.length / 1000;
+    P[j] = lastP;
+    W[j] = inH.length ? inH.filter((r) => r.win).length / inH.length : 0;
+  }
+  const S: number[] = [];
+  S[N] = T2[N] + Math.min(4, P[N] * FM.cS / FM.loss);
+  for (let j = N; j > 0; j--) S[j - 1] = S[j] + FM.cS * P[j] - FM.loss * (S[j] - T2[j]);
+  const flux = (s: number, a1: number, o: number, rad: number, wn: number, y: number) =>
+    FM.kS * (s - y) + FM.k12 * (a1 - y) + FM.kO * (o - y) + FM.sun * rad / 1000 - FM.win * wn + FM.c - FM.cy * (y - 20);
+  const slope = clamp((T2[0] - T2[3]) / 3, -0.6, 0.8);
+  let md = 0;
+  for (const j of [1, 2, 3]) md += flux(S[j], T1[j], TO[j], 0, W[j], T2[j]) / 3;
+  const rest0 = FM.mix * clamp(slope - md, -0.4, 0.4);
+  const d1 = clamp((T1[0] - T1[3]) / 3, -0.5, 0.8);
+  const fx = (h: number) => {
+    const ms = now + h * H; let b = fut[0];
+    for (const f of fut) if (Math.abs(f[0] - ms) < Math.abs(b[0] - ms)) b = f;
+    return b;
+  };
+  const sim = (kw: number) => {
+    let s = S[0], y = T2[0], a1 = T1[0]; const out: number[] = [];
+    for (let h = 0; h < FC_H; h++) {
+      const [, o, rad] = fx(h);
+      const y2 = y + flux(s, a1, o, rad, 0, y) + rest0 * FM.rr ** h;
+      s = s + FM.cS * kw - FM.loss * (s - y);
+      a1 += d1 * FM.r1 ** (h + 1); y = y2; out.push(Math.round(y * 100) / 100);
+    }
+    return out;
+  };
+  return { off: sim(0), one: sim(1.04), now: sim(Math.max(0, watts) / 1000) };
+}
+/** A legalacsonyabb várható hőfok a következő n órában. */
+export const minIn = (xs: number[], n = FLOOR_H) => Math.min(...xs.slice(0, Math.max(1, Math.min(xs.length, Math.ceil(n)))));
+
 export type Last = { kind: string; at: number; pause?: boolean; cap?: boolean } | null;
 export type Ctx = {
   now: number; t2: number | null; tr2: number | null; t3: number | null; t12?: number | null;
@@ -204,6 +270,7 @@ export type Ctx = {
   last_action: Last; actions_24h: number; override: { kind: string; at: number; guest_key: string | null } | null;
   gas_high?: boolean; check_gap_h?: number; presence_recent?: boolean;
   t_out_now?: number | null; t_out_mean12?: number | null; sun12?: number | null;
+  fc?: Fc | null;                               // előrejelzés (forecast); ha nincs, a trend dönt
 };
 
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
@@ -237,8 +304,20 @@ export function presenceRecentOf(presT: number | null, rows: { end_date: string 
   return !(lastCo != null && now - lastCo < 24 * H);
 }
 
-/** A döntés (az f27/stove_ctl.py decide pontos megfelelője). */
+/** A döntés: a szabályok (rules), és vendégnél egy utolsó ellenőrzés: a kályhát nem kapcsoljuk KI (éjszakai szünet,
+ *  meleg szoba, gáz, levezetés), ha az előrejelzés szerint a nagy szoba emiatt 20 °C alá hűlne. */
 export function decide(c: Ctx): [string, string] {
+  const [act, why] = rules(c);
+  if ((act !== "off" && act !== "pause") || !c.fc || c.t2 == null || !(c.guest_key || c.presence_recent)) return [act, why];
+  if (why.startsWith(CAP_TAG) || why.startsWith(HI_TAG)) return [act, why];
+  const left = c.checkout != null && c.now < c.checkout ? (c.checkout - c.now) / H : 99;
+  const winding = why.startsWith("levezetés");
+  const n = Math.min(FLOOR_H, left), low = minIn(c.fc.off, n);
+  if (low >= LOW_C + (winding ? 0 : FLOOR_OFF)) return [act, why];
+  return ["none", `BE marad: ha most KI, ${f1(n)} órán belül ${f1(low)} °C-ig hűlne (alsó határ 20 °C); most ${f1(c.t2)} °C`];
+}
+
+function rules(c: Ctx): [string, string] {
   const now = c.now, t2 = c.t2, tr = c.tr2, t3 = c.t3;
   const stage = c.stage || 0, on = stage > 0, gapH = c.check_gap_h ?? 4.0;
   if (t2 == null) return ["none", "nincs friss nagyszoba-hőfok, nem döntök"];
@@ -280,9 +359,18 @@ export function decide(c: Ctx): [string, string] {
     if (left >= 1.5) {
       const h = Math.min(3, left);
       const guestOff = !!ov && ov.kind === "off" && ov.guest_key === c.guest_key;
-      const low = guestOff || winding ? t2 : t2 + clamp(tr ?? 0, -0.4, 0) * h;
-      if (low < LOW_C)
-        return ["on1", `${LO_TAG}: most ${f1(t2)} °C, ${guestOff || winding ? "kevés," : `${f1(h)} óra múlva kb. ${f1(low)} °C lenne:`} BE`];
+      const actual = guestOff || winding;
+      if (!actual && c.fc) {
+        // előre, az előrejelzésből: a kályha 3-6 óra alatt hat, ezért 6 órára nézünk előre
+        const low = minIn(c.fc.off, Math.min(FLOOR_H, left));
+        if (Math.min(t2, low) < LOW_C + FLOOR_ON) {
+          const i = c.fc.off.findIndex((x) => x < LOW_C + FLOOR_ON);
+          return ["on1", `${LO_TAG}, előre: most ${f1(t2)} °C, kályha nélkül ${i + 1} óra múlva ${f1(c.fc.off[Math.max(0, i)])}, ${FLOOR_H} órán belül ${f1(low)} °C lenne: BE`];
+        }
+      }
+      const low = actual ? t2 : t2 + clamp(tr ?? 0, -0.4, 0) * h;
+      if (low < LOW_C && (actual || !c.fc))
+        return ["on1", `${LO_TAG}: most ${f1(t2)} °C, ${actual ? "kevés," : `${f1(h)} óra múlva kb. ${f1(low)} °C lenne:`} BE`];
     }
   }
 
@@ -371,7 +459,7 @@ export function decide(c: Ctx): [string, string] {
   if (last?.kind === "off" && sinceLast < MIN_OFF_H) return ["none", `KI ${f1(sinceLast)} órája, legalább ${MIN_OFF_H} óráig marad`];
   const loc = bp(now);
   const inNight = loc.h >= 22 || loc.h + loc.mi / 60 < PAUSE_RESUME_H;
-  if (last?.pause && inNight && sinceLast < 6 && t2 >= 19.5) return ["none", `éjszakai szünet tart (02:30-ig), a nagy szoba ${f1(t2)} °C`];
+  if (last?.pause && inNight && sinceLast < 6 && t2 >= LOW_C) return ["none", `éjszakai szünet tart (02:30-ig), a nagy szoba ${f1(t2)} °C`];
   if (c.windows_open) return ["none", "nyitott ablak: most nem kapcsolok BE"];
   if (c.gas_high && t2 >= lo - 0.5) return ["none", `a gázkonvektort feljebb tekerték (polc ${c.t12} °C): a kályha vár, most ${f1(t2)}, sáv ${lo}-${hi}`];
   if (pred <= lo || (t3 != null && t3 <= 27 && t2 <= hi))
@@ -604,6 +692,16 @@ export async function run(mode: string) {
       override: ov ? { kind: ov.kind, at: Date.parse(ov.at), guest_key: ov.guest_key } : null,
       t_out_now: temps.length ? temps[0] : null, t_out_mean12: tOutMean12, sun12,
     };
+    // előrejelzés: a saját napló utolsó 2 napja (mért W, hőfokok, kint, ablak) és az órás időjárás-előrejelzés
+    try {
+      const lg: any[] = await rest("GET", `stove_log?select=t,w:entry->w,t1:entry->t1,t2:entry->t2,to:entry->t_out_now,win:entry->windows_open&t=gte.${new Date(now - 49 * H).toISOString()}&order=t.asc&limit=400`);
+      const num = (x: any) => (typeof x === "number" ? x : null);
+      const hr: HRow[] = lg.map((r) => ({ t: Date.parse(r.t), w: num(r.w), t1: num(r.t1), t2: num(r.t2), to: num(r.to), win: r.win === true }));
+      hr.push({ t: now, w, t1: tval("1"), t2, to: ctx.t_out_now ?? null, win: ctx.windows_open });
+      const fu = wx.filter((x) => x.temp != null).map((x) => [Date.parse(x.ts), x.temp, x.radiation ?? 0] as [number, number, number]);
+      ctx.fc = t2 == null ? null : forecast(hr, fu, now, w ?? stage * 1040);
+    } catch (e) { ctx.fc = null; entry.fc_error = String((e as Error)?.message || e).slice(0, 60); }
+    entry.fc = ctx.fc;
     let action: string, reason: string;
     if (mode === "be2") [action, reason] = stage < 2 ? ["on2", "a tulaj kérése: 2 fokozat"] : ["none", "már legalább 2 fokozaton"];
     else if (mode === "le1") [action, reason] = stage >= 2 ? ["down", "a tulaj kérése: vissza 1-esre"] : ["none", "nincs 1-esnél feljebb"];
@@ -653,10 +751,10 @@ export async function run(mode: string) {
         `A naptár szerint vendég van bent (${stay.guest_key.split(":")[1]} óta), de az érkezés óta ${GHOST_H}+ órája nem volt ajtónyitás, melegvíz, főzés vagy ablaknyitás. Ha nincs vendég: Kályha-szabályzó telepítése (Supabase) > ures. A kályha most ${entry.stage_after ?? stage} fokozaton.`, true);
     }
     // hideg vendéggel: javaslat a tulajnak a 2-es fokozatra (azt csak ő kapcsolhatja), 6 óránként legfeljebb egyszer
-    if (mode === "dontes" && t2 != null && t2 < 19.5 && (stay.guest_key || presenceRecent) && (entry.stage_after ?? stage) <= 1) {
+    if (mode === "dontes" && t2 != null && (t2 < 19.5 || (ctx.fc != null && minIn(ctx.fc.one) < 19.7)) && (stay.guest_key || presenceRecent) && (entry.stage_after ?? stage) <= 1) {
       const prevCold = await getState("stove_cold").catch(() => null);
       if (!prevCold || now - Date.parse(prevCold.ts) > 6 * H) {
-        await push(`${TAG} kályha: hideg van, 2-es fokozat?`, `A nagy szoba ${f1(t2)} °C, vendég van bent, az 1-es fokozat kevés lehet. A 2-es fokozat: Kályha-szabályzó telepítése (Supabase) > be2.`, true);
+        await push(`${TAG} kályha: hideg van, 2-es fokozat?`, `A nagy szoba ${f1(t2)} °C, ${ctx.fc ? `1-es fokozattal ${FLOOR_H} órán belül a legalacsonyabb kb. ${f1(minIn(ctx.fc.one))} °C, ` : ""}vendég van bent, az 1-es fokozat kevés lehet (olcsóbb a gázkonvektort feljebb venni). A 2-es fokozat: Kályha-szabályzó telepítése (Supabase) > be2.`, true);
         await setState("stove_cold", { ts: new Date(now).toISOString(), t2 });
       }
     }

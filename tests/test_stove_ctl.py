@@ -371,3 +371,36 @@ def test_presence_ignored_after_checkout():
     assert presence_recent_of(pt, [], now, True)
     assert not presence_recent_of(now - timedelta(hours=9), [], now, True)    # 8 óránál régebbi jel
     assert not presence_recent_of(pt, [], now)                                # 2026.12.20 óta kikapcsolva
+
+
+# ---- előrejelzés (2026.12.26): nem várjuk meg az esést; a Deno-tesztekkel azonos esetek ----
+def _fc(xs):
+    return {"off": xs, "one": [x + 0.1 * i for i, x in enumerate(xs)], "now": xs}
+
+
+def test_floor_forecast():
+    night = datetime(2026, 12, 11, 23, 37, tzinfo=BUDAPEST).astimezone(timezone.utc)
+    pause = {"kind": "off", "at": night - timedelta(hours=1.5), "pause": True}
+    cool = _fc([20.6, 20.5, 20.4, 20.2, 20.05, 19.9, 19.8])
+    base = dict(now=night, stage=0, t2=20.7, tr2=0.0, t3=29, last_action=pause)
+    act, why = decide(ctx(**base, fc=cool))
+    assert act == "on1" and "előre" in why
+    assert decide(ctx(**base, fc=_fc([20.7, 20.6, 20.6, 20.5, 20.5, 20.4, 19.9])))[0] == "none"
+    assert decide(ctx(**base, fc=cool, windows_open=True))[0] == "none"
+    assert decide(ctx(**base, fc=cool, actions_24h=6))[0] == "none"
+    ev = datetime(2026, 12, 11, 22, 7, tzinfo=BUDAPEST).astimezone(timezone.utc)
+    on = dict(now=ev, t2=20.8, tr2=0.1, t3=30.0, last_action={"kind": "on", "at": ev - timedelta(hours=6)})
+    assert decide(ctx(**on, fc=_fc([20.8, 20.8, 20.7, 20.6, 20.5, 20.4])))[0] == "pause"
+    assert decide(ctx(**on, fc=_fc([20.8, 20.7, 20.5, 20.4, 20.3, 20.2])))[0] == "none"
+
+
+def test_forecast_model():
+    from f27.stove_ctl import forecast
+    now = 1798300000.0
+
+    def hist(n=48):
+        return [{"t": now - (n * 2 - i) * 1800, "w": 0, "t1": 19.5, "t2": 20.5, "to": 3, "win": False} for i in range(n * 2 + 1)]
+    f = forecast(hist(), [(now + i * 3600, 3, 0) for i in range(20)], now, 0)
+    assert f["one"][5] > f["off"][5] + 0.4 and f["one"][0] == f["off"][0]
+    assert forecast(hist(), [(now + i * 3600, -7, 0) for i in range(20)], now, 0)["off"][5] < f["off"][5] - 0.2
+    assert forecast(hist(6), [(now, 3, 0)], now, 0) is None

@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { band, bpAt, CAP_TAG, Ctx, decide, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -296,4 +296,46 @@ Deno.test("fantomvendég: 12 órája bent a naptár szerint, de semmi jel", () =
   assertEquals(ghostGuest(g, arr + 1 * H, arr + 13 * H), false);
   assertEquals(ghostGuest(g, arr - 30 * H, arr + 13 * H), true);
   assertEquals(ghostGuest({ guest_key: null }, null, arr + 13 * H), false);
+});
+// ---- előrejelzés (2026.12.26): nem várjuk meg az esést -------------------------------------------------
+const fcOff = (xs: number[]) => ({ off: xs, one: xs.map((x, i) => x + 0.1 * i), now: xs });
+Deno.test("alsó határ előre: BE, ha 6 órán belül 20 °C alá hűlne, a szünet alatt is", () => {
+  const night = B("2026-12-11", 23, 37), pause = { kind: "off", at: night - 1.5 * H, pause: true };
+  const cool = fcOff([20.6, 20.5, 20.4, 20.2, 20.05, 19.9, 19.8]);
+  const [act, why] = decide(ctx({ now: night, stage: 0, t2: 20.7, tr2: 0.0, t3: 29, last_action: pause, fc: cool }));
+  assertEquals(act, "on1"); assert(why.startsWith(LO_TAG)); assert(why.includes("előre"));
+  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, tr2: -0.1, t3: 29, last_action: pause, fc: fcOff([20.7, 20.6, 20.6, 20.5, 20.5, 20.4, 19.9]) })), "none");
+  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, last_action: pause, fc: cool, windows_open: true })), "none");
+  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, last_action: pause, fc: cool, actions_24h: 5 })), "on1");
+  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, last_action: pause, fc: cool, actions_24h: 6 })), "none");
+  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, fc: cool, override: { kind: "off", at: night - H, guest_key: GK } })), "none");
+  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, fc: cool, guest_key: null, checkout: null })), "none");
+});
+Deno.test("alsó határ előre: nincs szünet és nincs KI, ha emiatt 20 °C alá hűlne", () => {
+  const ev = B("2026-12-11", 22, 7), last = { kind: "on", at: ev - 6 * H };
+  const base = { now: ev, t2: 20.8, tr2: 0.1, t3: 30.0, last_action: last };
+  assertEquals(a(ctx({ ...base, fc: fcOff([20.8, 20.8, 20.7, 20.6, 20.5, 20.4]) })), "pause");
+  const [act, why] = decide(ctx({ ...base, fc: fcOff([20.8, 20.7, 20.5, 20.4, 20.3, 20.2]) }));
+  assertEquals(act, "none"); assert(why.includes("hűlne"));
+  // a 22,5 °C-os felső határt nem írja felül
+  assertEquals(a(ctx({ t2: 22.9, tr2: 0.1, t3: 33, fc: fcOff([19, 19, 19, 19, 19, 19]) })), "off");
+  // levezetés: csak a kijelentkezésig hátralévő órák számítanak
+  const co = B("2026-12-13", 10), now = co - 3 * H;
+  assertEquals(a(ctx({ now, checkout: co, t2: 20.8, fc: fcOff([20.6, 20.4, 20.1, 19.8, 19.5, 19.3]) })), "off");
+  assertEquals(a(ctx({ now, checkout: co, t2: 20.4, fc: fcOff([20.2, 20.0, 19.8, 19.6, 19.4, 19.2]) })), "none");
+});
+Deno.test("előrejelzés: kályha, kinti hideg, másik szoba, napsütés jó irányba hat", () => {
+  const mk = (o: Partial<{ w: number; t1: number; to: number; n: number }> = {}) =>
+    Array.from({ length: (o.n ?? 48) * 2 + 1 }, (_, i) => ({ t: T0 - ((o.n ?? 48) * 2 - i) * H / 2, w: o.w ?? 0, t1: o.t1 ?? 19.5, t2: 20.5, to: o.to ?? 3, win: false }));
+  const fut = (c: number, r = 0) => Array.from({ length: 20 }, (_, i) => [T0 + i * H, c, r] as [number, number, number]);
+  const f = forecast(mk(), fut(3), T0, 0)!;
+  assertEquals(f.off.length, 12);
+  assert(f.one[5] > f.off[5] + 0.4 && f.one[0] === f.off[0]);              // késve hat
+  assert(forecast(mk(), fut(-7), T0, 0)!.off[5] < f.off[5] - 0.2);          // hidegebb éjszaka
+  assert(forecast(mk(), fut(3, 300), T0, 0)!.off[5] > f.off[5]);            // süt a nap
+  const warm = mk(); for (const r of warm.slice(-5)) r.t1 = 19.5 + (r.t - (T0 - 2 * H)) / H;   // most melegszik a kis szoba
+  assert(forecast(warm, fut(3), T0, 0)!.off[5] > f.off[5]);
+  assertEquals(forecast(mk({ n: 6 }), fut(3), T0, 0), null);                // kevés előzmény: a trend dönt
+  assertEquals(forecast(mk(), [], T0, 0), null);
+  assertEquals(minIn([3, 2, 1], 1.5), 2);
 });

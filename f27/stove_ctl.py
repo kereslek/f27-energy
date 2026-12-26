@@ -38,6 +38,7 @@ A döntés (a tulajjal egyeztetve, 2026.12.11; a határok a naplóból finomodna
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -67,7 +68,7 @@ CHECK_GAP_H = 4.0                # a munkamenet ellenőrzései kb. 4 óránként
 # meleget, a hatás 3-5 óra késéssel jön. Az esti körben (21-01 óra) KI, ha a nagy szoba már legalább a
 # szünet alsó határán van; a hajnali kör a reggeli (nappali) sávhoz méri, és visszakapcsol, ha kell.
 PAUSE_HOURS = (22, 23, 0)        # ekkor kezdődhet a szünet (helyi óra; félórás és 4 órás ütemnél is)
-PAUSE_RESUME_H = 2.5             # a szünet legalább 02:30-ig tart (csak 19,5 °C alatt kapcsol vissza előbb)
+PAUSE_RESUME_H = 2.5             # a szünet legalább 02:30-ig tart (előbb csak az alsó határ előrejelzése kapcsol vissza)
 PAUSE_T3 = 29.0                  # a kályhatest legalább ennyi: van tárolt hő
 PAUSE_MIN_C = 20.5               # a nagy szoba legalább ennyi (fagyos éjszakán +0,5)
 PAUSE_NO_BELOW = -5.0            # ennél hidegebb előrejelzésnél nincs szünet
@@ -283,7 +284,94 @@ def presence_recent_of(pt: datetime | None, rows: list[dict], now: datetime, ena
     return not (cos and now - max(cos) < timedelta(hours=24))
 
 
+# Előrejelzés a nagy szobára (a tulaj, 2026.12.26: „ne várjuk meg az esés tényét”); a Deno-változattal azonos,
+# az együtthatók illesztése és visszamérése: tools/stove_fit.py.
+FM = {"kS": 0.0966, "cS": 0.7199, "loss": 0.1301, "k12": 0.1185, "kO": 0.0122, "sun": 0.05, "win": 0.1248,
+      "c": -0.0805, "cy": 0.1023, "mix": 0.9531, "rr": 0.9622, "r1": 0.3619}
+FC_H = 12
+FLOOR_H = 6                      # ennyi órán belül nem mehet a határ alá (a kályha 3-6 óra alatt hat)
+FLOOR_ON, FLOOR_OFF = 0.1, 0.3   # ráhagyás: visszakapcsoláshoz 20,1; lekapcsoláshoz 20,3 °C kell
+
+
+def forecast(hist: list[dict], fut: list[tuple[float, float, float]], now: float, watts: float) -> dict | None:
+    """hist: {t (mp), w, t1, t2, to, win} időrendben, az utolsó a mostani; fut: (mp, °C, W/m²) óránként.
+    Vissza: a nagy szoba hőfoka 1..12 óra múlva: off (KI), one (1-es fokozat), now (a mostani teljesítmény)."""
+    rows = [r for r in hist if r["t"] <= now + 1]
+    if len(rows) < 2 or not fut:
+        return None
+    n = min(48, int((now - rows[0]["t"]) // 3600))
+    if n < 12:
+        return None
+
+    def at(k: str, ts: float) -> float | None:
+        v = None
+        for r in rows:
+            if r["t"] > ts + 1 and v is not None:
+                break
+            if r.get(k) is not None:
+                v = r[k]
+        return v
+    t1, t2, to, p, wn = {}, {}, {}, {}, {}
+    last_p = 0.0
+    for j in range(n, -1, -1):
+        ts = now - j * 3600
+        a, b, o = at("t1", ts), at("t2", ts), at("to", ts)
+        if a is None or b is None or o is None:
+            return None
+        t1[j], t2[j], to[j] = a, b, o
+        in_h = [r for r in rows if ts - 60 < r["t"] <= ts + 3600]
+        ws = [r["w"] for r in in_h if r.get("w") is not None]
+        if ws:
+            last_p = sum(ws) / len(ws) / 1000
+        p[j] = last_p
+        wn[j] = sum(1 for r in in_h if r.get("win")) / len(in_h) if in_h else 0.0
+    m = FM
+    s = {n: t2[n] + min(4.0, p[n] * m["cS"] / m["loss"])}
+    for j in range(n, 0, -1):
+        s[j - 1] = s[j] + m["cS"] * p[j] - m["loss"] * (s[j] - t2[j])
+
+    def flux(sb: float, a1: float, o: float, rad: float, w: float, y: float) -> float:
+        return m["kS"] * (sb - y) + m["k12"] * (a1 - y) + m["kO"] * (o - y) + m["sun"] * rad / 1000 \
+            - m["win"] * w + m["c"] - m["cy"] * (y - 20)
+    md = sum(flux(s[j], t1[j], to[j], 0, wn[j], t2[j]) for j in (1, 2, 3)) / 3
+    rest0 = m["mix"] * _clamp(_clamp((t2[0] - t2[3]) / 3, -0.6, 0.8) - md, -0.4, 0.4)
+    d1 = _clamp((t1[0] - t1[3]) / 3, -0.5, 0.8)
+
+    def sim(kw: float) -> list[float]:
+        sb, y, a1, out = s[0], t2[0], t1[0], []
+        for h in range(FC_H):
+            _, o, rad = min(fut, key=lambda f: abs(f[0] - now - h * 3600))
+            y2 = y + flux(sb, a1, o, rad, 0, y) + rest0 * m["rr"] ** h
+            sb = sb + m["cS"] * kw - m["loss"] * (sb - y)
+            a1 += d1 * m["r1"] ** (h + 1)
+            y = y2
+            out.append(round(y, 2))
+        return out
+    return {"off": sim(0.0), "one": sim(1.04), "now": sim(max(0.0, watts) / 1000)}
+
+
+def min_in(xs: list[float], n: float = FLOOR_H) -> float:
+    return min(xs[:max(1, min(len(xs), math.ceil(n)))])
+
+
 def decide(ctx: dict) -> tuple[str, str]:
+    """A döntés: a szabályok (_rules), és vendégnél egy utolsó ellenőrzés: a kályhát nem kapcsoljuk KI, ha az
+    előrejelzés (ctx["fc"]) szerint a nagy szoba emiatt 20 °C alá hűlne."""
+    act, why = _rules(ctx)
+    fc = ctx.get("fc")
+    if act not in ("off", "pause") or not fc or ctx.get("t2") is None \
+            or not (ctx.get("guest_key") or ctx.get("presence_recent")) or why.startswith((CAP_TAG, HI_TAG)):
+        return act, why
+    co, now = ctx.get("checkout"), ctx["now"]
+    left = (co - now).total_seconds() / 3600 if co and now < co else 99
+    n = min(FLOOR_H, left)
+    low = min_in(fc["off"], n)
+    if low >= LOW_C + (0.0 if why.startswith("levezetés") else FLOOR_OFF):
+        return act, why
+    return "none", f"BE marad: ha most KI, {n:.1f} órán belül {low:.1f} °C-ig hűlne (alsó határ 20 °C); most {ctx['t2']:.1f} °C"
+
+
+def _rules(ctx: dict) -> tuple[str, str]:
     """A döntés tiszta függvényként (tesztelhető). Visszaad: (action, reason); action:
     'none' | 'on1' | 'off' | 'pause' (éjszakai szünet, mint az off) | 'off3' | 'down' (2-3 fokozatról vissza 1-esre). ctx kulcsai: now, t2, tr2, t3, stage, s3_on, windows_open,
     fresh, guest_key, checkout, next_arrival, t_out_min, last_action (dict: kind, at),
@@ -336,8 +424,15 @@ def decide(ctx: dict) -> tuple[str, str]:
         if left >= 1.5:
             h = min(3.0, left)
             guest_off = bool(ov) and ov.get("kind") == "off" and ov.get("guest_key") == ctx.get("guest_key")
-            low = t2 if guest_off or winding else t2 + _clamp(tr or 0.0, -0.4, 0.0) * h
-            if low < LOW_C:
+            actual, fc = guest_off or winding, ctx.get("fc")
+            if not actual and fc:
+                # előre, az előrejelzésből: a kályha 3-6 óra alatt hat, ezért 6 órára nézünk előre
+                low = min_in(fc["off"], min(FLOOR_H, left))
+                if min(t2, low) < LOW_C + FLOOR_ON:
+                    i = next((k for k, x in enumerate(fc["off"]) if x < LOW_C + FLOOR_ON), 0)
+                    return "on1", f"{LO_TAG}, előre: most {t2:.1f} °C, kályha nélkül {i + 1} óra múlva {fc['off'][i]:.1f}, {FLOOR_H} órán belül {low:.1f} °C lenne: BE"
+            low = t2 if actual else t2 + _clamp(tr or 0.0, -0.4, 0.0) * h
+            if low < LOW_C and (actual or not fc):
                 how = "kevés," if guest_off or winding else f"{h:.1f} óra múlva kb. {low:.1f} °C lenne:"
                 return "on1", f"{LO_TAG}: most {t2:.1f} °C, {how} BE"
 
@@ -441,7 +536,7 @@ def decide(ctx: dict) -> tuple[str, str]:
         return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
     loc = now.astimezone(BUDAPEST)
     in_night = loc.hour >= 22 or loc.hour + loc.minute / 60 < PAUSE_RESUME_H
-    if last.get("pause") and in_night and since_last < 6 and t2 >= 19.5:
+    if last.get("pause") and in_night and since_last < 6 and t2 >= LOW_C:
         return "none", f"éjszakai szünet tart (02:30-ig), a nagy szoba {t2:.1f} °C"
     if ctx.get("windows_open"):
         return "none", "nyitott ablak: most nem kapcsolok BE"
@@ -640,6 +735,13 @@ def main() -> int:
                "t_out_mean12": t_out_mean12, "sun12": sun12,
                "actions_24h": len(acts), "gas_high": bool(gstate), "presence_recent": presence_recent,
                "override": dict(ov, at=datetime.fromisoformat(ov["at"])) if ov else None}
+        hr = [{"t": datetime.fromisoformat(e["t"]).timestamp(), "w": e.get("w"), "t1": e.get("t1"), "t2": e.get("t2"),
+               "to": e.get("t_out_now"), "win": bool(e.get("windows_open"))} for e in state["log"][-200:]
+              if now - datetime.fromisoformat(e["t"]) < timedelta(hours=49)]
+        hr.sort(key=lambda r: r["t"])
+        hr.append({"t": now.timestamp(), "w": w, "t1": ctx["t1"], "t2": t2, "to": ctx["t_out_now"], "win": ctx["windows_open"]})
+        fu = [(parse_ts(x["ts"]).timestamp(), x["temp"], x.get("radiation") or 0) for x in wx if x.get("temp") is not None]
+        ctx["fc"] = forecast(hr, fu, now.timestamp(), w if w is not None else stage * 1040) if t2 is not None else None
         if mode == "be2":
             # a tulaj kérése: 2 fokozat (a Switch 1 mellé a Switch 2); a szabályzó ezt a saját állításának veszi
             action, reason = ("on2", "a tulaj kérése: 2 fokozat") if stage < 2 else ("none", "már legalább 2 fokozaton")
