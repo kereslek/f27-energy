@@ -47,6 +47,11 @@ jobs:
           TARGET: o2b
           SQL_FILE: supabase/migrations/027_control_gap.sql
         run: python -m f27.migrate
+      - name: 1d. Ütemezés záró dátummal (028_control_until.sql)
+        env:
+          TARGET: o2b
+          SQL_FILE: supabase/migrations/028_control_until.sql
+        run: python -m f27.migrate
       - name: 2. Titkok a függvénynek
         env:
           TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}

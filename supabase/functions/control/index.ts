@@ -24,7 +24,7 @@ const CONFIRM: string[] = JSON.parse(Deno.env.get("CONTROL_CONFIRM") || "[]");
 const LAT = Number(Deno.env.get("SITE_LAT") || "47.48"), LON = Number(Deno.env.get("SITE_LON") || "19.04");
 const TZ = "Europe/Budapest";
 const NTFY_TOPIC = (Deno.env.get("NTFY_TOPIC") ?? "").trim(), NTFY_URL = (Deno.env.get("NTFY_URL") || "https://ntfy.sh").trim().replace(/\/$/, "");
-import { morningWeekend, nightOf, offPlan, sceneGap, shouldSleep, shouldWake, type NightCfg } from "./night.ts";
+import { morningWeekend, nightOf, offPlan, ruleDue, sceneGap, shouldSleep, shouldWake, type NightCfg } from "./night.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -196,12 +196,13 @@ async function tick() {
     if (!got || !got.length) continue;
     try { await doSwitch(t.pink, t.action === "on", "timer", null); done.push(t.pink); } catch (_) { /* naplózva */ }
   }
-  const rules = await rest("GET", "control_rules?select=id,pink,action,kind,minute,days,last_fired&enabled=is.true") || [];
+  const rules = await rest("GET", "control_rules?select=id,pink,action,kind,minute,days,last_fired,until&enabled=is.true") || [];
+  // Elmegyek ismert hazaérkezéssel: a bojler visszakapcsoló időzítője még vár, tehát üres a ház (a karácsonyfa ne gyulladjon ki)
+  const away = !!(await rest("GET", `control_timers?select=id&pink=eq.C1&action=eq.on&label=like.Elmegyek*&due_at=gt.${now.toISOString()}&limit=1`).catch(() => []))?.length;
   for (const r of rules) {
-    if (!(r.days & L.bit) || r.last_fired === L.date) continue;
     let target = r.minute;
     if (r.kind !== "time") { const s = sunMinutes(now, r.kind); if (s == null) continue; target = s + r.minute; }
-    if (L.min < target || L.min - target > 15) continue;           // 15 perces türelmi ablak (kimaradt perc)
+    if (!ruleDue(r, L, target, away)) continue;                    // 15 perces türelmi ablak (kimaradt perc)
     const got = await rest("PATCH", `control_rules?id=eq.${r.id}&or=(last_fired.is.null,last_fired.neq.${L.date})`, { last_fired: L.date }, "return=representation").catch(() => []);
     if (!got || !got.length) continue;                             // egy párhuzamos futás már elsütötte
     try { await doSwitch(r.pink, r.action === "on", "rule", null); done.push(r.pink); } catch (_) { /* naplózva */ }

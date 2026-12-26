@@ -57,3 +57,17 @@ export function sceneGap(prev: string | null, cur: string, asked: unknown, confi
   if (Number(asked) !== 2 || prev == null || prev === cur) return 3;
   return confirm.includes(prev) || confirm.includes(cur) ? 3 : 2;
 }
+
+export type Rule = { pink: string; action: string; days: number; last_fired?: string | null; until?: string | null };
+
+/** Ünnepi díszek: ha a ház üres (Elmegyek, ismert hazaérkezéssel), nem gyulladnak ki maguktól. */
+export const DECOR = ["C6", "C7", "C8"];
+
+/** Esedékes-e a szabály most: jó nap, ma még nem futott, nem járt le (until: az utolsó nap), a cél perc és 15 perc
+ *  türelem között. target: a nap perce. away: az Elmegyek szerint még üres a ház. */
+export function ruleDue(r: Rule, l: { date: string; min: number; bit: number }, target: number, away: boolean): boolean {
+  if (!(r.days & l.bit) || r.last_fired === l.date) return false;
+  if (r.until && l.date > r.until) return false;
+  if (l.min < target || l.min - target > 15) return false;
+  return !(away && r.action === "on" && DECOR.includes(r.pink));
+}

@@ -1,6 +1,6 @@
 // Az O2B éjszakai mód döntései (supabase/functions/control/night.ts).
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { morningWeekend, nightOf, offPlan, sceneGap, shouldSleep, shouldWake, type NightCfg } from "../../supabase/functions/control/night.ts";
+import { morningWeekend, nightOf, offPlan, ruleDue, sceneGap, shouldSleep, shouldWake, type NightCfg } from "../../supabase/functions/control/night.ts";
 
 const C: NightCfg = { mode: "eles", quiet_min: 70, start_min: 0, end_min: 300, boiler_on_min: 330 };
 const M = 60000, NOW = Date.parse("2026-12-20T00:30:00Z");
@@ -43,4 +43,25 @@ Deno.test("jelenet-ütem: lámpáról lámpára 2 mp, a bojler körül és alapb
   assertEquals(sceneGap("C2", "C1", 2, C), 3);          // a bojler előtt
   assertEquals(sceneGap("C1", "C2", 2, C), 3);          // a bojler után
   assertEquals(sceneGap("C2", "C2", 2, C), 3);          // ugyanaz az eszköz kétszer
+});
+
+Deno.test("karácsonyfa: éjfélkor KI, hétköznap 7, hétvégén 9 BE, jan. 5-ig", () => {
+  const off = { pink: "C6", action: "off", days: 127, until: "2027-01-06" };
+  const wd = { pink: "C6", action: "on", days: 31, until: "2027-01-05" }, we = { pink: "C6", action: "on", days: 96, until: "2027-01-05" };
+  const sun = { date: "2026-12-27", bit: 64 }, mon = { date: "2026-12-28", bit: 1 }, tue = { date: "2027-01-05", bit: 2 }, wed = { date: "2027-01-06", bit: 4 };
+  assert(ruleDue(off, { ...sun, min: 0 }, 0, false));
+  assert(!ruleDue(off, { ...sun, min: 1439 }, 0, false));                       // este nem
+  assert(!ruleDue(wd, { ...sun, min: 420 }, 420, false));                      // vasárnap 7-kor nem
+  assert(ruleDue(we, { ...sun, min: 540 }, 540, false));
+  assert(ruleDue(wd, { ...mon, min: 421 }, 420, false));
+  assert(!ruleDue({ ...wd, last_fired: "2026-12-28" }, { ...mon, min: 421 }, 420, false));
+  assert(ruleDue(wd, { ...tue, min: 420 }, 420, false));                       // az utolsó reggel
+  assert(ruleDue(off, { ...wed, min: 0 }, 0, false));                          // a jan. 5-i este vége
+  assert(!ruleDue(wd, { ...wed, min: 420 }, 420, false));                      // jan. 6-án már nem
+});
+Deno.test("üres házban a fa nem gyullad ki magától, de lekapcsolni lehet", () => {
+  const l = { date: "2026-12-28", bit: 1, min: 420 };
+  assert(!ruleDue({ pink: "C6", action: "on", days: 127 }, l, 420, true));
+  assert(ruleDue({ pink: "C6", action: "off", days: 127 }, l, 420, true));
+  assert(ruleDue({ pink: "C2", action: "on", days: 127 }, l, 420, true));      // a többi lámpa ütemezése marad
 });
