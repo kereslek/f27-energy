@@ -607,6 +607,7 @@ export async function run(mode: string) {
     let action: string, reason: string;
     if (mode === "be2") [action, reason] = stage < 2 ? ["on2", "a tulaj kérése: 2 fokozat"] : ["none", "már legalább 2 fokozaton"];
     else if (mode === "le1") [action, reason] = stage >= 2 ? ["down", "a tulaj kérése: vissza 1-esre"] : ["none", "nincs 1-esnél feljebb"];
+    else if (mode === "le2") [action, reason] = ctx.s3_on ? ["off3", "a tulaj kérése: vissza 2-esre"] : ["none", "a 3. fokozat nem megy"];
     else [action, reason] = decide(ctx);
     Object.assign(entry, {
       t2, tr2: ctx.tr2, t3: ctx.t3, t1: tval("1"), t4: tval("4"), t12: ctx.t12, t13: tval("13"), stage, s3_on: ctx.s3_on, w,
@@ -616,7 +617,7 @@ export async function run(mode: string) {
       switches: sw, windows: win, action, reason, done: false,
       t_out_mean12: tOutMean12, sun12, peak: t2 != null && stage > 0 ? Math.round(peakAt(ctx, stage) * 100) / 100 : null,
     });
-    if ((mode === "dontes" || mode === "be2" || mode === "le1" || mode === "ures") && action !== "none") {
+    if ((mode === "dontes" || mode === "be2" || mode === "le1" || mode === "le2" || mode === "ures") && action !== "none") {
       const offCodes = ["switch_3", "switch_2", "switch_1"].filter((c) => sw[c] === true).map((c) => [c, false]);
       const codes: [string, boolean][] = ({
         on1: [["switch_1", true]], off3: [["switch_3", false]], off: offCodes, pause: offCodes,
@@ -631,12 +632,12 @@ export async function run(mode: string) {
       const st2 = await statusOf(pid);
       const stage2 = ["switch_1", "switch_2", "switch_3"].filter((c) => st2[c] === true).length;
       Object.assign(entry, { done: true, stage_after: stage2 });
-      const kind = ({ on1: "on", on2: "on", down: "down" } as Record<string, string>)[action] || "off";
+      const kind = mode === "le2" ? "down" : ({ on1: "on", on2: "on", down: "down" } as Record<string, string>)[action] || "off";
       const cap = reason.startsWith(CAP_TAG);
       const hardWord = cap ? "23,5 °C-os plafon" : reason.startsWith(HI_TAG) ? "22,5 °C-os felső határ" : reason.startsWith(LO_TAG) ? "20 °C-os alsó határ" : "";
       state.last_action = { kind, at: new Date(now).toISOString(), pause: action === "pause", cap };
       state.set = { stage: stage2, at: new Date(now).toISOString() };
-      if (action !== "off3") delete state.override;
+      if (action !== "off3" || mode === "le2") delete state.override;
       const word = ({ on1: "BE (1-es fokozat)", on2: "2-es fokozat", off: "KI", pause: "KI (éjszakai szünet)", down: "vissza 1-esre", off3: "3. fokozat KI" } as Record<string, string>)[action];
       await push(hardWord ? `${TAG} kályha: ${hardWord}, ${word}` : `${TAG} kályha: ${word}`, `${reason}\nNagy szoba ${t2 == null ? "?" : f1(t2)} °C, kályha mögött ${ctx.t3 == null ? "?" : f1(ctx.t3)} °C. Most ${stage2} fokozat.`);
     } else if (!mine) {
@@ -685,6 +686,7 @@ const handler = async (req: Request) => {
     if (body.mode === "szaraz") mode = "szaraz";
     if (body.mode === "be2" && body.confirm === "IGEN") mode = "be2";
     if (body.mode === "le1" && body.confirm === "IGEN") mode = "le1";
+    if (body.mode === "le2" && body.confirm === "IGEN") mode = "le2";      // csak a 3. fokozat KI
     if (body.mode === "ures" && body.confirm === "IGEN") mode = "ures";
     const e = await run(mode);
     // csak a döntés szava és darabszámok (a válasz a workflow publikus logjába kerülhet)

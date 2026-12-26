@@ -23,7 +23,7 @@ on:
         required: true
         default: allapot
         type: choice
-        options: [telepit, mod, allapot, proba, be2, le1, ures, leallit]
+        options: [telepit, mod, allapot, proba, be2, le1, le2, ures, leallit]
       stove_mode:
         description: "csak a 'mod'-hoz: szaraz / dontes / ki"
         required: false
@@ -136,13 +136,13 @@ jobs:
           print("Mód:", m)
           PY
       - name: Be2 vagy próba (egyszeri hívás az időzítő kulcsával)
-        if: inputs.mode == 'be2' || inputs.mode == 'le1' || inputs.mode == 'ures' || inputs.mode == 'proba'
+        if: inputs.mode == 'be2' || inputs.mode == 'le1' || inputs.mode == 'le2' || inputs.mode == 'ures' || inputs.mode == 'proba'
         run: |
           python - <<'PY'
           import os, time
           from f27.migrate import run_sql
           ref, tok = os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"]
-          body = ('{"mode":"%s","confirm":"IGEN"}' % os.environ["MODE"]) if os.environ["MODE"] in ("be2", "le1", "ures") else '{"mode":"szaraz"}'
+          body = ('{"mode":"%s","confirm":"IGEN"}' % os.environ["MODE"]) if os.environ["MODE"] in ("be2", "le1", "le2", "ures") else '{"mode":"szaraz"}'
           # a kulcs az időzítő parancsában van: az adatbázison belül olvassuk ki, a logba nem kerül
           r = run_sql(ref, tok, f"""select net.http_post(
               url := 'https://{ref}.supabase.co/functions/v1/stove',
@@ -155,7 +155,7 @@ jobs:
           time.sleep(25)
           PY
       - name: Állapot (csak olvas)
-        if: inputs.mode == 'allapot' || inputs.mode == 'mod' || inputs.mode == 'be2' || inputs.mode == 'le1' || inputs.mode == 'ures' || inputs.mode == 'proba'
+        if: inputs.mode == 'allapot' || inputs.mode == 'mod' || inputs.mode == 'be2' || inputs.mode == 'le1' || inputs.mode == 'le2' || inputs.mode == 'ures' || inputs.mode == 'proba'
         run: |
           sleep 2
           python - <<'PY'
