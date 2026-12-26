@@ -48,7 +48,7 @@ def export() -> int:
     raw = paged(sb, "device_status", "pink,ts,status", pink="in.(1,2,3,4,12,13)",
                 ts=f"gte.{(datetime.now(timezone.utc) - timedelta(days=30)).isoformat()}", order="ts.asc")
     thermo = [{"pink": r["pink"], "ts": r["ts"], "t": (r.get("status") or {}).get("va_temperature"),
-               "h": (r.get("status") or {}).get("va_humidity", (r.get("status") or {}).get("humidity_value")), "upd": (r.get("status") or {}).get("_upd")}
+               "h": (r.get("status") or {}).get("va_humidity", (r.get("status") or {}).get("humidity_value")), "upd": (r.get("status") or {}).get("_upd"), "chg": (r.get("status") or {}).get("_chg")}
               for r in raw]
     try:                                    # elemtábla (f27/battery.py): a becslések ellenőrzéséhez
         bat = sb.select("battery_status", "*")
