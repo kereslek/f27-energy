@@ -257,6 +257,10 @@ def peak_at(ctx: dict, k: int) -> float:
     a kályhatest tárolt hője, a következő 12 óra időjárása a mostanihoz képest, és a várható napsütés (a lakás
     a tető alatt van). Első, óvatos együtthatók; a naplóból finomodnak. A Deno-változattal azonos."""
     t2, stage = ctx["t2"], ctx.get("stage") or 0
+    # 2026.12.26: ha van előrejelzés, abból (a legmelegebb a következő 6 órában); a régi becslés csak tartalék
+    xs = (ctx.get("fc") or {}).get(("off", "one", "two", "three")[min(3, k)])
+    if xs:
+        return max(t2, max(xs[:FLOOR_H]) + (PEAK_MARGIN if k == 1 else 0.0))
     up = _clamp(ctx.get("tr2") or 0.0, 0.0, 0.6)
     share = _clamp(k / stage, 0.0, 1.0) if stage > 0 else 0.0
     transit = up * CAP_TRANSIT_H
@@ -290,6 +294,7 @@ FM = {"kS": 0.0966, "cS": 0.7199, "loss": 0.1301, "k12": 0.1185, "kO": 0.0122, "
       "c": -0.0805, "cy": 0.1023, "mix": 0.9531, "rr": 0.9622, "r1": 0.3619}
 FC_H = 12
 FLOOR_H = 6                      # ennyi órán belül nem mehet a határ alá (a kályha 3-6 óra alatt hat)
+PEAK_MARGIN = 0.2                # a várható csúcs ráhagyása 1-es fokozaton
 FLOOR_ON, FLOOR_OFF = 0.1, 0.3   # ráhagyás: visszakapcsoláshoz 20,1; lekapcsoláshoz 20,3 °C kell
 
 
@@ -347,7 +352,7 @@ def forecast(hist: list[dict], fut: list[tuple[float, float, float]], now: float
             y = y2
             out.append(round(y, 2))
         return out
-    return {"off": sim(0.0), "one": sim(1.04), "now": sim(max(0.0, watts) / 1000)}
+    return {"off": sim(0.0), "one": sim(1.04), "two": sim(2.08), "three": sim(3.12), "now": sim(max(0.0, watts) / 1000)}
 
 
 def min_in(xs: list[float], n: float = FLOOR_H) -> float:

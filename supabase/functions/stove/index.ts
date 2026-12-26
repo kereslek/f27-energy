@@ -205,9 +205,10 @@ export const FM = { kS: 0.0966, cS: 0.7199, loss: 0.1301, k12: 0.1185, kO: 0.012
   c: -0.0805, cy: 0.1023, mix: 0.9531, rr: 0.9622, r1: 0.3619 };
 export const FC_H = 12;                         // ennyi órára számol előre
 export const FLOOR_H = 6;                       // ennyi órán belül nem mehet a határ alá (a kályha 3-6 óra alatt hat)
+export const PEAK_MARGIN = 0.2;                 // a várható csúcs ráhagyása 1-es fokozaton (tools/stove_fit.py)
 export const FLOOR_ON = 0.1, FLOOR_OFF = 0.3;   // ráhagyás: visszakapcsoláshoz 20,1; lekapcsoláshoz 20,3 °C kell
 export type HRow = { t: number; w: number | null; t1: number | null; t2: number | null; to: number | null; win: boolean };
-export type Fc = { off: number[]; one: number[]; now: number[] };
+export type Fc = { off: number[]; one: number[]; now: number[]; two?: number[]; three?: number[] };
 /** hist: a stove_log sorai időrendben (kb. 48 óra), az utolsó a mostani; fut: órás előrejelzés [ms, °C, W/m²]. */
 export function forecast(hist: HRow[], fut: [number, number, number][], now: number, watts: number): Fc | null {
   const rows = hist.filter((r) => r.t <= now + 1000);
@@ -257,7 +258,7 @@ export function forecast(hist: HRow[], fut: [number, number, number][], now: num
     }
     return out;
   };
-  return { off: sim(0), one: sim(1.04), now: sim(Math.max(0, watts) / 1000) };
+  return { off: sim(0), one: sim(1.04), two: sim(2.08), three: sim(3.12), now: sim(Math.max(0, watts) / 1000) };
 }
 /** A legalacsonyabb várható hőfok a következő n órában. */
 export const minIn = (xs: number[], n = FLOOR_H) => Math.min(...xs.slice(0, Math.max(1, Math.min(xs.length, Math.ceil(n)))));
@@ -280,6 +281,10 @@ const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
  *  (a lakás a tető alatt van). Első, óvatos együtthatók; a stove_log naplójából finomodnak. */
 export function peakAt(c: Ctx, k: number): number {
   const t2 = c.t2 as number, stage = c.stage || 0;
+  // 2026.12.26: ha van előrejelzés (forecast), abból: a legmelegebb a következő 6 órában a k fokozaton. A lenti régi
+  // becslés csak tartalék (emelkedő szobánál átlagosan 0,6 °C-kal túl meleget jósolt). 1-esen +0,2 °C ráhagyás.
+  const fx = c.fc ? [c.fc.off, c.fc.one, c.fc.two, c.fc.three][Math.min(3, k)] : null;
+  if (fx?.length) return Math.max(t2, Math.max(...fx.slice(0, FLOOR_H)) + (k === 1 ? PEAK_MARGIN : 0));
   const up = clamp(c.tr2 ?? 0, 0, 0.6);
   const share = stage > 0 ? clamp(k / stage, 0, 1) : 0;
   const transit = up * CAP_TRANSIT_H;

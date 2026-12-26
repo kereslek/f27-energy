@@ -339,3 +339,17 @@ Deno.test("előrejelzés: kályha, kinti hideg, másik szoba, napsütés jó ir�
   assertEquals(forecast(mk(), [], T0, 0), null);
   assertEquals(minIn([3, 2, 1], 1.5), 2);
 });
+Deno.test("felső határ az előrejelzésből (2026.12.26. 19:37 esete: nem kapcsol le korán)", () => {
+  const f = (one: number[], extra = {}) => ({ off: [21.3, 21.4, 21.3, 21.3, 21.2, 21.1], one, now: one, ...extra });
+  const base = { t2: 21.1, tr2: 0.45, t3: 35.9 };
+  assertEquals(a(ctx(base)), "off");                                        // a régi becslés lekapcsolna
+  assertEquals(a(ctx({ ...base, fc: f([21.3, 21.5, 21.6, 21.7, 21.8, 21.8]), last_action: { kind: "on", at: T0 - 2 * H } })), "none");
+  const [act, why] = decide(ctx({ ...base, fc: f([21.4, 21.7, 22.0, 22.2, 22.3, 22.35]) }));
+  assertEquals(act, "off"); assert(why.startsWith(HI_TAG));
+  // vendég 3 fokozaton: csak annyit veszünk le, amennyi kell
+  const ov = { kind: "on", at: T0 - H, guest_key: GK };
+  const g = { t2: 22.4, tr2: 0.3, t3: 33, stage: 3, s3_on: true, override: ov };
+  assertEquals(a(ctx({ ...g, fc: f([22.6, 22.8], { two: [22.6, 23.2], three: [22.8, 23.7] }) })), "off3");
+  assertEquals(a(ctx({ ...g, fc: f([22.6, 22.8], { two: [22.6, 23.6], three: [22.8, 23.9] }) })), "down");
+  assertEquals(a(ctx({ ...g, fc: f([22.6, 22.8], { two: [22.6, 23.0], three: [22.8, 23.3] }) })), "none");
+});

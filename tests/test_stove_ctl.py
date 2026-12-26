@@ -404,3 +404,13 @@ def test_forecast_model():
     assert f["one"][5] > f["off"][5] + 0.4 and f["one"][0] == f["off"][0]
     assert forecast(hist(), [(now + i * 3600, -7, 0) for i in range(20)], now, 0)["off"][5] < f["off"][5] - 0.2
     assert forecast(hist(6), [(now, 3, 0)], now, 0) is None
+
+
+def test_cap_from_forecast():
+    base = dict(t2=21.1, tr2=0.45, t3=35.9)
+    off = [21.3, 21.4, 21.3, 21.3, 21.2, 21.1]
+    last = {"kind": "on", "at": T0 - timedelta(hours=2)}
+    assert decide(ctx(**base))[0] == "off"
+    assert decide(ctx(**base, last_action=last, fc={"off": off, "one": [21.3, 21.5, 21.6, 21.7, 21.8, 21.8]}))[0] == "none"
+    act, why = decide(ctx(**base, fc={"off": off, "one": [21.4, 21.7, 22.0, 22.2, 22.3, 22.35]}))
+    assert act == "off" and why.startswith(HI_TAG)
