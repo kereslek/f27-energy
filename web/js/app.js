@@ -1639,11 +1639,27 @@
         return sb.from('tuya_log').select('pink,ts,code,value').in('pink', ['X5', 'X9']).in('code', ['cur_power', 'switch'])
           .gte('ts', new Date(now - 36 * 3600000).toISOString()).order('ts', { ascending: true });
       }).then(function (res) { if (!res.error) self.setState({ ohPow: res.data || [] }); }, function () {});
+      // a kályha célsávja (029_stove_target.sql); ha a függvény nincs, a sor nem látszik
+      if (st.role === 'owner') sb.rpc('stove_target').then(function (res) { self.setState({ stTgt: res.error ? null : res.data }); }, function () {});
       // nyílászárók: hosszabb előzmény (csak változáskor és óránként van sor, így 30 nap is kevés)
       fetchPaged(function () {
         return sb.from('device_status').select('pink,ts,status').gte('ts', new Date(now - DOOR_WINDOW_MS).toISOString())
           .in('pink', ['5', '6', '7', '8', '9', '10']).order('ts', { ascending: true });
       }).then(function (res) { if (!res.error) self.setState({ histDoors: res.data }); }, function () {});
+    }
+
+    // „Én kapcsoltam”: a tulaj saját kályha-kapcsolásából a szabályzó ne a vendég kívánságára következtessen
+    stoveMine() {
+      var self = this;
+      if (!this.sb || this.state.role !== 'owner' || this._mineBusy) return;
+      this._mineBusy = true;
+      var done = function (res) {
+        self._mineBusy = false;
+        if (!res || res.error) { self.toast('Nem sikerült megjelölni, próbáld újra.', 'err'); return; }
+        self.setState({ stTgt: res.data });
+        self.toast('Megjelölve: a 2 órán belüli kapcsolás a tied, nem a vendégé. A célsáv fél órán belül igazodik.', 'ok');
+      };
+      this.sb.rpc('stove_target', { p_set: true }).then(done, function () { done(null); });
     }
 
     // Foglalások a Supabase-ből (csak tulaj és takarító; az adatgyűjtő óránként tölti az Airbnb naptárból).
@@ -2257,6 +2273,14 @@
       var frs = st.live ? dataFreshness(st.live, now) : { stale: false };
       stove.hasStale = !!frs.stale;
       stove.staleText = frs.stale ? '⚠ ' + budTime(frs.last) + '-kori adat (' + frs.ago + '), azóta változhatott' : '';
+      // célsáv és a vendég gesztusaiból számolt eltolás (029, csak a tulajnak)
+      var tg = st.live && st.role === 'owner' && st.stTgt, tgt = { has: !!tg, text: '', tip: '', mine: function () { self.stoveMine(); } };
+      if (tg) {
+        var hB = +new Date(now).toLocaleString('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', hour12: false }) % 24;
+        var tLo = Math.max(20, Math.min(22, (hB >= 22 || hB < 6 ? 20 : 21) + (+tg.off || 0)));
+        tgt.text = 'Cél ' + fmtNum(tLo, 1) + '-' + fmtNum(tLo + 0.5, 1) + ' °C' + (+tg.off ? ' · vendég ' + (tg.off > 0 ? '+' : '-') + fmtNum(Math.abs(tg.off), 1) : '') + (tg.win ? ' · nyitott ablak' : '');
+        tgt.tip = 'A nagy szoba célsávja: nappal 21-21,5, éjjel 20-20,5 °C. A vendég kapcsolásai fél fokonként, legfeljebb egy fokkal tolják el.';
+      }
       // nyitott ablak fűtés közben, ma (a naplókból, percre pontosan)
       var oh = { has: false, rows: [], head: '' };
       if (st.live && st.ohPow && st.histDoors) {
@@ -2360,7 +2384,7 @@
         srcLabel: st.live ? 'ÉLŐ' : 'DEMO', srcCls: 'dp-src ' + (st.live ? 'live' : 'demo'),
         title: st.live ? 'Élő áttekintés' : 'Áttekintés', isDemo: !st.live, motion: motion,
         srcTip: st.live ? 'A lakás valódi, élő adatai (Supabase).' : 'Kitalált demóadat a kiválasztott pálya szerint. A lakás valódi adatai belépés után látszanak.',
-        stove: stove, power: power, openHeat: oh,
+        stove: stove, tgt: tgt, power: power, openHeat: oh,
         doors: { rows: doorRows, openCount: String(openCount), anyOpen: openCount > 0, openText: openCount + ' nyitva', heroCls: 'ov-h3o' + (openCount ? ' open' : '') },
         temps: temps, ac: ac, alerts: alerts,
         tabs: [['power', 'Áram'], ['doors', 'Nyílászárók'], ['climate', 'Klíma és hő']].map(function (t) {

@@ -22,12 +22,12 @@ def test_too_hot_goes_off():
 
 
 def test_comfortable_stays():
-    assert decide(ctx(t2=22.0, tr2=0.05))[0] == "none"
+    assert decide(ctx(t2=21.1, tr2=0.05))[0] == "none"
 
 
 def test_cold_and_falling_turns_on():
-    assert decide(ctx(stage=0, t2=21.9, tr2=-0.2, t3=29))[0] == "on1"
-    assert decide(ctx(stage=0, t2=22.2, tr2=0.0, t3=26.5))[0] == "on1"   # kiürült kályhatest
+    assert decide(ctx(stage=0, t2=21.4, tr2=-0.2, t3=29))[0] == "on1"
+    assert decide(ctx(stage=0, t2=21.4, tr2=0.0, t3=26.5))[0] == "on1"   # kiürült kályhatest
 
 
 def test_min_dwell_and_cap():
@@ -50,7 +50,8 @@ def test_guest_override_respected():
     assert decide(ctx(t2=22.4, tr2=0.0, t3=32, override=ov))[0] == "none"            # 4 órán belül
     assert decide(ctx(t2=22.6, tr2=0.2, t3=34, override=ov))[0] == "off"             # a plafon a türelmet is felülírja
     ov["at"] = T0 - timedelta(hours=6)
-    assert decide(ctx(t2=22.6, tr2=0.0, t3=31, override=ov))[0] == "none"            # a plafon alatt marad
+    assert decide(ctx(t2=22.6, tr2=0.0, t3=31, override=ov))[0] == "off"             # 4 óra után a termosztát dönt
+    assert decide(ctx(t2=21.2, tr2=0.0, t3=31, override=ov))[0] == "none"
     assert decide(ctx(t2=23.6, tr2=0.2, t3=34, override=ov))[0] == "off"             # túl meleg
     off = {"kind": "off", "at": T0 - timedelta(hours=6), "guest_key": "booking:2026-12-11:2026-12-13"}
     assert decide(ctx(stage=0, t2=20.5, tr2=-0.3, override=off))[0] == "none"        # 20 °C fölött nem
@@ -73,8 +74,8 @@ def test_wind_down_before_checkout():
     assert decide(ctx(now=now, checkout=co, stage=0, t2=20.5, tr2=-0.3))[0] == "none"
     assert decide(ctx(now=now, checkout=co, stage=0, t2=19.2))[0] == "on1"
     early = co - timedelta(hours=10)
-    assert decide(ctx(now=early, checkout=co, t2=21.3, tr2=0.0, t3=27.0))[0] == "none"   # éjjeli sávban rendben
-    assert decide(ctx(now=early, checkout=co, t2=21.3, tr2=0.0, t3=31.0))[0] == "pause"  # éjszakai szünet
+    assert decide(ctx(now=early, checkout=co, t2=20.7, tr2=0.0, t3=27.0))[0] == "none"   # éjjeli sávban rendben
+    assert decide(ctx(now=early, checkout=co, t2=20.7, tr2=0.0, t3=31.0))[0] == "pause"  # éjszakai szünet
 
 
 def test_lead_hours_follow_weather():
@@ -93,8 +94,8 @@ def test_empty_flat():
 
 
 def test_night_band():
-    assert band(datetime(2026, 12, 12, 23, tzinfo=BUDAPEST)) == (20.5, 21.5)
-    assert band(datetime(2026, 12, 12, 18, tzinfo=BUDAPEST)) == (21.5, 22.5)
+    assert band(datetime(2026, 12, 12, 23, tzinfo=BUDAPEST)) == (20.0, 20.5)
+    assert band(datetime(2026, 12, 12, 18, tzinfo=BUDAPEST)) == (21.0, 21.5)
 
 
 def test_trend_and_stay():
@@ -150,7 +151,7 @@ def test_down_from_stage2_at_night():
     a, _ = decide(ctx(now=night, stage=2, t2=21.1, tr2=0.0, last_action=last, checkout=None, guest_key="g"))
     assert a == "down"
     # még hűvös: marad 2-esen
-    a, _ = decide(ctx(now=night, stage=2, t2=20.6, tr2=0.0, last_action=last, checkout=None, guest_key="g"))
+    a, _ = decide(ctx(now=night, stage=2, t2=20.1, tr2=0.0, last_action=last, checkout=None, guest_key="g"))
     assert a == "none"
     # 1 óra után már visszaveheti 1-esre (óránkénti ellenőrzés)
     a, _ = decide(ctx(now=night, stage=2, t2=21.3, tr2=0.0, checkout=None, guest_key="g",
@@ -211,23 +212,23 @@ def test_night_pause():
     ev = datetime(2026, 12, 18, 22, 52, tzinfo=BUDAPEST).astimezone(timezone.utc)
     last = {"kind": "on", "at": ev - timedelta(hours=16)}
     # feltöltött kályha, elég meleg szoba: szünet
-    assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=30.0, last_action=last))[0] == "pause"
+    assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=29.5, last_action=last))[0] == "pause"
     # hideg szoba vagy üres kályhatest: nincs szünet
-    assert decide(ctx(now=ev, t2=20.2, tr2=0.1, t3=30.0, last_action=last))[0] == "none"
+    assert decide(ctx(now=ev, t2=20.2, tr2=0.1, t3=29.5, last_action=last))[0] == "none"
     assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=27.0, last_action=last))[0] == "none"
     # fagyos éjszaka: magasabb küszöb; nagyon hideg: nincs szünet
-    assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=30.0, t_out_min=-2.0, last_action=last))[0] == "none"
-    assert decide(ctx(now=ev, t2=21.1, tr2=0.1, t3=30.0, t_out_min=-2.0, last_action=last))[0] == "pause"
-    assert decide(ctx(now=ev, t2=21.4, tr2=0.0, t3=30.0, t_out_min=-6.0, last_action=last))[0] == "none"
+    assert decide(ctx(now=ev, t2=20.8, tr2=0.1, t3=29.5, t_out_min=-2.0, last_action=last))[0] == "none"
+    assert decide(ctx(now=ev, t2=21.1, tr2=0.1, t3=29.5, t_out_min=-2.0, last_action=last))[0] == "pause"
+    assert decide(ctx(now=ev, t2=21.2, tr2=0.0, t3=29.5, t_out_min=-6.0, last_action=last))[0] == "none"
     # délután nincs szünet
-    assert decide(ctx(t2=21.0, tr2=0.1, t3=30.0, last_action=last))[0] == "none"
+    assert decide(ctx(t2=21.0, tr2=0.1, t3=29.5, last_action=last))[0] == "none"
     # hajnalban (02:52) a reggeli sávhoz mér, és visszakapcsol
     dawn = datetime(2026, 12, 19, 2, 52, tzinfo=BUDAPEST).astimezone(timezone.utc)
     off = {"kind": "off", "at": ev, "pause": True}
     assert decide(ctx(now=dawn, stage=0, t2=20.6, tr2=-0.1, t3=27.5, last_action=off))[0] == "on1"
     # félórás ütemnél: 21:30-kor még nincs szünet; a szünet 02:30-ig tart, ha nem túl hideg
     ev2 = datetime(2026, 12, 18, 21, 30, tzinfo=BUDAPEST).astimezone(timezone.utc)
-    assert decide(ctx(now=ev2, t2=20.8, tr2=0.1, t3=30.0, last_action=last))[0] == "none"
+    assert decide(ctx(now=ev2, t2=20.8, tr2=0.1, t3=29.5, last_action=last))[0] == "none"
     at1 = datetime(2026, 12, 19, 1, 30, tzinfo=BUDAPEST).astimezone(timezone.utc)
     p22 = {"kind": "off", "at": datetime(2026, 12, 18, 22, 0, tzinfo=BUDAPEST).astimezone(timezone.utc), "pause": True}
     assert decide(ctx(now=at1, stage=0, t2=20.4, tr2=-0.05, t3=28.0, last_action=p22))[0] == "none"
@@ -237,10 +238,10 @@ def test_night_pause():
 
 def test_charged_stove_stops_before_overheat():
     last = {"kind": "on", "at": T0 - timedelta(hours=8)}
-    assert decide(ctx(t2=22.1, tr2=0.15, t3=32.0, last_action=last))[0] == "off"
-    assert decide(ctx(t2=22.1, tr2=0.08, t3=32.0, last_action=last))[0] == "off"
-    assert decide(ctx(t2=22.1, tr2=0.08, t3=29.0, last_action=last))[0] == "none"   # még nincs feltöltve
-    assert decide(ctx(t2=22.1, tr2=-0.05, t3=32.0, last_action=last))[0] == "none"  # nem emelkedik
+    assert decide(ctx(t2=21.1, tr2=0.15, t3=32.0, last_action=last))[0] == "off"
+    assert decide(ctx(t2=21.1, tr2=0.08, t3=32.0, last_action=last))[0] == "off"
+    assert decide(ctx(t2=21.1, tr2=0.08, t3=29.0, last_action=last))[0] == "none"   # még nincs feltöltve
+    assert decide(ctx(t2=21.1, tr2=-0.05, t3=32.0, last_action=last))[0] == "none"  # nem emelkedik
 
 
 def _h(start, vals, step_min=60):
@@ -271,8 +272,8 @@ def test_gas_signal_real_pattern():
 def test_gas_high_changes_decisions():
     last = {"kind": "on", "at": T0 - timedelta(hours=6)}
     # nappal, feltöltött kályha, a gáz is fűt: a kályha KI már a sáv alján + 0,3-nál
-    assert decide(ctx(t2=21.7, tr2=0.05, t3=29.0, last_action=last, gas_high=True))[0] == "off"
-    assert decide(ctx(t2=21.7, tr2=0.05, t3=29.0, last_action=last))[0] == "none"
+    assert decide(ctx(t2=21.35, tr2=0.05, t3=29.0, last_action=last, gas_high=True))[0] == "off"
+    assert decide(ctx(t2=21.35, tr2=0.05, t3=29.0, last_action=last))[0] == "none"
     # KI állapotban: a gáz fűt, a kályha vár (hacsak nem túl hideg)
     off = {"kind": "off", "at": T0 - timedelta(hours=5)}
     assert decide(ctx(stage=0, t2=21.2, tr2=-0.1, t3=26.0, last_action=off, gas_high=True))[0] == "none"
@@ -283,7 +284,7 @@ def test_gas_high_changes_decisions():
 def test_presence_blocks_empty_flat():
     e = ctx(guest_key=None, checkout=None, next_arrival=T0 + timedelta(hours=60))
     assert decide(e)[0] == "off"
-    assert decide(dict(e, presence_recent=True))[0] == "none"
+    assert decide(dict(e, presence_recent=True, t2=21.2))[0] == "none"
 
 
 def test_keep_start():
@@ -298,30 +299,30 @@ GK = "booking:2026-12-11:2026-12-13"
 
 def test_guest_cap_predictive_and_stepwise():
     ov = {"kind": "on", "at": T0 - timedelta(hours=0.5), "guest_key": GK}
-    # a vendég 3 fokozatra tette, a szoba gyorsan melegszik: csak annyit veszünk le, amennyi kell (23,5 °C)
-    a, r = decide(ctx(stage=3, s3_on=True, t2=21.8, tr2=0.4, t3=33, override=ov))
+    # a vendég 3 fokozatra tette, a szoba gyorsan melegszik: csak annyit veszünk le, amennyi kell (23 °C)
+    a, r = decide(ctx(stage=3, s3_on=True, t2=21.3, tr2=0.4, t3=33, override=ov))
     assert a == "off3" and r.startswith(CAP_TAG)
-    assert decide(ctx(stage=3, s3_on=True, t2=21.8, tr2=0.5, t3=33, override=ov))[0] == "down"
-    assert decide(ctx(stage=3, s3_on=True, t2=21.9, tr2=0.6, t3=33, override=ov))[0] == "off"
-    assert decide(ctx(stage=3, s3_on=True, t2=23.6, tr2=0.0, t3=33, override=ov))[0] == "off"   # már 23,5 fölött
-    assert decide(ctx(stage=1, t2=23.1, tr2=0.0, t3=33, override=ov))[0] == "none"            # 23,5 alatt mehet
-    c = ctx(stage=3, s3_on=True, t2=21.8, tr2=0.3, t3=33)
+    assert decide(ctx(stage=3, s3_on=True, t2=21.3, tr2=0.5, t3=33, override=ov))[0] == "down"
+    assert decide(ctx(stage=3, s3_on=True, t2=21.4, tr2=0.6, t3=33, override=ov))[0] == "off"
+    assert decide(ctx(stage=3, s3_on=True, t2=23.6, tr2=0.0, t3=33, override=ov))[0] == "off"   # már 23 fölött
+    assert decide(ctx(stage=1, t2=22.6, tr2=0.0, t3=33, override=ov))[0] == "none"            # 23 alatt mehet
+    c = ctx(stage=3, s3_on=True, t2=21.3, tr2=0.3, t3=33)
     assert peak_at(c, 3) > peak_at(c, 2) > peak_at(c, 1) > peak_at(c, 0)
 
 
 def test_guest_cap_rearm():
     last = {"kind": "off", "at": T0 - timedelta(hours=1), "cap": True}
     ov = {"kind": "on", "at": T0 - timedelta(hours=0.5), "guest_key": GK}
-    a, r = decide(ctx(t2=22.5, tr2=0.3, t3=33, last_action=last, override=ov))
+    a, r = decide(ctx(t2=22.0, tr2=0.3, t3=33, last_action=last, override=ov))
     assert a == "none" and r.startswith(CAP_TAG)                                     # egy órát vár
-    assert decide(ctx(t2=24.1, tr2=0.3, t3=33, last_action=last, override=ov))[0] == "off"  # 24 fölött nem vár
+    assert decide(ctx(t2=24.1, tr2=0.3, t3=33, last_action=last, override=ov))[0] == "off"  # 23,5 fölött nem vár
     ov["at"] = T0 - timedelta(hours=1.5)
-    assert decide(ctx(t2=22.5, tr2=0.3, t3=33, last_action=last, override=ov))[0] == "off"
+    assert decide(ctx(t2=22.0, tr2=0.3, t3=33, last_action=last, override=ov))[0] == "off"
 
 
 def test_guest_cap_weather_and_sun():
-    ov = {"kind": "on", "at": T0 - timedelta(hours=6), "guest_key": GK}
-    base = dict(t2=22.95, tr2=0.1, t3=30, override=ov)
+    ov = {"kind": "on", "at": T0 - timedelta(hours=3.5), "guest_key": GK}
+    base = dict(t2=22.45, tr2=0.1, t3=30, override=ov)
     assert decide(ctx(**base))[0] == "none"
     a, r = decide(ctx(**base, sun12=1.0))                                            # napos délután jön
     assert a == "off" and r.startswith(CAP_TAG)
@@ -332,7 +333,7 @@ def test_guest_cap_weather_and_sun():
 def test_own_upper_22_5():
     a, r = decide(ctx(t2=22.2, tr2=0.1, t3=31))                                      # a mi fűtésünk: 22,5-ig
     assert a == "off" and r.startswith(HI_TAG)
-    assert decide(ctx(t2=22.0, tr2=0.05, t3=31))[0] == "none"
+    assert decide(ctx(t2=21.1, tr2=0.05, t3=31))[0] == "none"
     young = {"kind": "on", "at": T0 - timedelta(minutes=30)}
     assert decide(ctx(t2=22.6, tr2=0.0, t3=31, last_action=young))[0] == "none"     # most kapcsoltuk: 1 óra
     assert decide(ctx(t2=22.9, tr2=0.0, t3=31, last_action=young))[0] == "off"      # 22,8 fölött akkor is
@@ -390,7 +391,7 @@ def test_floor_forecast():
     assert decide(ctx(**base, fc=cool, actions_24h=6))[0] == "none"
     ev = datetime(2026, 12, 11, 22, 7, tzinfo=BUDAPEST).astimezone(timezone.utc)
     on = dict(now=ev, t2=20.8, tr2=0.1, t3=30.0, last_action={"kind": "on", "at": ev - timedelta(hours=6)})
-    assert decide(ctx(**on, fc=_fc([20.8, 20.8, 20.7, 20.6, 20.5, 20.4])))[0] == "pause"
+    assert decide(ctx(**on, fc=_fc([20.8, 20.8, 20.7, 20.6, 20.5, 20.4])))[0] == "off"
     assert decide(ctx(**on, fc=_fc([20.8, 20.7, 20.5, 20.4, 20.3, 20.2])))[0] == "none"
 
 
@@ -414,3 +415,17 @@ def test_cap_from_forecast():
     assert decide(ctx(**base, last_action=last, fc={"off": off, "one": [21.3, 21.5, 21.6, 21.7, 21.8, 21.8]}))[0] == "none"
     act, why = decide(ctx(**base, fc={"off": off, "one": [21.4, 21.7, 22.0, 22.2, 22.3, 22.35]}))
     assert act == "off" and why.startswith(HI_TAG)
+
+
+def test_window_and_forecast_thermostat():
+    """Nyitott ablak és előrejelzéses termosztát (2026.12.26); a részletes esetek: tests/edge/stove_test.ts."""
+    from f27.stove_ctl import WIN_TAG, win_state
+    ov = {"kind": "on", "at": T0 - timedelta(minutes=30), "guest_key": GK}
+    act, why = decide(ctx(stage=3, s3_on=True, t2=21.0, override=ov, windows_open=True, win_open_h=0.26))
+    assert act == "off" and why.startswith(WIN_TAG)
+    assert decide(ctx(stage=3, s3_on=True, t2=21.0, override=ov, windows_open=True, win_open_h=0.2))[0] == "none"
+    assert decide(ctx(stage=3, s3_on=True, t2=21.0, override=ov, windows_open=True, win_open_h=1, win_offs=2))[0] == "none"
+    assert decide(ctx(stage=0, t2=21.3, fc=_fc([21.3, 21.2, 21.1, 21.0, 20.8, 20.7])))[0] == "on1"
+    assert decide(ctx(stage=0, t2=21.3, pref=-0.5, fc=_fc([21.3, 21.2, 21.1, 21.0, 20.8, 20.7])))[0] == "none"
+    h = lambda x: T0 + timedelta(hours=x)  # noqa: E731
+    assert win_state([("9", h(-2), True), ("10", h(-1), True), ("10", h(-.5), False), ("7", h(-3), True)], T0) == (h(-2), h(-.5))
