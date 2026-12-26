@@ -1,0 +1,48 @@
+name: Használaton kívüli eszközök (lista)
+
+# Kézzel indítható. CSAK OLVAS: a Smart Life fiók minden eszközét végignézi, és titkosítva kiírja, melyik
+# nincs bekötve és mióta néma (data/device_audit.json.enc). Semmit nem töröl. A log publikus: csak darabszám.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-write
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Függőségek
+        run: pip install -r requirements.txt
+
+      - name: Lista
+        env:
+          TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}
+          TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
+          TUYA_ENDPOINT: ${{ secrets.TUYA_ENDPOINT }}
+          TUYA_UID: ${{ secrets.TUYA_UID }}
+          F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
+        run: python -m f27.device_audit
+
+      - name: Commit (csak titkosított fájlok)
+        run: |
+          git config user.name "f27-bot"
+          git config user.email "f27-bot@users.noreply.github.com"
+          git add data/device_audit.json.enc
+          if git diff --cached --quiet; then
+            echo "Nincs változás."
+          else
+            git commit -m "data: használaton kívüli eszközök $(date -u +%Y-%m-%dT%H:%MZ)"
+            git push
+          fi
