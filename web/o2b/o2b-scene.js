@@ -171,7 +171,9 @@
   piece('dn_thermostat', 'Computherm termosztát (étkező sarka)', 'lo', [[4.32, 6.45, 0.06, 0.14, 1.3, 0.18, C.WHITE]], false);
   piece('dn_chair', 'Krém füles fotel a sarokban, a lépcső mellett', 'lo', [[0.2, 8.73, 0.72, 0.68, 0, 0.42, C.CREAM], [0.1, 8.68, 0.16, 0.78, 0, 1.05, C.CREAM], [0.1, 8.66, 0.3, 0.1, 0.4, 0.62, C.CREAM], [0.1, 9.38, 0.3, 0.1, 0.4, 0.62, C.CREAM], [0.2, 8.68, 0.7, 0.12, 0, 0.62, C.CREAM], [0.2, 9.36, 0.7, 0.12, 0, 0.62, C.CREAM]]);
   piece('dn_wardrobe', 'Vakajtó: a régi kétszárnyú ajtó örökre zárva, mögötte az előszoba ruhásszekrénye', 'lo', [[4.39, 9.15, 0.06, 0.82, 0, 2.2, C.WHITE], [4.39, 10.0, 0.06, 0.82, 0, 2.2, C.WHITE], [4.37, 9.92, 0.03, 0.04, 1.0, 0.18, C.STEEL], [4.37, 10.04, 0.03, 0.04, 1.0, 0.18, C.STEEL]], false);
-  piece('dn_tree', 'Karácsonyfa (okos konnektoron)', 'lo', [[3.6, 9.9, 0.3, 0.3, 0, 0.2, C.TERRA], [3.42, 9.72, 0.66, 0.66, 0.2, 0.6, C.LEAF], [3.52, 9.82, 0.46, 0.46, 0.8, 0.5, C.LEAF], [3.62, 9.92, 0.26, 0.26, 1.3, 0.4, C.LEAF2], [3.7, 10.0, 0.1, 0.1, 1.7, 0.12, C.YELLOW]]);
+// a karácsonyfa a fotók szerint (2026.12.26) a lépcső és a tálaló közti sarokban, a fotel helyén; a rajza: o2b-tree.js.
+  // Csak akkor látszik, ha a konnektora (C6) online; ilyenkor a fotel nem (o2b-app.js, pieceHidden)
+  abs('dn_tree', 'Karácsonyfa (okos konnektoron, C6)', 'lo', [{ tree: [1.12, 12.12, 0.75, 3.4] }]);
 
   // Hálószoba
   piece('ac_bd', 'Klíma beltéri egysége az ajtó fölött (IR-távirányítóval)', 'lo', [[3.0, 11.2, 0.9, 0.24, 2.38, 0.3, C.WHITE]], false);
@@ -268,8 +270,8 @@
   var PINS = {
     T1: ['lo', 3.2, 3.4, 1.2], T8: ['lo', 1.0, 1.9, 1.2], T2: ['lo', 1.2, 7.3, 1.2], T3: ['lo', 1.1, 13.9, 1.2],
     T4: ['lo', 8.6, 9.8, 1.4], T7: ['lo', 2.6, -1.0, 0.9], K1: ['lo', 0.17, 3.2, 2.62], K2: ['lo', 3.45, 11.32, 2.75],
-    C2: ['lo', 0.3, 7.25, 1.55], C3: ['lo', 4.05, 2.9, 0.9], C4: ['lo', 1.6, 10.2, 1.4], C5: ['lo', 0.1, 7.95, 2.25],
-    C6: ['lo', 3.75, 10.05, 1.9], C7: ['lo', 1.05, 0.5, 1.0], C8: ['lo', 4.0, -0.5, 1.0],
+    C2: ['lo', 0.3, 7.25, 1.55], C3: ['lo', 4.05, 2.9, 0.9], C4: ['lo', 0.5, 10.3, 2.1], C5: ['lo', 0.1, 7.95, 2.25],
+    C6: ['lo', 1.12 / 1.35, 12.12 / 1.35, 4.45], C7: ['lo', 1.05, 0.5, 1.0], C8: ['lo', 4.0, -0.5, 1.0],
     IR1: ['lo', 0.5, 1.0, 2.2], IR2: ['lo', 4.3, 13.85, 2.75],
     T5: ['up', 1.4, 0.25, 1.0], T6: ['up', 3.3, 2.8, 1.2], K3: ['up', 2.3, 2.3, 0.7], K4: ['up', 2.5, 3.9, 0.7],
     C1: ['up', 6.25, 6.0, 1.55], R1: ['lo', 4.0, 5.8, 0.6], R2: ['up', 3.0, 6.66, 0.6], X1: ['up', 6.3, 6.9, 1.6], M1: ['up', 0.75, 7.25, 0.3],
@@ -310,7 +312,7 @@
   // ---- Pamutka útvonala: pontok szintenként; a lépcsőnél a szintek közt "átugrik" ----------------
   var CAT_ROUTE = [
     ['lo', 2.3, -1.0, 'sit'], ['lo', 2.2, 0.5], ['lo', 1.9, 1.6], ['lo', 0.75, 3.2, 'sleep'], ['lo', 2.0, 4.6], ['lo', 2.7, 6.3],
-    ['lo', 2.6, 7.4], ['lo', 0.8, 9.2, 'sit'], ['lo', 2.3, 10.4], ['lo', 3.4, 11.4], ['lo', 2.2, 12.8, 'sleep'], ['lo', 3.4, 11.4],
+    ['lo', 2.6, 7.4], ['lo', 1.5, 9.4, 'sit'], ['lo', 2.3, 10.4], ['lo', 3.4, 11.4], ['lo', 2.2, 12.8, 'sleep'], ['lo', 3.4, 11.4],
     ['lo', 3.0, 10.3], ['lo', 2.6, 10.25], ['lo', 0.35, 10.25, 'stairtop'],
     ['up', 0.75, 7.6], ['up', 1.5, 5.6], ['up', 1.7, 4.62], ['up', 1.85, 1.25, 'sleep'], ['up', 1.7, 4.62], ['up', 3.3, 5.3],
     ['up', 3.3, 4.62], ['up', 3.2, 2.2, 'sit'], ['up', 3.3, 4.62], ['up', 2.0, 5.8], ['up', 0.75, 7.6, 'stairtop'],
@@ -723,6 +725,7 @@
           cut = nearOuter(F, k, bx0, by0, bx1, by1);
         }
         var bxs = p.boxes.filter(function (q) { return !(cut && Array.isArray(q) && q[4] >= CUT); }).map(function (q) {
+          if (q.tree) { var tx = q.tree[0] + o[0], ty = q.tree[1] + o[1], tb = box(pj, tx - q.tree[2], ty - q.tree[2], q.tree[2] * 2, q.tree[2] * 2, 0, q.tree[3], C.LEAF); tb.tree = P(tx, ty, 0); return tb; }
           if (!Array.isArray(q)) return cyl(pj, q.cyl[0] + o[0], q.cyl[1] + o[1], q.cyl[2], q.cyl[3], q.cyl[4], q.c);
           var h = cut ? Math.min(q[5], CUT - q[4]) : q[5];
           return box(pj, q[0] + o[0], q[1] + o[1], q[2], q[3], q[4], h, q[6]);
