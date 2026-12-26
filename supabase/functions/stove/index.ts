@@ -52,6 +52,9 @@ export const CAP_C = 23.0;
 export const CAP_HARD_C = 23.5;                 // ide-oda védelem alatt is: ennél melegebben azonnal KI
 export const OWN_MAX_C = 22.5;
 export const LOW_C = 20.0;
+/** A tulaj kérései (kézi módok) nem fogyasztják a termosztát napi 4 kapcsolását, a 6-os korlátba beleszámítanak (2026.12.26). */
+export const OWNER_MODES = ["be2", "le1", "le2", "ures"];
+export const autoCount = (modes: (string | null | undefined)[]) => modes.filter((m) => !OWNER_MODES.includes(m || "")).length;
 const HARD_MAX_24H = 6;                         // a határok miatti kapcsolással együtt legfeljebb ennyi / 24 óra
 const CAP_REARM_H = 1.0;                        // ha a vendég a plafon után újra bekapcsolja: 1 órát vár
 const CAP_LAG_H = 4.0, CAP_TRANSIT_H = 1.5;     // a kályha hője 3-5 óra alatt ér a nagy szobába
@@ -329,7 +332,8 @@ export type Ctx = {
   now: number; t2: number | null; tr2: number | null; t3: number | null; t12?: number | null;
   stage: number; s3_on: boolean; windows_open: boolean; fresh: boolean; guest_key: string | null;
   checkout: number | null; next_arrival: number | null; arrival?: number | null; t_out_min: number | null;
-  last_action: Last; actions_24h: number; override: { kind: string; at: number; guest_key: string | null; stage?: number } | null;
+  last_action: Last; actions_24h: number; auto_24h?: number;   // auto_24h: ebből a tulaj kérései nélkül
+  override: { kind: string; at: number; guest_key: string | null; stage?: number } | null;
   gas_high?: boolean; check_gap_h?: number; presence_recent?: boolean;
   t_out_now?: number | null; t_out_mean12?: number | null; sun12?: number | null;
   pref?: number;                                // a célsáv eltolása a vendég gesztusaiból
@@ -397,7 +401,7 @@ function rules(c: Ctx): [string, string] {
   const pred = t2 + Math.max(-0.4, Math.min(0.4, tr ?? 0)) * 3;
   const ov = c.override, last = c.last_action;
   const sinceLast = last?.at ? (now - last.at) / H : 99;
-  const capped = (c.actions_24h || 0) >= MAX_ACTIONS_24H;
+  const nAuto = c.auto_24h ?? (c.actions_24h || 0), capped = nAuto >= MAX_ACTIONS_24H;   // a tulaj kérései nem számítanak bele
   // szellőztetés: nyitott ablak, vagy az ablak miatti KI után a becsukás óta még nem telt el 15 perc
   const airing = c.windows_open || (!!last?.win && c.win_closed_h != null && c.win_closed_h < WIN_BACK_H);
   const resting = last?.kind === "off" && !last.win && sinceLast < MIN_OFF_H;   // az ablak miatti KI után nem kell 3 óra
@@ -462,7 +466,7 @@ function rules(c: Ctx): [string, string] {
       if (!on && !ov.stage && t2 >= 20.0) return ["none", `a vendég nem kért fűtést; ${f1(t2)} °C mellett nem kapcsolom vissza (20 °C alatt igen)`];
     }
   }
-  if (capped) return ["none", `24 órán belül már ${c.actions_24h} kapcsolás volt, kímélem a kapcsolót`];
+  if (capped) return ["none", `24 órán belül már ${nAuto} kapcsolás volt, kímélem a kapcsolót`];
 
   // 2. üres lakás
   if (c.fresh && !c.guest_key && !c.presence_recent) {
@@ -810,7 +814,8 @@ export async function run(mode: string) {
     const presenceRecent = presenceRecentOf(presT, rows, now);
     entry.presence = pres ? { last_at: pres.last_at, last_kind: pres.last_kind } : null;
     // az utolsó 24 óra műveletei
-    const acts: any[] = await rest("GET", `stove_log?select=t&done=eq.true&t=gte.${new Date(now - 24 * H).toISOString()}`).catch(() => []);
+    const acts: any[] = await rest("GET", `stove_log?select=t,mode:entry->>mode&done=eq.true&t=gte.${new Date(now - 24 * H).toISOString()}`).catch(() => []);
+    const auto = autoCount(acts.map((a) => a.mode));
     const last = state.last_action;
     const ctx: Ctx = {
       now, t2, tr2: trend(pts, now), t3: tval("3"), t12: tval("12"), stage, s3_on: sw.switch_3 === true,
@@ -820,7 +825,7 @@ export async function run(mode: string) {
       last_action: last ? { kind: last.kind, at: Date.parse(last.at), pause: !!last.pause, cap: !!last.cap, win: !!last.win } : null,
       pref: pr.off, win_open_h: ws.since == null ? null : (now - ws.since) / H,
       win_closed_h: ws.closed == null ? null : (now - ws.closed) / H, win_offs: state.win?.offs ?? 0,
-      actions_24h: acts.length, gas_high: Object.keys(gst).length > 0, check_gap_h: CHECK_GAP_H, presence_recent: presenceRecent,
+      actions_24h: acts.length, auto_24h: auto, gas_high: Object.keys(gst).length > 0, check_gap_h: CHECK_GAP_H, presence_recent: presenceRecent,
       override: ov ? { kind: ov.kind, at: Date.parse(ov.at), guest_key: ov.guest_key, stage: ov.stage } : null,
       t_out_now: temps.length ? temps[0] : null, t_out_mean12: tOutMean12, sun12,
     };
@@ -843,7 +848,7 @@ export async function run(mode: string) {
       t2, tr2: ctx.tr2, t3: ctx.t3, t1: tval("1"), t4: tval("4"), t12: ctx.t12, t13: tval("13"), stage, s3_on: ctx.s3_on, w,
       windows_open: ctx.windows_open, fresh, guest_key: stay.guest_key, checkout: iso(stay.checkout),
       next_arrival: iso(stay.next_arrival), arrival: iso(stay.arrival), t_out_now: temps.length ? temps[0] : null,
-      check_gap_h: CHECK_GAP_H, t_out_min: ctx.t_out_min, actions_24h: acts.length, gas_high: ctx.gas_high,
+      check_gap_h: CHECK_GAP_H, t_out_min: ctx.t_out_min, actions_24h: acts.length, auto_24h: auto, gas_high: ctx.gas_high,
       switches: sw, windows: win, action, reason, done: false,
       t_out_mean12: tOutMean12, sun12, peak: t2 != null && stage > 0 ? Math.round(peakAt(ctx, stage) * 100) / 100 : null,
     });

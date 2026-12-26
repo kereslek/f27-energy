@@ -97,6 +97,14 @@ CAP_HARD_C = 23.5                # ide-oda védelem alatt is: ennél melegebben 
 OWN_MAX_C = 22.5
 LOW_C = 20.0
 HARD_MAX_24H = 6                 # a határok miatti kapcsolással együtt legfeljebb ennyi / 24 óra
+OWNER_MODES = ("be2", "le1", "le2", "ures")   # a tulaj kérései: a napi 4-be nem, a 6-ba igen (2026.12.26)
+
+
+def auto_count(modes) -> int:
+    """Hány kapcsolás volt a termosztáté (a tulaj kézi módjai nélkül)."""
+    return sum(1 for m in modes if m not in OWNER_MODES)
+
+
 CAP_REARM_H = 1.0                # ha a vendég a plafon után újra bekapcsolja: 1 órát vár
 CAP_LAG_H, CAP_TRANSIT_H = 4.0, 1.5
 CAP_TAG = "23 °C-os plafon"
@@ -422,7 +430,8 @@ def _rules(ctx: dict) -> tuple[str, str]:
     ov = ctx.get("override")
     last = ctx.get("last_action") or {}
     since_last = (now - last["at"]).total_seconds() / 3600 if last.get("at") else 99
-    capped = (ctx.get("actions_24h") or 0) >= MAX_ACTIONS_24H
+    n_auto = ctx["auto_24h"] if ctx.get("auto_24h") is not None else (ctx.get("actions_24h") or 0)
+    capped = n_auto >= MAX_ACTIONS_24H          # a tulaj kérései nem számítanak bele
     # szellőztetés: nyitott ablak, vagy az ablak miatti KI után a becsukás óta még nem telt el 15 perc
     airing = bool(ctx.get("windows_open")) or bool(last.get("win") and ctx.get("win_closed_h") is not None
                                                    and ctx["win_closed_h"] < WIN_BACK_H)
@@ -491,7 +500,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
                 return "none", f"a vendég nem kért fűtést; {t2:.1f} °C mellett nem kapcsolom vissza (20 °C alatt igen)"
 
     if capped:
-        return "none", f"24 órán belül már {ctx.get('actions_24h')} kapcsolás volt, kímélem a kapcsolót"
+        return "none", f"24 órán belül már {n_auto} kapcsolás volt, kímélem a kapcsolót"
 
     # 2. üres lakás
     if ctx.get("fresh") and not ctx.get("guest_key") and not ctx.get("presence_recent"):
@@ -825,7 +834,7 @@ def main() -> int:
                "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"]),
                                "pause": bool(last.get("pause")), "cap": bool(last.get("cap")), "win": bool(last.get("win"))} if last else None,
                "t_out_mean12": t_out_mean12, "sun12": sun12,
-               "actions_24h": len(acts), "gas_high": bool(gstate), "presence_recent": presence_recent,
+               "actions_24h": len(acts), "auto_24h": auto_count(e.get("mode") for e in acts), "gas_high": bool(gstate), "presence_recent": presence_recent,
                "override": dict(ov, at=datetime.fromisoformat(ov["at"])) if ov else None}
         hr = [{"t": datetime.fromisoformat(e["t"]).timestamp(), "w": e.get("w"), "t1": e.get("t1"), "t2": e.get("t2"),
                "to": e.get("t_out_now"), "win": bool(e.get("windows_open"))} for e in state["log"][-200:]

@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { autoCount, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -415,4 +415,11 @@ Deno.test("visszavétel 1-esre nem „nem kér fűtést”", () => {
   const o = (stage: number) => ({ kind: "off", at: T0 - 5 * H, guest_key: GK, stage });
   assertEquals(a(ctx({ stage: 0, t2: 20.8, fc: low, override: o(0) })), "none");
   assertEquals(a(ctx({ stage: 0, t2: 20.8, fc: low, override: o(1) })), "on1");
+});
+
+Deno.test("a tulaj kérései nem fogyasztják a napi 4 kapcsolást, a 6-ot igen", () => {
+  assertEquals(autoCount(["dontes", "dontes", "be2", "le2", "dontes"]), 3);
+  const w = { t2: 20.6, tr2: 0, t3: 29, stage: 0 };
+  assert(decide(ctx({ ...w, actions_24h: 5 }))[1].includes("kímélem"));
+  assert(!decide(ctx({ ...w, actions_24h: 5, auto_24h: 3 }))[1].includes("kímélem"));
 });

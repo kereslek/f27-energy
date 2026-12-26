@@ -429,3 +429,13 @@ def test_window_and_forecast_thermostat():
     assert decide(ctx(stage=0, t2=21.3, pref=-0.5, fc=_fc([21.3, 21.2, 21.1, 21.0, 20.8, 20.7])))[0] == "none"
     h = lambda x: T0 + timedelta(hours=x)  # noqa: E731
     assert win_state([("9", h(-2), True), ("10", h(-1), True), ("10", h(-.5), False), ("7", h(-3), True)], T0) == (h(-2), h(-.5))
+
+
+def test_owner_requests_do_not_use_the_daily_four():
+    from f27.stove_ctl import auto_count
+    modes = ["dontes", "dontes", "be2", "le2", "dontes"]
+    assert auto_count(modes) == 3
+    base = dict(t2=20.6, tr2=0.0, t3=29, stage=0, fc=None)
+    capped = decide(ctx(**base, actions_24h=5))
+    free = decide(ctx(**base, actions_24h=5, auto_24h=3))
+    assert "kímélem" in capped[1] and "kímélem" not in free[1]
