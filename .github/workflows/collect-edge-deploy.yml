@@ -57,6 +57,7 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: latest
+          github-token: ${{ github.token }}
       - name: Projekt azonosító
         run: |
           if [ "$TARGET" = "o2b" ]; then URL="$O2B_SUPABASE_URL"; CFG=sites/o2b/site.json; else URL="$SUPABASE_URL"; CFG=config/site.json; fi

@@ -31,6 +31,7 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: latest
+          github-token: ${{ github.token }}
       - name: 1. Adatbázis (011_access.sql, mindkét projekt)
         env:
           TARGET: mindketto

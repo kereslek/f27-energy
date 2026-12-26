@@ -60,6 +60,7 @@ jobs:
         if: inputs.mode == 'telepit'
         with:
           version: latest
+          github-token: ${{ github.token }}
       - name: Projekt azonosító
         run: |
           REF=$(echo "$SUPABASE_URL" | sed -E 's#^https://([a-z0-9]{20})\.supabase\.co/?$#\1#')
