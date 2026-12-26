@@ -56,6 +56,17 @@ def main() -> int:
     def ids() -> set[str]:
         return {d["id"] for d in client.list_devices(uid)}
 
+    def settle() -> set[str]:
+        """A törlés a Tuya listájában néhány mp késéssel látszik (2026.12.26): legfeljebb kb. 1 percig várunk rá."""
+        left = ids()
+        for _ in range(8):
+            if not gone & left:
+                break
+            time.sleep(7)
+            left = ids()
+        return left
+
+    gone: set[str] = set()
     devices = client.list_devices(uid)
     homes = {}
     for h in {str(home_of(d)) for d in devices if home_of(d)}:
@@ -71,7 +82,7 @@ def main() -> int:
     if os.environ.get("CONFIRM", "").strip() != "IGEN":
         print("Próba: semmi nem lett törölve.")
         return 0
-    gone, log, rc = set(), [], 0
+    log, rc = [], 0
     for i, r in enumerate(todo):
         try:
             if (client.get(f"/v1.0/devices/{r['id']}") or {}).get("online") is not False:   # utolsó ellenőrzés
@@ -86,7 +97,7 @@ def main() -> int:
         gone.add(r["id"])
         time.sleep(3)
         if i == 0:
-            left = ids()
+            left = settle()
             if before - left != gone:
                 print("::error::Az első törlés után nem a várt lista jött vissza. Megállok.")
                 log.append([*key(r), "a lista eltér"])
@@ -94,8 +105,8 @@ def main() -> int:
                 break
             print("Az első eszköz rendben eltűnt, folytatom.")
         log.append([*key(r), "törölve"])
-    left = ids()
-    doc.update(done_at=now.isoformat(timespec="seconds"), log=log, skipped=[[*key(a), w] for a, w in skip],
+    left = settle()
+    doc.update(done_at=now.isoformat(timespec="seconds"), log=doc.get("log", []) + log, skipped=[[*key(a), w] for a, w in skip],
                before=len(before), after=len(left), unexpected=len((before - left) - gone))
     write_encrypted_json(LIST, doc, password)
     print(f"Törölve: {len(before - left)}. Maradt: {len(left)}. Nem várt eltűnés: {len((before - left) - gone)}.")
