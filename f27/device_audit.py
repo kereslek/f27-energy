@@ -68,7 +68,7 @@ def audit(devices: list[dict], configs: dict[str, dict], homes: dict, now: int) 
         h = str(home_of(d) or "")
         times = [t for t in (secs(d.get(k)) for k in ("update_time", "active_time", "create_time")) if t]
         last = max(times) if times else None
-        out.append({"name": d.get("name"), "product": d.get("product_name"), "category": d.get("category"),
+        out.append({"id": d["id"], "name": d.get("name"), "product": d.get("product_name"), "category": d.get("category"),
                     "home": site_home.get(h) or homes.get(h) or "ismeretlen otthon", "online": d.get("online"),
                     "sub": d.get("sub"), "used": used.get(d["id"]), "last": last,
                     "added": secs(d.get("active_time")) or secs(d.get("create_time")),

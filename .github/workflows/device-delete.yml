@@ -1,0 +1,55 @@
+name: Jóváhagyott eszközök törlése (egyszeri)
+
+
+# Kézzel indítható. Csak a tulaj által jóváhagyott listán lévő (data/device_delete.json.enc), bekötetlen, offline,
+# legalább 90 napja néma eszközöket törli a Tuya-fiókból (f27/device_delete.py). A log publikus: csak darabszám.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "IGEN = tényleg töröl (nem vonható vissza); üresen csak próba"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-write
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Függőségek
+        run: pip install -r requirements.txt
+
+      - name: Törlés
+        env:
+          TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}
+          TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
+          TUYA_ENDPOINT: ${{ secrets.TUYA_ENDPOINT }}
+          TUYA_UID: ${{ secrets.TUYA_UID }}
+          F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: python -m f27.device_delete
+
+      - name: Commit (csak titkosított fájlok)
+        if: always()
+        run: |
+          git config user.name "f27-bot"
+          git config user.email "f27-bot@users.noreply.github.com"
+          git add data/device_delete.json.enc
+          if git diff --cached --quiet; then
+            echo "Nincs változás."
+          else
+            git commit -m "data: eszköztörlés naplója $(date -u +%Y-%m-%dT%H:%MZ)"
+            git push
+          fi
