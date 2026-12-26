@@ -154,7 +154,7 @@ class TestDigest(unittest.TestCase):
         db["weather_daily"] = [{"day": "2026-11-08", "t_avg": 6.1}]
         db["bookings"]["a"] = {"id": "a", "source": "airbnb", "kind": "reservation", "start_date": "2026-11-09", "end_date": "2026-11-12", "seen_at": "x"}
         r = self.run_at(AT(20, 0), **{"8": {"doorcontact_state": True}, "7": {"battery_percentage": 15},
-                                      "4": {"online": False}, "1": {"age_min": 8 * 60},
+                                      "4": {"online": False}, "1": {"age_min": 14 * 60},
                                       "P": {"switch_1": True}, "X5": {"cur_power": 9950}, "X7": {"switch": False}})
         body = r["new"][0]["email_body"]
         order = [body.index(h) for h in ("TL;DR", "Riasztások ma\n~~~", "Teendők\n~~~", "Holnap (nov. 9. hétfő)", "ÉRZÉKELŐK MOST", "Térkép: " + A.MAP_URL)]
@@ -172,7 +172,7 @@ class TestDigest(unittest.TestCase):
         self.assertIn(" Teendő .....: csukd be: Kis szoba ablak", lines)
         for line in (                     "- Aktív riasztás: F27: ablak nyitva fűtés közben: Kis szoba ablak 20 perce, közben a kályha 1 kW-on.",
                      "- Nyitva: Kis szoba ablak", "- Elem merül (15 %): Konyha ablak", "- Nem elérhető: Hőmérő, fürdő",
-                     "- Régóta hallgat (8 órája): Hőmérő, kis szoba",
+                     "- Régóta hallgat (14 órája): Hőmérő, kis szoba",
                      "- Holnap érkezik vendég, de a bojler (7-es kör) le van kapcsolva: legkésőbb holnap 12:00-kor kapcsold vissza.",
                      "- Érkezés 15:00 (Airbnb-vendég), felfűtés 12:00-tól",
                      "- Kályhakapcsoló: 1/3 fokozat"):

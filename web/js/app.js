@@ -289,7 +289,8 @@
   // a LUXION kapcsoló, a gateway, az IR klíma) a Tuyának csak változáskor jelentenek: egy álló bojler,
   // egy nem használt főzőlap vagy egy érintetlen kályhakapcsoló napokig hallgathat, és ez nem hiba.
   // Az ő egészségük kizárólag a Tuya online jelzője (online === false: "Nem elérhető").
-  var STALE_MIN = { thermo: 6 * 60, contact: 24 * 60 };
+  // hőmérő: 12 óra, mint a kályha-szabályzóban (nyugodt lakásban órákig nem változik az érték, ez nem hiba)
+  var STALE_MIN = { thermo: 12 * 60, contact: 24 * 60 };
   // Eszközönkénti kivétel: a 12-es (USB-s) és a 13-as (Zigbee, egész fokot küld) csak változáskor jelent;
   // nyugodt, üres lakásban 20 °C-on állva a 13-as 30+ órát is hallgat, miközben online (2026.12.14-16 mérés).
   var STALE_PIN = { '12': 24 * 60, '13': 48 * 60 };
@@ -1121,7 +1122,7 @@
     var d = src[p];
     if (!d || d.online === false) return null;
     var t = alLast(d);
-    if (t == null || now - t > 6 * 3600000) return null;
+    if (t == null || now - t > 12 * 3600000) return null;
     return liveTemp(d.status || {}, d.meta);
   }
   function alContact(src, p, now, skip) {
@@ -2294,7 +2295,7 @@
       };
       var doorRows = OV_DOORS.map(function (d, i) {
         var c = by[d.id], x = src[d.id], off = !c || !c.has || c.online === false, open = c && !off ? c.open : null;   // offline érzékelő utolsó NYITVA-ja ismeretlen, nem számít nyitottnak
-        var fb = x && x.status && typeof x.status._upd === 'number' ? x.status._upd * 1000 : x && x.ts ? Date.parse(x.ts) : null;
+        var fb = x ? alLast(x) : null;
         var mv = off ? null : lastMove(rows, d.id, open, fb);
         // pontosan: mióta (óra, perc) és mikor (nap, időpont) változott; ha az előzményben nincs váltás,
         // akkor "legalább" a legrégebbi ismert sor óta (pl. az adatgyűjtés kezdete)

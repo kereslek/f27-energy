@@ -312,7 +312,7 @@ class TestRules(Base):
         self.assertFalse(A.merge_config({"skipKitchen": False})["watchKitchen"])
 
     def test_stale_or_offline_thermometer_is_skipped(self):
-        o = {"3": {"va_temperature": 450, "age_min": 7 * 60}}
+        o = {"3": {"va_temperature": 450, "age_min": 13 * 60}}
         self.run_at(T0, **o)
         self.assertEqual(self.run_at(T0 + timedelta(minutes=10), **o)["new"], [])
         self.assertNotIn("temp_hi:3", self.sb.db["alert_state"])

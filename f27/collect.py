@@ -316,6 +316,11 @@ def _bool(v):
     return None
 
 
+def _seen(st: dict) -> int:
+    """Utolsó jel: a Tuya-idő és az utolsó értékváltás közül a frissebb (a Tuya-idő beragadhat, 2026.12.26)."""
+    return int(max(st.get("_upd") or 0, st.get("_chg") or 0))
+
+
 def contact_log_rows(client, sb, devs: list[dict], now: datetime, cache: dict, stats: dict) -> list[dict]:
     """device_status sorok a nyitás- és mozgásérzékelők Tuya-naplójából, az esemény pontos idejével.
 
@@ -325,13 +330,13 @@ def contact_log_rows(client, sb, devs: list[dict], now: datetime, cache: dict, s
     LOG_BACKFILL időből. A sor állapota a mostani pillanatkép, az érintett kóddal felülírva,
     _src = "log" és _upd = az esemény ideje; a változásfigyelés az aláhúzásos kulcsokat nem nézi."""
     # csak ha a Tuya ad jelentésidőt (update_time): ebből tudjuk, jelentett-e azóta
-    contacts = [d for d in devs if "_status" in d and d["_status"].get("_upd")
+    contacts = [d for d in devs if "_status" in d and _seen(d["_status"])
                 and any(c in d["_status"] for c in CONTACT_CODES + PIR_CODES)]
     if not contacts:
         return []
     lc = cache.setdefault("contact_logs", {})          # pink -> {"seen": utolsó látott _upd, "upto": ms}
     need = [d for d in contacts if d["pink"] not in lc
-            or (d["_status"].get("_upd") or 0) > lc[d["pink"]].get("seen", 0)]
+            or _seen(d["_status"]) > lc[d["pink"]].get("seen", 0)]
     if not need:
         return []
     floor_ms = int((now - LOG_BACKFILL).timestamp() * 1000)
@@ -364,7 +369,7 @@ def contact_log_rows(client, sb, devs: list[dict], now: datetime, cache: dict, s
             out.append({"pink": pink, "online": True, "status": row_st,
                         "ts": datetime.fromtimestamp(t / 1000, timezone.utc).isoformat()})
             last = max(last, t)
-        lc[pink] = {"seen": st.get("_upd") or 0, "upto": last}
+        lc[pink] = {"seen": _seen(st), "upto": last}
     stats["log_events"] += len(out)
     return out
 

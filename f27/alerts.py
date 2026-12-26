@@ -83,7 +83,7 @@ THERMO = {"1": "Kis szoba", "2": "Nagy szoba", "3": "Kályha mögött", "4": "F�
 OPENINGS = {"5": "Bejárati ajtó", "7": "Konyha ablak", "8": "Kis szoba ablak",
             "9": "Nagy szoba bal ablak", "10": "Nagy szoba jobb ablak"}
 WINDOWS = ("7", "8", "9", "10")
-THERMO_STALE = timedelta(hours=6)
+THERMO_STALE = timedelta(hours=12)  # mint a kályha-szabályzóban: a hőmérő csak változáskor jelent
 CONTACT_STALE = timedelta(hours=24)
 HYST_C = 0.3                       # hiszterézis: a már szóló hőfok-riasztás csak 0,3 fokkal a határ túloldalán szűnik meg
 STALE_CLOSE = timedelta(hours=12)  # ha egy aktív riasztás eszköze ennyi ideje nem ad adatot, csendben lezárjuk
