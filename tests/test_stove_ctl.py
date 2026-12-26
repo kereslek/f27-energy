@@ -36,9 +36,9 @@ def test_min_dwell_and_cap():
     assert decide(ctx(t2=22.8, tr2=0.0, t3=31, last_action=last))[0] == "off"   # 22,5-ös felső határ: a pihenő sem véd
     last = {"kind": "off", "at": T0 - timedelta(hours=1)}
     assert decide(ctx(stage=0, t2=21.0, tr2=-0.3, last_action=last))[0] == "none"
-    assert decide(ctx(t2=22.8, tr2=0.0, t3=31, actions_24h=4))[0] == "off"     # a határ a 4-es korláton kívül
-    assert decide(ctx(t2=22.6, tr2=0.0, t3=31, actions_24h=6))[0] == "none"    # de legfeljebb 6 / 24 óra
-    assert decide(ctx(t2=23.5, actions_24h=6))[0] == "off"                     # 22,8 fölött akkor is
+    assert decide(ctx(t2=22.8, tr2=0.0, t3=31, actions_24h=8))[0] == "off"     # a határ a 8-as korláton kívül
+    assert decide(ctx(t2=22.6, tr2=0.0, t3=31, actions_24h=12))[0] == "none"    # de legfeljebb 12 / 24 óra
+    assert decide(ctx(t2=23.5, actions_24h=12))[0] == "off"                     # 22,8 fölött akkor is
 
 
 def test_no_on_with_open_window():
@@ -388,7 +388,7 @@ def test_floor_forecast():
     assert act == "on1" and "előre" in why
     assert decide(ctx(**base, fc=_fc([20.7, 20.6, 20.6, 20.5, 20.5, 20.4, 19.9])))[0] == "none"
     assert decide(ctx(**base, fc=cool, windows_open=True))[0] == "none"
-    assert decide(ctx(**base, fc=cool, actions_24h=6))[0] == "none"
+    assert decide(ctx(**base, fc=cool, actions_24h=12))[0] == "none"
     ev = datetime(2026, 12, 11, 22, 7, tzinfo=BUDAPEST).astimezone(timezone.utc)
     on = dict(now=ev, t2=20.8, tr2=0.1, t3=30.0, last_action={"kind": "on", "at": ev - timedelta(hours=6)})
     assert decide(ctx(**on, fc=_fc([20.8, 20.8, 20.7, 20.6, 20.5, 20.4])))[0] == "off"
@@ -431,11 +431,11 @@ def test_window_and_forecast_thermostat():
     assert win_state([("9", h(-2), True), ("10", h(-1), True), ("10", h(-.5), False), ("7", h(-3), True)], T0) == (h(-2), h(-.5))
 
 
-def test_owner_requests_do_not_use_the_daily_four():
+def test_owner_requests_do_not_use_the_daily_eight():
     from f27.stove_ctl import auto_count
     modes = ["dontes", "dontes", "be2", "le2", "dontes"]
     assert auto_count(modes) == 3
     base = dict(t2=20.6, tr2=0.0, t3=29, stage=0, fc=None)
-    capped = decide(ctx(**base, actions_24h=5))
-    free = decide(ctx(**base, actions_24h=5, auto_24h=3))
+    capped = decide(ctx(**base, actions_24h=11))
+    free = decide(ctx(**base, actions_24h=11, auto_24h=3))
     assert "kímélem" in capped[1] and "kímélem" not in free[1]

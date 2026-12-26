@@ -21,7 +21,7 @@ A döntés (a tulajjal egyeztetve, 2026.12.11; a határok a naplóból finomodna
     vagy a szoba már most a sáv teteje + 0,8 fölött van.
   * BE (1 kW), ha a várható hőfok a sáv alja alatt van, vagy a kályhatest kiürült (<= 27 °C) és a
     szoba nincs a sáv teteje fölött.
-  * Kímélés: KI után legalább 3 óra, BE után legalább 4 óra; 24 óra alatt legfeljebb 4 kapcsolási művelet.
+  * Kímélés: KI után legalább 3 óra, BE után legalább 4 óra; 24 óra alatt legfeljebb 8 kapcsolási művelet.
   * Nyitott ablak mellett nem kapcsol BE (takarítás, szellőztetés).
   * Kézi beavatkozás (a tulaj döntése): ha a kapcsoló állása eltér attól, amit mi hagytunk, azt valaki
     kézzel állította; legalább 4 óráig nem nyúlunk hozzá, ugyanannál a vendégnél utána is csak akkor,
@@ -32,7 +32,7 @@ A döntés (a tulajjal egyeztetve, 2026.12.11; a határok a naplóból finomodna
     (utána fokozatonként annyit veszünk le, amennyi kell; ha újra bekapcsolja, 1 órát várunk, 23,5 °C fölött nem;
     melegebbet a gázkonvektor ad), a rendszer magától legfeljebb 22,5 °C-ig, és amíg vendég van bent, a nagy
     szoba nem mehet 20 °C alá (ha a következő ~3 órában alá menne, BE). A 4 órás türelmet, a kímélő
-    várakozásokat és a napi 4-es korlátot felülírják (legfeljebb 6 kapcsolás / 24 óra).
+    várakozásokat és a napi 8-as korlátot felülírják (legfeljebb 12 kapcsolás / 24 óra).
   * Távozás előtti levezetés (wind-down): ha holnap vagy ma van kijelentkezés (10:00), a kályha
     lead_h(kint) órával előtte KI-megy, és onnan a kijelentkezésig nem kapcsol BE (csak 19,5 °C alatt).
   * Üres lakás (friss naptár, nincs bent vendég, és 12 órán belül nincs érkezés): KI (17 °C alatt BE).
@@ -62,7 +62,7 @@ PREHEAT_H = 12                 # előfűtés ennyi órával az érkezés előtt 
 ARRIVAL_BAND = (20.5, 21.5)    # a vendéget ilyen nagy szobába fogadjuk (a tulaj, 2026.12.13)
 EMPTY_FLOOR_C = 19.0           # üres lakásban a gáz kb. eddig tartja a nagy szobát (12.07-i kihűlés)
 MIN_OFF_H, MIN_ON_H = 3.0, 4.0
-MAX_ACTIONS_24H = 4
+MAX_ACTIONS_24H = 8
 OVERRIDE_H = 4.0
 STAGE3_H = 3.0
 WINDOWS = ("7", "8", "9", "10")
@@ -96,7 +96,7 @@ CAP_C = 23.0
 CAP_HARD_C = 23.5                # ide-oda védelem alatt is: ennél melegebben azonnal KI
 OWN_MAX_C = 22.5
 LOW_C = 20.0
-HARD_MAX_24H = 6                 # a határok miatti kapcsolással együtt legfeljebb ennyi / 24 óra
+HARD_MAX_24H = 12                # a határok miatti kapcsolással együtt legfeljebb ennyi / 24 óra
 OWNER_MODES = ("be2", "le1", "le2", "ures")   # a tulaj kérései: a napi 4-be nem, a 6-ba igen (2026.12.26)
 
 
@@ -437,7 +437,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
                                                    and ctx["win_closed_h"] < WIN_BACK_H)
     resting = last.get("kind") == "off" and not last.get("win") and since_last < MIN_OFF_H   # ablak miatti KI után nem kell 3 óra
 
-    # 0. kemény határok: minden kímélő várakozást felülírnak (a napi 4-es korlátot is, de legfeljebb 6 / 24 óra)
+    # 0. kemény határok: minden kímélő várakozást felülírnak (a napi 8-as korlátot is, de legfeljebb 12 / 24 óra)
     inside = bool(ctx.get("guest_key")) or bool(ctx.get("presence_recent"))
     guest_on = bool(ov) and ov.get("kind") == "on" and ov.get("guest_key") == ctx.get("guest_key")
     hard_ok = (ctx.get("actions_24h") or 0) < HARD_MAX_24H

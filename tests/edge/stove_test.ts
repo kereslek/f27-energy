@@ -31,9 +31,9 @@ Deno.test("kímélés és korlát", () => {
   assertEquals(a(ctx({ t2: 22.3, tr2: 0.0, t3: 31, last_action: { kind: "on", at: T0 - 2 * H } })), "none");
   assertEquals(a(ctx({ t2: 22.8, tr2: 0.0, t3: 31, last_action: { kind: "on", at: T0 - 2 * H } })), "off");
   assertEquals(a(ctx({ stage: 0, t2: 21.0, tr2: -0.3, last_action: { kind: "off", at: T0 - H } })), "none");
-  assertEquals(a(ctx({ t2: 22.8, tr2: 0.0, t3: 31, actions_24h: 4 })), "off");
-  assertEquals(a(ctx({ t2: 22.6, tr2: 0.0, t3: 31, actions_24h: 6 })), "none");
-  assertEquals(a(ctx({ t2: 23.5, actions_24h: 6 })), "off");
+  assertEquals(a(ctx({ t2: 22.8, tr2: 0.0, t3: 31, actions_24h: 8 })), "off");
+  assertEquals(a(ctx({ t2: 22.6, tr2: 0.0, t3: 31, actions_24h: 12 })), "none");
+  assertEquals(a(ctx({ t2: 23.5, actions_24h: 12 })), "off");
 });
 Deno.test("nyitott ablaknál nincs BE", () => assertEquals(a(ctx({ stage: 0, t2: 21.0, tr2: -0.3, windows_open: true })), "none"));
 Deno.test("vendég kézi kapcsolása", () => {
@@ -307,8 +307,8 @@ Deno.test("alsó határ előre: BE, ha 6 órán belül 20 °C alá hűlne, a sz�
   assertEquals(act, "on1"); assert(why.startsWith(LO_TAG)); assert(why.includes("előre"));
   assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, tr2: -0.1, t3: 29, last_action: pause, fc: fcOff([20.7, 20.6, 20.6, 20.5, 20.5, 20.4, 19.9]) })), "none");
   assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, last_action: pause, fc: cool, windows_open: true })), "none");
-  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, last_action: pause, fc: cool, actions_24h: 5 })), "on1");
-  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, last_action: pause, fc: cool, actions_24h: 6 })), "none");
+  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, last_action: pause, fc: cool, actions_24h: 11 })), "on1");
+  assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, last_action: pause, fc: cool, actions_24h: 12 })), "none");
   assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, fc: cool, override: { kind: "off", at: night - H, guest_key: GK } })), "none");
   assertEquals(a(ctx({ now: night, stage: 0, t2: 20.7, t3: 29, fc: cool, guest_key: null, checkout: null })), "none");
 });
@@ -388,7 +388,7 @@ Deno.test("nyitott ablak: 15 perc után KI, a vendég bekapcsolása mellett is",
   assertEquals(a(ctx({ ...w, win_open_h: 0.2 })), "none");
   assertEquals(a(ctx({ ...w, win_open_h: 1, win_offs: 1 })), "off");
   assertEquals(a(ctx({ ...w, win_open_h: 1, win_offs: 2 })), "none");
-  assertEquals(a(ctx({ ...w, win_open_h: 1, actions_24h: 6 })), "none");
+  assertEquals(a(ctx({ ...w, win_open_h: 1, actions_24h: 12 })), "none");
   // becsukás után 15 percig vár, utána 3 óra pihenő nélkül visszakapcsolhat
   const cold = { stage: 0, t2: 20.4, t3: 28, last_action: { kind: "off", at: T0 - 0.5 * H, win: true }, fc: fcOff([20.3, 20.1, 19.9, 19.8, 19.7, 19.6]) };
   assertEquals(a(ctx({ ...cold, win_closed_h: 0.1 })), "none");
@@ -417,11 +417,11 @@ Deno.test("visszavétel 1-esre nem „nem kér fűtést”", () => {
   assertEquals(a(ctx({ stage: 0, t2: 20.8, fc: low, override: o(1) })), "on1");
 });
 
-Deno.test("a tulaj kérései nem fogyasztják a napi 4 kapcsolást, a 6-ot igen", () => {
+Deno.test("a tulaj kérései nem fogyasztják a napi 8 kapcsolást, a 12-t igen", () => {
   assertEquals(autoCount(["dontes", "dontes", "be2", "le2", "dontes"]), 3);
   const w = { t2: 20.6, tr2: 0, t3: 29, stage: 0 };
-  assert(decide(ctx({ ...w, actions_24h: 5 }))[1].includes("kímélem"));
-  assert(!decide(ctx({ ...w, actions_24h: 5, auto_24h: 3 }))[1].includes("kímélem"));
+  assert(decide(ctx({ ...w, actions_24h: 11 }))[1].includes("kímélem"));
+  assert(!decide(ctx({ ...w, actions_24h: 11, auto_24h: 3 }))[1].includes("kímélem"));
 });
 
 Deno.test("gázkonvektor becslése a polc és a kis szoba különbségéből", () => {

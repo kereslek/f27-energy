@@ -6,7 +6,7 @@
 //   * BE csak a Switch 1 (1 kW); a 2. és a 3. fokozatot SOHA nem kapcsolja be (a "be2" csak a tulaj kérésére,
 //     külön hívással, a telepítő workflow-ból);
 //   * KI: a BE álló fokozatokat egyenként (3, 2, 1), 3,5 mp-re;
-//   * kímélés: KI után 3, BE után 4 óra, 24 órán belül legfeljebb 4 művelet; a vendég kézi kapcsolását tiszteli;
+//   * kímélés: KI után 3, BE után 4 óra, 24 órán belül legfeljebb 8 művelet; a vendég kézi kapcsolását tiszteli;
 //   * célsáv (2026.12.26): nappal 21-21,5, éjjel 20-20,5 °C, a vendég gesztusai szerint ±1 °C (prefOf);
 //   * szobaablak 15 perce nyitva: a kályha KI, bárki kapcsolta be; becsukás után 15 perccel újra dönt;
 //   * kemény határok (2026.12.19): a vendég kézzel legfeljebb 23 °C-ig fűthet, a rendszer magától 22,5-ig,
@@ -32,7 +32,7 @@ export const PREHEAT_H = 12;
 const ARRIVAL_BAND: [number, number] = [20.5, 21.5];
 const EMPTY_FLOOR_C = 19.0;
 const MIN_OFF_H = 3.0, MIN_ON_H = 4.0;
-const MAX_ACTIONS_24H = 4;
+const MAX_ACTIONS_24H = 8;
 const OVERRIDE_H = 4.0, STAGE3_H = 3.0;
 const WINDOWS = ["7", "8", "9", "10"];
 export const ROOM_WINDOWS = ["8", "9", "10"];   // a konyhaablak (7) nem számít (a tulaj, 2026.12.26)
@@ -52,10 +52,10 @@ export const CAP_C = 23.0;
 export const CAP_HARD_C = 23.5;                 // ide-oda védelem alatt is: ennél melegebben azonnal KI
 export const OWN_MAX_C = 22.5;
 export const LOW_C = 20.0;
-/** A tulaj kérései (kézi módok) nem fogyasztják a termosztát napi 4 kapcsolását, a 6-os korlátba beleszámítanak (2026.12.26). */
+/** A tulaj kérései (kézi módok) nem fogyasztják a termosztát napi 8 kapcsolását, a 12-es korlátba beleszámítanak (2026.12.26). */
 export const OWNER_MODES = ["be2", "le1", "le2", "ures"];
 export const autoCount = (modes: (string | null | undefined)[]) => modes.filter((m) => !OWNER_MODES.includes(m || "")).length;
-const HARD_MAX_24H = 6;                         // a határok miatti kapcsolással együtt legfeljebb ennyi / 24 óra
+const HARD_MAX_24H = 12;                        // a határok miatti kapcsolással együtt legfeljebb ennyi / 24 óra
 const CAP_REARM_H = 1.0;                        // ha a vendég a plafon után újra bekapcsolja: 1 órát vár
 const CAP_LAG_H = 4.0, CAP_TRANSIT_H = 1.5;     // a kályha hője 3-5 óra alatt ér a nagy szobába
 export const CAP_TAG = "23 °C-os plafon";
@@ -428,7 +428,7 @@ function rules(c: Ctx): [string, string] {
   const airing = c.windows_open || (!!last?.win && c.win_closed_h != null && c.win_closed_h < WIN_BACK_H);
   const resting = last?.kind === "off" && !last.win && sinceLast < MIN_OFF_H;   // az ablak miatti KI után nem kell 3 óra
 
-  // 0. kemény határok: minden kímélő várakozást felülírnak (a napi 4-es korlátot is, de legfeljebb 6 / 24 óra)
+  // 0. kemény határok: minden kímélő várakozást felülírnak (a napi 8-as korlátot is, de legfeljebb 12 / 24 óra)
   const inside = !!c.guest_key || !!c.presence_recent;
   const guestOn = !!ov && ov.kind === "on" && ov.guest_key === c.guest_key;
   const hardOk = (c.actions_24h || 0) < HARD_MAX_24H;
