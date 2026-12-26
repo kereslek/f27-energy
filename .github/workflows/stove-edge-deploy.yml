@@ -180,6 +180,9 @@ jobs:
                   return [{"hiba": type(e).__name__}]
           print("Mód:", q("select value->>'mode' as mode from edge_state where key = 'stove_mode'"))
           print("Időzítő:", q("select count(*) as n from cron.job where jobname like 'f27-stove-%'"))
+          print("Ablakfigyelő (15 perc, HTTP-kód és kihagyott körök):", q("""select status_code, count(*) as n,
+                count(*) filter (where content like '%skipped%') as kihagyva from net._http_response
+                where created > now() - interval '15 minutes' and content like '%"mode"%' group by 1"""))
           print("Utolsó körök:", q("""select to_char(t at time zone 'Europe/Budapest', 'MM-DD HH24:MI') as ido, action, done,
                                      (entry ? 'error') as hiba from stove_log order by t desc limit 6"""))
           PY
