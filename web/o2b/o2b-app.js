@@ -3245,8 +3245,11 @@
       if (!t1) t1 = Date.now();
       if (s) { st.heat = { ts: new Date().toISOString(), status: Object.assign({}, s, Math.abs(r.to * 2 - Math.round(r.to * 2)) < 1e-6 ? { set_c: r.to, goal: undefined } : { goal: r.to }) }; render(); }
       var c = st.heat.status, want = r.to > c.room_c;
+      if (Date.now() - t1 > 75000 && want && !c.heat) {
+        htPill('ok', T + ' beállítva', 'A fűtés még nem indult, a termosztát pár percen belül indítja.'); again(htPillClose, 20000); return;
+      }
       if (!!c.heat === want || Date.now() - t1 > 75000) {
-        htPill('ok', T + ' beállítva', c.heat ? (was ? 'A fűtés megy tovább.' : 'Elindult a fűtés.') : (was ? 'A fűtés leállt, ' : 'Most nem kell fűteni, ') + 'az étkező ' + fmt(c.room_c) + '°.');
+        htPill('ok', T + ' beállítva', c.heat ? (!want ? 'A fűtés még megy, hamarosan leáll.' : was ? 'A fűtés megy tovább.' : 'Elindult a fűtés.') : (was ? 'A fűtés leállt, ' : 'Most nem kell fűteni, ') + 'az étkező ' + fmt(c.room_c) + '°.');
         again(htPillClose, 12000); return;
       }
       htPill('wait', T + ' beállítva', want ? 'A termosztát átvette. Várom, hogy induljon a fűtés…' : 'A termosztát átvette. Várom, hogy leálljon a fűtés…');

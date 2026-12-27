@@ -24,7 +24,7 @@ READ_S, WATCH_S = 60.0, 90.0   # mérés percenként; állítás után ennyi ide
 
 FINE_READ_S = 30.0             # tizedes szabályzásnál ilyen sűrűn mér
 MIN_S = 600.0                  # kazánkímélés: fűtés és szünet is legalább 10 perc
-ESC_S = 240.0                  # ha ennyi idő után sem azt teszi, amit kell, fél fokkal tovább lép (legfeljebb a cél +-1 foka)
+ESC_S = 120.0                  # ha ennyi idő után sem azt teszi, amit kell, fél fokkal tovább lép (legfeljebb a cél +-1 foka)
 
 
 class Api:
@@ -113,13 +113,14 @@ class Fine:
             d = json.loads(path.read_text()) if path else {}
             if T_MIN < float(d["goal"]) < T_MAX:
                 self.goal, self.sp, self.want, self.up, self.dn = float(d["goal"]), float(d["sp"]), bool(d["want"]), int(d["up"]), int(d["dn"])
-                self.ok = {self.sp}
+                self.ok = {self.sp, float(d.get("was", self.sp))}
         except (OSError, ValueError, KeyError, TypeError):
             self.goal = None
 
     def save(self):
         if self.path:
-            self.path.write_text(json.dumps({"goal": self.goal, "sp": self.sp, "want": self.want, "up": self.up, "dn": self.dn}))
+            self.path.write_text(json.dumps({"goal": self.goal, "sp": self.sp, "want": self.want, "up": self.up, "dn": self.dn,
+                                             "was": next(iter(self.ok - {self.sp}), self.sp)}))
 
     def drop(self):
         self.goal, self.up, self.dn = None, 0, 0
@@ -144,6 +145,8 @@ class Fine:
             return None
         if not p["power"] or p["set_c"] not in self.ok:      # kikapcsolták, vagy valaki más állította: ő nyer
             self.drop()
+            return None
+        if not 5 <= p["room_c"] <= 35:                       # hibás mérésre nem szabályozunk
             return None
         d, old = round(p["room_c"] - self.goal, 1), self.sp
         rest = now - self.since >= MIN_S
@@ -228,39 +231,57 @@ class Bridge:
     def __init__(self, api, th, clock=time.monotonic, sleep=time.sleep, fine=None):
         self.api, self.th, self.clock, self.sleep, self.fine = api, th, clock, sleep, fine or Fine()
         self.next_read, self.watch_until, self.quick, self.last = 0.0, 0.0, False, None
+        self.p, self.ack = None, None                        # elküldésre váró mérés és visszajelzés; hiba után újra megy
 
-    def push(self, p: dict, ack: dict | None = None):
-        if self.fine.goal is not None:
-            p = {**p, "goal": self.fine.goal}
-        r = self.api.call("heat_push", {"p": p, "p_ack": ack})
-        if (p["set_c"], p["heat"], p["power"]) != self.last or ack:
-            print("szoba", p["room_c"], "| beállítva", p["set_c"], *(["| cél", p["goal"]] if "goal" in p else []), "| fűt", p["heat"], "|", ack["note"] if ack else r.get("r"), flush=True)
-        self.last = (p["set_c"], p["heat"], p["power"])
+    def local(self):
+        """Mérés és tizedes szabályzás: csak a helyi hálózat kell hozzá, internet nélkül is fut."""
+        if self.clock() < self.next_read:
+            return
+        watch = self.clock() < self.watch_until
+        self.next_read = self.clock() + (3 if watch else FINE_READ_S if self.fine.goal is not None else READ_S)
+        had = self.fine.goal
+        p = self.th.read()
+        sp = self.fine.decide(p, self.clock())
+        if had is not None and self.fine.goal is None:
+            print("a tizedes szabályzás leállt: a termosztátot máshonnan állították", flush=True)
+        if sp is not None:
+            p = set_checked(self.th, sp, self.sleep)[2] or p
+        if not watch or (p["set_c"], p["heat"], p["power"]) != self.last or had != self.fine.goal:
+            self.p = p
+
+    def push(self):
+        """A várakozó mérés elküldése; None vagy a közben érkezett parancs."""
+        if not self.p:
+            return None
+        p = self.p if self.fine.goal is None else {**self.p, "goal": self.fine.goal}
+        r = self.api.call("heat_push", {"p": p, "p_ack": self.ack})
+        if (p["set_c"], p["heat"], p["power"]) != self.last or self.ack:
+            print("szoba", p["room_c"], "| beállítva", p["set_c"], *(["| cél", p["goal"]] if "goal" in p else []), "| fűt", p["heat"], "|",
+                  self.ack["note"] if self.ack else r.get("r"), flush=True)
+        self.last, self.p, self.ack = (p["set_c"], p["heat"], p["power"]), None, None
         return r.get("cmd")
 
-    def do(self, cmd: dict):
+    def remote(self):
+        cmd = self.push()
+        if not cmd:
+            r = self.api.call("heat_poll", {})
+            self.quick, cmd = bool(r.get("fast")), r.get("cmd")
         while cmd:
-            ack, p = apply(self.th, cmd, self.fine, self.clock(), self.sleep)
-            p = p or self.th.read()       # ha ez sem megy, a parancsot az adatbázis zárja le hibával
-            cmd = self.push(p, ack)
-            self.watch_until = self.clock() + WATCH_S
-            self.next_read = self.clock() + 2
+            self.ack, p = apply(self.th, cmd, self.fine, self.clock(), self.sleep)
+            self.watch_until, self.next_read = self.clock() + WATCH_S, self.clock() + 2
+            self.p = p or self.th.read()     # ha ez sem megy, a visszajelzés a következő sikeres méréssel megy el
+            cmd = self.push()
 
     def step(self) -> float:
-        """Egy kör; visszaadja, mennyit várjunk a következőig."""
-        r = self.api.call("heat_poll", {})
-        self.quick = bool(r.get("fast"))
-        if r.get("cmd"):
-            self.do(r["cmd"])
-        elif self.clock() >= self.next_read:
-            watch = self.clock() < self.watch_until
-            self.next_read = self.clock() + (3 if watch else FINE_READ_S if self.fine.goal is not None else READ_S)
-            p = self.th.read()
-            sp = self.fine.decide(p, self.clock())
-            if sp is not None:
-                p = set_checked(self.th, sp, self.sleep)[2] or p
-            if not watch or (p["set_c"], p["heat"], p["power"]) != self.last:
-                self.do(self.push(p))
+        """Egy kör; visszaadja, mennyit várjunk a következőig. A szerver hibája nem állítja meg a szabályzást, és fordítva."""
+        err = None
+        for f in (self.local, self.remote):
+            try:
+                f()
+            except Exception as e:  # noqa: BLE001
+                err = err or e
+        if err:
+            raise err
         return FAST_S if self.quick or self.clock() < self.watch_until else IDLE_S
 
 
@@ -272,7 +293,7 @@ def main() -> int:
             wait, bad = b.step(), 0
         except Exception as e:  # noqa: BLE001 (net- vagy eszközhiba: egyre ritkábban újra)
             bad += 1
-            wait = min(60, 5 * bad)
+            wait = min(30, 5 * bad)
             if bad in (1, 5) or bad % 60 == 0:
                 print("HIBA:", type(e).__name__, e, flush=True)
         time.sleep(wait)

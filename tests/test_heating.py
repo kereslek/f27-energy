@@ -14,13 +14,14 @@ PY = (ROOT / "kali/termosztat.py").read_text(encoding="utf-8")
 
 
 class Dev:
+    room = 21
     def __init__(self, power=1, lag=0): self.t, self.new, self.calls, self.power, self.lag = 21.5, None, [], power, lag
     def set_temp(self, t): self.calls.append(t); self.new = t
     def get_full_status(self):
         if self.new is not None:
             if self.lag <= 0: self.t = self.new
             self.lag -= 1
-        return {"room_temp": 21, "thermostat_temp": self.t, "active": 0, "power": self.power, "auto_mode": 0}
+        return {"room_temp": self.room, "thermostat_temp": self.t, "active": 0, "power": self.power, "auto_mode": 0}
     def th(self):
         x = T.Thermostat(); x.dev = self
         return x
@@ -69,7 +70,7 @@ class HeatingTest(unittest.TestCase):
         self.assertIsNone(f.decide(m(21.8, 21.5, False), 960))
         self.assertIsNone(f.decide(m(21.6, 21.5, False), 1000))       # a szünet is legalább 10 perc
         self.assertEqual(f.decide(m(21.6, 21.5, False), 1600), 22.0)
-        self.assertEqual(f.decide(m(21.6, 22.0, False), 1900), 22.5)  # nem indult el: fél fokkal feljebb
+        self.assertEqual(f.decide(m(21.6, 22.0, False), 1725), 22.5)  # nem indult el: fél fokkal feljebb
         g = T.Fine(path)
         self.assertEqual((g.goal, g.sp, g.want), (21.7, 22.5, True))  # újraindítás után folytatja
         self.assertIsNone(g.decide(m(21.6, 20.0), 10))                # valaki a falon állította: ő nyer
@@ -88,6 +89,50 @@ class HeatingTest(unittest.TestCase):
                     self.assertTrue(T.is_half(f.level()) and 16 <= f.level() <= 24 and abs(f.level() - goal) <= 1)
                     self.assertTrue(f.level() > goal if f.want else f.level() < goal)
 
+    def test_bridge_survives_outages(self):
+        now, d, up, log, cmds = [1000.0], Dev(), [True], [], []
+
+        class Net:
+            def call(self, fn, body):
+                if not up[0]:
+                    raise OSError("nincs net")
+                log.append((fn, body))
+                return {"fast": False, "cmd": cmds.pop() if fn == "heat_poll" and cmds else None}
+        f = T.Fine()
+        b = T.Bridge(Net(), d.th(), clock=lambda: now[0], sleep=lambda s: None, fine=f)
+        cmds.append({"id": 5, "temp": 21.7})
+        b.step()
+        self.assertEqual((d.calls, f.goal, log[-1][1]["p_ack"]["ok"], log[-1][1]["p"]["goal"]), ([22.0], 21.7, True, 21.7))
+        up[0], d.room, now[0] = False, 21.8, now[0] + 700     # nincs internet, közben elérte a célt: akkor is leveszi
+        self.assertRaises(OSError, b.step)
+        self.assertEqual(d.calls, [22.0, 21.5])
+        up[0], now[0] = True, now[0] + 40
+        b.step()
+        self.assertEqual(log[-2][1]["p"]["set_c"], 21.5)      # a net visszatértével a mérés is odaér
+
+        real, push = b.api.call, [0]                          # a visszajelzés elveszik: újra elküldi, de nem állít újra
+
+        def lossy(fn, body):
+            if fn == "heat_push" and body["p_ack"] and not push[0]:
+                push[0] = 1
+                raise OSError("elveszett")
+            return real(fn, body)
+        b.api.call = lossy
+        cmds.append({"id": 6, "temp": 22.5})
+        self.assertRaises(OSError, b.step)
+        n = len(d.calls)
+        b.step()
+        acks = [x[1]["p_ack"] for x in log if x[0] == "heat_push" and x[1]["p_ack"]]
+        self.assertEqual((acks[-1]["id"], acks[-1]["ok"], len(d.calls), f.goal), (6, True, n, None))
+
+        def dead():
+            raise TimeoutError
+        d.get_full_status, b.th.get = dead, lambda: d         # a termosztát nem válaszol: a kérésre hibát jelez, amint tud
+        cmds.append({"id": 7, "temp": 21})
+        now[0] += 100
+        self.assertRaises(TimeoutError, b.step)
+        self.assertFalse(b.ack["ok"])
+
     def test_payload(self):
         p = T.payload({"room_temp": 21.6, "thermostat_temp": 21.5, "active": 0, "power": 1, "auto_mode": 0, "hour": 18})
         self.assertEqual(p, {"room_c": 21.6, "set_c": 21.5, "heat": False, "power": True, "auto": False})
@@ -101,7 +146,7 @@ class HeatingTest(unittest.TestCase):
                 return {"fast": len(calls) > 2, "cmd": cmds.pop(0)} if fn == "heat_poll" else {"r": "ok", "cmd": None}
         b = T.Bridge(Fake(), d.th(), clock=lambda: now[0], sleep=lambda s: None)
         self.assertEqual(b.step(), T.IDLE_S)                       # első kör: mérés is megy
-        self.assertEqual([c[0] for c in calls], ["heat_poll", "heat_push"])
+        self.assertEqual([c[0] for c in calls], ["heat_push", "heat_poll"])
         now[0] += 4
         self.assertEqual(b.step(), T.FAST_S)                       # nyitott ablak: sűrűbben, de új mérés nélkül
         self.assertEqual(len(calls), 3)
