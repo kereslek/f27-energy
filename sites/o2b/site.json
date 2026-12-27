@@ -48,7 +48,7 @@
       "sensor_room": "etkezo",
       "receiver": "a gázkazán alatt, a lenti fürdőben",
       "setpoint_c": 22.0,
-      "integrated": "csak olvasás (H1, kali/termosztat.py az otthoni Kaliról, 5 percenként)",
+      "integrated": "olvasás és megerősített kézi hőfokállítás a dashboardról (H1, kali/termosztat.py az otthoni Kaliról, percenként); automatika nem állítja",
       "_note": "Szobaegység (érintőpanel) az étkező sarkában, ott mér; a vevő kapcsolja a kazánt. 2026.11.14: 21,6 °C mért, 22,0 °C beállítva, fűtött. A referencia-szoba radiátora 0-ra van véve."
     },
     "radiators": [

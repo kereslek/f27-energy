@@ -1177,6 +1177,18 @@ body.wide #toast,body.wide #undo{bottom:86px}body.wide #app:has(#undo:not([hidde
 .hk span{font:600 22px/1.2 var(--serif);color:#1d1b16;white-space:nowrap}
 .hcard.on .ovh small{color:#8a4b00;font-weight:600}
 .hcard.old .hk{opacity:.55}
+.hk{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 6px}.hk span{font-size:clamp(17px,5.2vw,21px);letter-spacing:-.01em}.hbtn{display:flex;gap:8px;margin-top:12px}.hbtn .btn{flex:1;min-height:44px;min-width:0}
+#htd{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(60,50,34,.34);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}#htd[hidden]{display:none}
+#htd .rtbox{width:min(380px,100%);border:0;border-radius:28px;padding:22px;box-shadow:var(--pop)}#htbox .lead{font-weight:500}
+#htdial{display:block;width:min(270px,100%);margin:0 auto;user-select:none;-webkit-user-select:none}#htdial text{text-anchor:middle;fill:#1d1b16}
+#htdial .bg,#htdial .fg{fill:none;stroke:#e9e2d3;stroke-width:14;stroke-linecap:round}#htdial .fg{stroke:#f0a000}#htdial .tk path{stroke:#b5ab97;stroke-width:1.5}
+#htdial .v{font:600 50px var(--serif)}#htdial .u{font:500 14px var(--sans);fill:#5e584c}#htdial .e{font:500 13px var(--sans);fill:#5e584c}
+#htknob{cursor:grab;touch-action:none;outline:none}#htknob .hit{fill:transparent}#htknob .k{fill:#fffdf9;stroke:#1d1b16;stroke-width:4}#htknob:focus-visible .k{stroke:var(--cob)}#htknob:active{cursor:grabbing}
+#htmsg{font-weight:500;text-align:center;min-height:34px;opacity:1;color:#5e584c}
+.hold{all:unset;box-sizing:border-box;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;width:100%;min-height:54px;margin-top:8px;border-radius:18px;background:var(--cob);color:#fff;font:600 15.5px var(--sans);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.hold i{position:absolute;inset:0;background:#101d73;transform:scaleX(0);transform-origin:0 0;transition:transform .15s}.hold.go i{transform:scaleX(1);transition:transform 1.8s linear}.hold span{position:relative}
+.hold:disabled{background:#e9e2d3;color:#5e584c;cursor:default}.hold:focus-visible{outline:3px solid var(--cob);outline-offset:3px}
+#htday{width:100%;box-sizing:border-box;min-height:48px;font:600 16px var(--sans);border:1px solid var(--line);border-radius:14px;padding:8px 12px;background:#fff;color:#1d1b16}
 </style>
 </head>
 <body>
@@ -1280,6 +1292,7 @@ body.wide #toast,body.wide #undo{bottom:86px}body.wide #app:has(#undo:not([hidde
 
 
   <div id="lampb" role="dialog" aria-label="Lámpa kapcsolása" hidden></div>
+  <div id="htd" role="dialog" aria-modal="true" aria-labelledby="htdh" hidden><div class="rtbox" id="htbox"></div></div>
   <div id="rtd" role="dialog" aria-modal="true" aria-labelledby="rtdh" hidden><div class="rtbox" id="rtbox"></div></div>
   <div id="undo" role="status" hidden><span></span><button type="button" class="btn sm y" id="b-undoact">Visszavonás</button><i aria-hidden="true"></i></div>
   <div id="newver" role="dialog" aria-label="Új verzió" hidden><span>Frissült a dashboard.</span><button type="button" class="btn sm y" id="b-newver">Újratöltés</button><button type="button" class="x" id="b-newverx" aria-label="Bezárás: új verzió">✕</button></div>

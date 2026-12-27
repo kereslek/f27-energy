@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A termosztát-olvasó telepítése a Kalira (O2B). Csak olvas, a termosztáton semmit nem állít. Újrafuttatható.
+# A termosztát-híd telepítése a Kalira (O2B). Percenként olvas; csak a dashboardon megerősített hőfokot állítja be. Újrafuttatható.
 # Eltávolítás: sudo systemctl disable --now termosztat.timer; sudo rm /etc/systemd/system/termosztat.*
 set -euo pipefail
 [ "$(id -u)" -ne 0 ] || { echo "Sima felhasználóként futtasd, ne rootként."; exit 1; }
@@ -18,11 +18,11 @@ old = json.loads(p.read_text()) if p.exists() else {}
 tok = old.get("token") or secrets.token_hex(32)
 p.write_text(json.dumps({"url": js["supabaseUrl"], "key": js["supabaseKey"], "token": tok}))
 os.chmod(p, 0o600)
-print("LENYOMAT (ezt másold be a chatbe, ez nem titok):", hashlib.sha256(tok.encode()).hexdigest())
+print("\nA Kali azonosítója (LENYOMAT). Ezt a sort másold be a chatbe, nem titok:\n" + hashlib.sha256(tok.encode()).hexdigest() + "\n")
 ' "$D"
 sudo tee /etc/systemd/system/termosztat.service >/dev/null <<EOF
 [Unit]
-Description=O2B termosztat olvasas (csak olvas)
+Description=O2B termosztat hid
 Wants=network-online.target
 After=network-online.target
 [Service]
@@ -34,13 +34,15 @@ NoNewPrivileges=yes
 EOF
 sudo tee /etc/systemd/system/termosztat.timer >/dev/null <<EOF
 [Unit]
-Description=O2B termosztat olvasas 5 percenkent
+Description=O2B termosztat percenkent
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=5min
+OnUnitActiveSec=1min
+AccuracySec=5s
 [Install]
 WantedBy=timers.target
 EOF
 sudo systemctl daemon-reload
-sudo systemctl enable --now termosztat.timer
-echo "Kész: 5 percenként fut. Napló: journalctl -u termosztat -n 5 --no-pager"
+sudo systemctl enable termosztat.timer
+sudo systemctl restart termosztat.timer
+echo "Kész: percenként fut. Amíg a lenyomat nincs bejegyezve, a naplóban \"ismeretlen kulcs\" látszik, ez rendben van. Napló: journalctl -u termosztat -n 5 --no-pager"

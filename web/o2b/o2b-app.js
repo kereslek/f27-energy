@@ -197,7 +197,7 @@
     L.M1 = { online: true, status: { pir: 'none', battery_percentage: 100 } };
     L.R1 = { online: true, status: { state: 'charged', cleaning: false, battery: 100, src: 'xiaomi' } };
     L.R2 = { online: true, status: { state: 'cleaning', cleaning: true, battery: 64, area_m2: 18, minutes: 22, src: 'roborock' } };
-    st.latest = L; st.heat = { ts: new Date(now - 3 * 60000).toISOString(), status: { room_c: 21.6, set_c: 21.5, heat: true, power: true, auto: false } }; st.heatMin = 214; st.heatPart = false; st.wx = st.wx || { temp: 6.1 }; st.motion = now - 12 * 60000;
+    st.latest = L; st.heat = { ts: new Date(now - 3 * 60000).toISOString(), status: { room_c: 21.6, set_c: 21.5, heat: true, power: true, auto: false } }; st.heatSvc = null; st.heatDays = [0, 1, 2, 3, 4, 5, 6].map(function (i) { return { day: isoDay(new Date(now - i * 864e5)), on_s: 12840 + i * 900, cov_s: 86000, starts: 6 + i }; }); st.wx = st.wx || { temp: 6.1 }; st.motion = now - 12 * 60000;
     st.bat = [{ pink: 'T3', label: 'Hőmérő, hálószoba', level: 'due14', eta_lo: 0, eta_hi: 14 }];
     if (st.ctl) { st.ctl.timers = []; st.ctl.rules = [{ id: 'd1', pink: 'C3', action: 'on', kind: 'sunset', minute: -15, days: 127, enabled: true }, { id: 'd2', pink: 'C3', action: 'off', kind: 'time', minute: 1410, days: 31, enabled: true }, { id: 'd3', pink: 'C3', action: 'off', kind: 'time', minute: 1439, days: 96, enabled: true }, { id: 'd4', pink: 'C2', action: 'on', kind: 'time', minute: 1050, days: 127, enabled: true }, { id: 'd5', pink: 'C2', action: 'off', kind: 'time', minute: 1350, days: 127, enabled: true }].concat(presetsFor('C6').map(function (x, i) { return Object.assign({ id: 'd6' + i, pink: 'C6', enabled: true }, x.r); })); }
   }
@@ -3136,27 +3136,25 @@
       if (hadStreet !== st.street) drawWorld();
     });
   }
-  // ---- gázkazán-termosztát (H1): az otthoni Kali gép olvassa 5 percenként, csak olvasás (2026.12.27) -------------
+  // ---- gázkazán-termosztát (H1): az otthoni Kali gép olvassa percenként, és átadja a megerősített hőfokot (2026.12.27) -------------
   var HEAT_OLD = 45 * 60000;                           // a Kali legalább félóránként ír; ennél régebbi adat nem "most"
-  function heatMinutes(rows, from, to) {               // hány percig kért fűtést [from, to] között; kimaradt adat nem számít
-    var m = 0;
-    for (var i = 0; i < rows.length; i++) {
-      if (!rows[i].status || !rows[i].status.heat) continue;
-      var a = Date.parse(rows[i].ts), b = Math.min(i + 1 < rows.length ? Date.parse(rows[i + 1].ts) : to, a + HEAT_OLD);
-      m += Math.max(0, Math.min(b, to) - Math.max(a, from));
-    }
-    return Math.round(m / 60000);
-  }
-  function loadHeat() {
-    if (!st.heat) { st.heatMin = null; return; }
-    var d0 = new Date(); d0.setHours(0, 0, 0, 0);
-    sb.from('device_status').select('ts,status').eq('pink', 'H1').gte('ts', new Date(+d0 - HEAT_OLD).toISOString()).order('ts', { ascending: true }).limit(1000).then(function (r) {
-      if (r.error || !st.user) return;
-      var rows = r.data || [];
-      st.heatMin = heatMinutes(rows, +d0, Date.now()); st.heatPart = !rows.length || Date.parse(rows[0].ts) > +d0 + HEAT_OLD;
+  function isoDay(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function dayTxt(iso) { return iso.replace(/-/g, '.') + '.'; }
+  function loadHeat() {                                // üzemidő naponként (örökre megmarad) és a kazántisztítások napja
+    if (!st.heat || ['owner', 'member'].indexOf(st.role) < 0) { st.heatDays = null; return; }
+    Promise.all([sb.from('heat_service').select('day').order('day', { ascending: false }).limit(1),
+      sb.from('heat_daily').select('day,on_s,cov_s,starts').order('day', { ascending: false }).limit(1000)]).then(function (r) {
+      if (!st.user || r[1].error) return;
+      st.heatSvc = r[0].data && r[0].data[0] ? r[0].data[0].day : null; st.heatDays = r[1].data || [];
       render();
     });
   }
+  function heatSum(from) {                             // [mp fűtés, mért napok, indulások] a megadott naptól
+    var o = { on: 0, days: 0, starts: 0, first: null, cov: 0 };
+    (st.heatDays || []).forEach(function (r) { if (from && r.day < from) return; o.on += r.on_s; o.cov += r.cov_s; o.starts += r.starts; o.days++; if (!o.first || r.day < o.first) o.first = r.day; });
+    return o;
+  }
+  function durTxt(sec) { var m = Math.round(sec / 60), h = Math.floor(m / 60); return m < 60 ? m + ' p' : h < 100 ? h + ' ó ' + (m % 60) + ' p' : Math.round(m / 60) + ' óra'; }
   function heatInfo() {                                // null: még nincs bekötve
     var h = st.heat, s = h && h.status; if (!s || typeof s.room_c !== 'number') return null;
     var old = Date.now() - Date.parse(h.ts) > HEAT_OLD;
@@ -3164,13 +3162,122 @@
   }
   function heatCard() {
     var i = heatInfo(); if (!i) return '';
-    var m = st.heatMin, dur = m == null ? '--' : m < 60 ? m + ' p' : Math.floor(m / 60) + ' ó ' + (m % 60) + ' p';
-    return '<div class="ovs hcard ' + i.cls + '"><div class="ovh"><b>Gázfűtés</b><small>' + i.txt + '</small></div><div class="hk">' +
-      '<div><small>Étkező</small><span>' + fmt(i.s.room_c) + '°</span></div><div><small>Beállítva</small><span>' + fmt(i.s.set_c) + '°</span></div>' +
-      '<div><small>Ma fűtött</small><span>' + dur + '</span></div></div><div class="ovnote">' +
-      (i.old ? 'Az utolsó adat ' + ago(Date.parse(st.heat.ts)) + ' jött. Nézd meg, megy-e a Kali gép, és él-e a wifi.' :
-        (i.s.auto ? 'Heti program szerint megy.' : 'Kézi beállítás, heti program nélkül.') + (st.heatPart && m != null ? ' A mai idő csak a bekötés óta számol.' : '')) + '</div></div>';
+    var cell = function (n, v) { return '<div><small>' + n + '</small><span>' + v + '</span></div>'; }, h = '', note = '';
+    h = '<div class="ovs hcard ' + i.cls + '"><div class="ovh"><b>Gázfűtés</b><small>' + i.txt + '</small></div><div class="hk">' + cell('Étkező', fmt(i.s.room_c) + '°') + cell('Beállítva', fmt(i.s.set_c) + '°');
+    if (st.heatDays) {
+      var d = new Date(), today = isoDay(d); d.setDate(d.getDate() - 6);
+      var t = heatSum(today), w = heatSum(isoDay(d)), c = heatSum(st.heatSvc);
+      h += cell('Ma fűtött', durTxt(t.on)) + cell('7 nap alatt', durTxt(w.on)) + cell('Ma indult', t.starts + '×') + cell(st.heatSvc ? 'Tisztítás óta' : 'Összesen', durTxt(c.on));
+      if (c.first) note = ' ' + (st.heatSvc ? 'Kazántisztítás: ' + dayTxt(st.heatSvc) + ' ' : '') + 'Üzemidőt ' + dayTxt(c.first) + ' óta mérünk; a meleg víz készítése nincs benne.';
+    }
+    h += '</div><div class="ovnote">' + (i.old ? 'Az utolsó adat ' + ago(Date.parse(st.heat.ts)) + ' jött. Nézd meg, megy-e a Kali gép, és él-e a wifi.' : (i.s.auto ? 'Heti program szerint megy.' : 'Kézi beállítás, heti program nélkül.') + note) + '</div>';
+    if (canCtl()) h += '<div class="hbtn"><button type="button" class="btn sm" data-ht="open"' + (i.old || !i.s.power ? ' disabled' : '') + '>Hőfok állítása</button>' + (canEdit() ? '<button type="button" class="btn sm" data-ht="svc">Tisztítás napja</button>' : '') + '</div>';
+    return h + '</div>';
   }
+  // ---- hőfok állítása: szándékosan nem egy érintés. 1. a gombot körbe kell tekerni, 2. nyomva kell tartani a küldést --------
+  function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+  var HT_MIN = 16, HT_MAX = 24, HT_HOLD = 1800, htT = 0, htDrag = null;
+  function htAng(t) { return -135 + (t - HT_MIN) / (HT_MAX - HT_MIN) * 270; }
+  function htPt(t, r) { var a = htAng(t) * Math.PI / 180; return [120 + r * Math.sin(a), 120 - r * Math.cos(a)]; }
+  function htArc(a, b) { var p = htPt(a, 92), q = htPt(b, 92); return 'M' + p[0].toFixed(1) + ' ' + p[1].toFixed(1) + ' A92 92 0 ' + (htAng(b) - htAng(a) > 180 ? 1 : 0) + ' 1 ' + q[0].toFixed(1) + ' ' + q[1].toFixed(1); }
+  function htOpen(mode) {
+    var i = heatInfo(); if (!i || !canCtl()) return;
+    var c = clamp(Math.round(i.s.set_c * 2) / 2, HT_MIN, HT_MAX);
+    st.ht = { mode: mode, from: i.s.set_c, to: c, auto: i.s.auto, phase: 'edit', opener: document.activeElement };
+    htRender(true); var f = document.querySelector(mode === 'set' ? '#htknob' : '#htday'); if (f) f.focus();
+  }
+  function htClose() { clearTimeout(htT); htDrag = null; var o = st.ht && st.ht.opener; st.ht = null; $('htd').hidden = true; if (o && o.isConnected) o.focus(); }
+  function htRender(full) {
+    var r = st.ht; if (!r) { $('htd').hidden = true; return; }
+    var set = r.mode === 'set', title = set ? 'Gázfűtés hőfoka' : 'Kazántisztítás napja';
+    if (full) {
+      var h = '<h3 id="htdh">' + title + '<button type="button" class="btn ib sm x" data-ht="x" aria-label="Bezárás: ' + title + '">✕</button></h3>';
+      if (set) {
+        var tk = ''; for (var t = HT_MIN; t <= HT_MAX; t++) { var a = htPt(t, 108), b = htPt(t, 114); tk += '<path d="M' + a + ' L' + b + '"/>'; }
+        h += '<p class="lead">Fogd meg a gombot, és tekerd körbe. Utána tartsd nyomva a küldést.</p>' +
+          '<svg id="htdial" viewBox="0 0 240 222"><g class="tk">' + tk + '</g><path class="bg" d="' + htArc(HT_MIN, HT_MAX) + '"/><path class="fg" id="htfg"/>' +
+          '<text class="v" x="120" y="128" id="htv"></text><text class="u" x="120" y="152" id="htu"></text><text class="e" x="42" y="212">' + HT_MIN + '°</text><text class="e" x="198" y="212">' + HT_MAX + '°</text>' +
+          '<g id="htknob" tabindex="0" role="slider" aria-label="Kért hőfok" aria-valuemin="' + HT_MIN + '" aria-valuemax="' + HT_MAX + '"><circle class="hit" r="26"/><circle class="k" r="15"/></g></svg>' +
+          '<div class="rtnote" id="htmsg" role="status"></div><button type="button" class="hold" id="hthold"><i></i><span></span></button>';
+      } else {
+        h += '<p class="lead">Ettől a naptól számoljuk a kazán üzemóráit.</p><input type="date" id="htday" aria-label="Kazántisztítás napja" min="2020-01-01" max="' + isoDay(new Date()) + '" value="' + (st.heatSvc || '') + '"><div class="rtnote" id="htmsg" role="status">' +
+          (st.heatSvc ? 'Új dátumnál a régi is megmarad az előzményben. Ha elírtad, a javítás lecseréli.' : '') + '</div><div class="rtgo">' + (st.heatSvc ? '<button type="button" class="btn sm no" data-ht="fix">Javítás</button>' : '') + '<button type="button" class="btn sm y" data-ht="save">' + (st.heatSvc ? 'Új tisztítás' : 'Mentés') + '</button></div>';
+      }
+      $('htbox').innerHTML = h; $('htd').hidden = false;
+    }
+    if (!set) return;
+    var k = htPt(r.to, 92), same = r.to === r.from, d = r.to - r.from, b2 = $('hthold');
+    $('htknob').setAttribute('transform', 'translate(' + k[0].toFixed(1) + ' ' + k[1].toFixed(1) + ')'); $('htknob').setAttribute('aria-valuenow', r.to); $('htknob').setAttribute('aria-valuetext', fmt(r.to) + ' fok');
+    $('htfg').setAttribute('d', r.to > HT_MIN ? htArc(HT_MIN, r.to) : ''); $('htv').textContent = fmt(r.to) + '°';
+    $('htu').textContent = same ? 'most ennyi' : 'most ' + fmt(r.from) + '°';
+    $('htmsg').textContent = r.msg || (same ? 'Még semmi nem változik.' : (d > 0 ? 'Melegebb lesz ' : 'Hűvösebb lesz ') + fmt(Math.abs(d)) + ' fokkal.' + (r.auto ? ' A heti program a következő váltásakor visszaveszi az irányítást.' : ''));
+    b2.disabled = same || r.phase !== 'edit';
+    b2.querySelector('span').textContent = r.phase === 'wait' ? 'Várok a termosztátra…' : same ? 'Előbb tekerd el' : 'Tartsd nyomva: ' + fmt(r.from) + '° → ' + fmt(r.to) + '°';
+  }
+  function htMove(to) { var r = st.ht; if (!r || r.mode !== 'set' || r.phase !== 'edit') return; to = clamp(Math.round(to * 2) / 2, HT_MIN, HT_MAX); if (to !== r.to) { r.to = to; r.msg = ''; htHoldEnd(); htRender(); } }
+  function htHoldStart() { var b = $('hthold'); if (!st.ht || !b || b.disabled || b.classList.contains('go')) return; b.classList.add('go'); clearTimeout(htT); htT = setTimeout(function () { b.classList.remove('go'); htSend(); }, HT_HOLD); }
+  function htHoldEnd() { clearTimeout(htT); var b = $('hthold'); if (b) b.classList.remove('go'); }
+  function htSend() {
+    var r = st.ht; if (!r || r.phase !== 'edit' || r.to === r.from) return;
+    r.phase = 'wait'; r.msg = 'Elküldve. A termosztát kb. 1 percen belül átveszi, az ablakot bezárhatod.'; htRender();
+    var end = function (ok, why) {
+      toast(ok ? 'Gázfűtés: ' + fmt(r.to) + '° beállítva' : 'Gázfűtés: ' + why, ok ? 'ok' : 'err');
+      if (ok) { if (st.heat) st.heat = { ts: new Date().toISOString(), status: Object.assign({}, st.heat.status, { set_c: r.to }) }; if (st.ht === r) htClose(); render(); }
+      else if (st.ht === r) { r.phase = 'edit'; r.msg = 'Nem sikerült: ' + why; htRender(); }
+    };
+    if (!sb || !st.user) { setTimeout(function () { end(true); }, 900); return; }
+    sb.rpc('heat_set', { p_temp: r.to }).then(function (x) {
+      if (x.error) { end(false, x.error.message || 'nem ment el'); return; }
+      var t0 = Date.now(), id = x.data;
+      (function poll() {
+        setTimeout(function () {
+          if (!st.user) return;
+          sb.from('heat_cmd').select('status,note').eq('id', id).maybeSingle().then(function (y) {
+            var c = y.data;
+            if (c && c.status === 'done') end(true);
+            else if (c && c.status !== 'queued' && c.status !== 'running') end(false, c.status === 'replaced' ? 'közben más hőfokot kértek' : c.note || 'a termosztát nem vette át');
+            else if (Date.now() - t0 > 11 * 60000) end(false, 'a termosztát nem válaszolt, a kérés lejárt');
+            else poll();
+          }, poll);
+        }, 5000);
+      })();
+    }, function () { end(false, 'nincs kapcsolat'); });
+  }
+  function htSaveDay(fix) {
+    var v = $('htday').value, m = $('htmsg'); if (!v || v > isoDay(new Date())) { m.textContent = 'Adj meg egy múltbeli vagy mai dátumot.'; return; }
+    if (!sb || !st.user) { st.heatSvc = v; htClose(); render(); toast('Mentve (demó)', 'ok'); return; }
+    sb.rpc('heat_service_set', { p_day: v, p_old: fix ? st.heatSvc : null }).then(function (x) {
+      if (x.error) { m.textContent = 'Nem sikerült: ' + x.error.message; return; }
+      htClose(); loadHeat(); toast('Kazántisztítás napja mentve', 'ok');
+    }, function () { m.textContent = 'Nincs kapcsolat.'; });
+  }
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.id === 'htd') { htClose(); return; }
+    var b = e.target.closest ? e.target.closest('[data-ht]') : null; if (!b) return;
+    var k = b.getAttribute('data-ht'); e.stopPropagation();
+    if (k === 'open') htOpen('set'); else if (k === 'svc') htOpen('svc'); else if (k === 'x') htClose(); else if (k === 'save' || k === 'fix') htSaveDay(k === 'fix');
+  });
+  document.addEventListener('pointerdown', function (e) {
+    if (!st.ht || !e.target.closest) return;
+    if (e.target.closest('#hthold')) { htHoldStart(); return; }
+    if (e.target.closest('#htknob')) { e.preventDefault(); $('htknob').focus(); htDrag = e.pointerId; }   // csak a gombot megfogva; a körre koppintás nem ugrik
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (htDrag !== e.pointerId || !st.ht) return;
+    var b = $('htdial').getBoundingClientRect(), k = b.width / 240, x = e.clientX - b.left - 120 * k, y = e.clientY - b.top - 120 * k, a = Math.atan2(x, -y) * 180 / Math.PI;
+    if (Math.abs(a) > 150) return;                     // alul, a két vég közti résben nem ugrik át
+    var t = HT_MIN + (clamp(a, -135, 135) + 135) / 270 * (HT_MAX - HT_MIN);
+    if (Math.abs(t - st.ht.to) < 3) htMove(t);
+  });
+  ['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, function () { htDrag = null; if (st.ht) htHoldEnd(); }); });
+  document.addEventListener('keydown', function (e) {
+    var r = st.ht; if (!r) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); htClose(); return; }
+    var id = document.activeElement && document.activeElement.id, dt = { ArrowUp: .5, ArrowRight: .5, ArrowDown: -.5, ArrowLeft: -.5 }[e.key];
+    if (id === 'htknob' && dt) { e.preventDefault(); htMove(r.to + dt); }
+    else if (id === 'hthold' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) htHoldStart(); }
+  }, true);
+  document.addEventListener('keyup', function (e) { if (st.ht && (e.key === 'Enter' || e.key === ' ')) htHoldEnd(); });
   var batHist = null, batHistAt = 0;
   function batCalc() {
     if (!BAT) { st.bat = st.batTable || []; return; }
@@ -3217,7 +3324,7 @@
       });
       load();
     } else {
-      batHist = null; batHistAt = 0; st.batTable = []; st.live = false; st.heat = null; st.heatMin = null; st.devs = DEFAULT_DEVS; st.role = null; st.street = null;
+      batHist = null; batHistAt = 0; st.batTable = []; st.live = false; st.heat = null; st.heatDays = null; st.heatSvc = null; st.ht = null; $('htd').hidden = true; st.devs = DEFAULT_DEVS; st.role = null; st.street = null;
       st.layouts = []; st.current = null; st.savedKey = '{}';
       demo(); render(); drawWorld(); streetBox();
     }
