@@ -16,7 +16,7 @@ def main() -> int:
     since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
     h1 = paged(sb, "device_status", "ts,status", pink="eq.H1", ts=f"gte.{since}", order="ts.asc")
     th = [{"pink": r["pink"], "ts": r["ts"], "t": (r.get("status") or {}).get("va_temperature")}
-          for r in paged(sb, "device_status", "pink,ts,status", pink="in.(T1,T2,T4,T7)", ts=f"gte.{since}", order="ts.asc")]
+          for r in paged(sb, "device_status", "pink,ts,status", pink="in.(T1,T2,T3,T4,T5,T6,T7,T8)", ts=f"gte.{since}", order="ts.asc")]
     hh = paged(sb, "heat_hourly", "*", order="hour.asc,fine.asc")
     wx = paged(sb, "weather_hourly", "ts,temp,radiation,is_forecast", ts=f"gte.{since}", order="ts.asc")
     state = sb.select("heat_state", "*")
