@@ -44,11 +44,11 @@
     "hot_water": "lent a gázkombi (átfolyós), fent a villanybojler (okos konnektoron)",
     "ac_heating": false,
     "thermostat": {
-      "brand": "Computherm Wi-Fi (nem Tuya, saját app)",
+      "brand": "Computherm E400RF (Wi-Fi, saját app; helyi hálózaton Hysen/Broadlink protokollal olvasható)",
       "sensor_room": "etkezo",
       "receiver": "a gázkazán alatt, a lenti fürdőben",
       "setpoint_c": 22.0,
-      "integrated": false,
+      "integrated": "csak olvasás (H1, kali/termosztat.py az otthoni Kaliról, 5 percenként)",
       "_note": "Szobaegység (érintőpanel) az étkező sarkában, ott mér; a vevő kapcsolja a kazánt. 2026.11.14: 21,6 °C mért, 22,0 °C beállítva, fűtött. A referencia-szoba radiátora 0-ra van véve."
     },
     "radiators": [

@@ -197,7 +197,7 @@
     L.M1 = { online: true, status: { pir: 'none', battery_percentage: 100 } };
     L.R1 = { online: true, status: { state: 'charged', cleaning: false, battery: 100, src: 'xiaomi' } };
     L.R2 = { online: true, status: { state: 'cleaning', cleaning: true, battery: 64, area_m2: 18, minutes: 22, src: 'roborock' } };
-    st.latest = L; st.wx = st.wx || { temp: 6.1 }; st.motion = now - 12 * 60000;
+    st.latest = L; st.heat = { ts: new Date(now - 3 * 60000).toISOString(), status: { room_c: 21.6, set_c: 21.5, heat: true, power: true, auto: false } }; st.heatMin = 214; st.heatPart = false; st.wx = st.wx || { temp: 6.1 }; st.motion = now - 12 * 60000;
     st.bat = [{ pink: 'T3', label: 'Hőmérő, hálószoba', level: 'due14', eta_lo: 0, eta_hi: 14 }];
     if (st.ctl) { st.ctl.timers = []; st.ctl.rules = [{ id: 'd1', pink: 'C3', action: 'on', kind: 'sunset', minute: -15, days: 127, enabled: true }, { id: 'd2', pink: 'C3', action: 'off', kind: 'time', minute: 1410, days: 31, enabled: true }, { id: 'd3', pink: 'C3', action: 'off', kind: 'time', minute: 1439, days: 96, enabled: true }, { id: 'd4', pink: 'C2', action: 'on', kind: 'time', minute: 1050, days: 127, enabled: true }, { id: 'd5', pink: 'C2', action: 'off', kind: 'time', minute: 1350, days: 127, enabled: true }].concat(presetsFor('C6').map(function (x, i) { return Object.assign({ id: 'd6' + i, pink: 'C6', enabled: true }, x.r); })); }
   }
@@ -1544,7 +1544,7 @@
     box.innerHTML = (nOff && !st.showOff ? '<div class="offnote">' + nOff + ' offline eszköz elrejtve <button class="mini lnk" data-off="1">Mutasd</button></div>' : '') +
       (ro ? '<div class="offnote">' + roClause() + '</div>' : scenesCard()) +
       '<div class="ovs"><div class="ovh"><b>Szobák</b><small>' + (hotN ? hotN + ' szoba eltér, ' : '') + 'a cél ' + target() + ' °C</small></div><div class="tiles">' + tiles + '</div>' +
-        '<div class="ovnote">Gázkazán, Computherm termosztát az étkezőben (még nincs bekötve).</div></div>' +
+        (heatInfo() ? '' : '<div class="ovnote">Gázkazán, Computherm termosztát az étkezőben (még nincs bekötve).</div>') + '</div>' + heatCard() +
       '<div class="ovs"><div class="ovh"><b>Fogyasztás most</b><small>' + fmt(tot, 0) + ' W</small></div>' + rows + '</div>' +
       nightHtml() +
       (robs.length ? '<div class="ovs"><div class="ovh"><b>Robotok</b></div><div class="vtiles">' + robs.map(function (p) { return vpTile(p, ro); }).join('') + '</div></div>' : '') +
@@ -3118,11 +3118,12 @@
       if (r[1].error) { $('pmlead').textContent = 'Az adatbázis most nem érhető el, percek múlva újra próbálom.'; return; }
       if (r[0].data && r[0].data.length) {
         var known = {}; DEFAULT_DEVS.forEach(function (d) { known[d.pink] = d; });
-        st.devs = r[0].data.map(function (d) { return Object.assign({}, known[d.pink] || {}, d, { room: d.room || (known[d.pink] || {}).room }); });
+        st.devs = r[0].data.filter(function (d) { return d.role !== 'heating'; }).map(function (d) { return Object.assign({}, known[d.pink] || {}, d, { room: d.room || (known[d.pink] || {}).room }); });
         // a robotporszívók nem Tuya-eszközök: az első jelentésükig is látszanak ("nincs adat")
         DEFAULT_DEVS.forEach(function (d) { if (d.role === 'robot' && !st.devs.some(function (x) { return x.pink === d.pink; })) st.devs.push(d); });
       }
       st.latest = {}; (r[1].data || []).forEach(function (x) { st.latest[x.pink] = x; });
+      st.heat = st.latest.H1 || null;                  // a termosztát nem kapcsolható eszköz: saját kártyája van
       st.batTable = r[2].error ? [] : (r[2].data || []);
       var past = (r[3].data || []).filter(function (x) { return Date.parse(x.ts) <= Date.now(); });
       if (!r[3].error && past.length) st.wx = past[0];
@@ -3131,9 +3132,44 @@
       var street = (r[5].data || []).filter(function (x) { return x.key === 'street'; })[0];
       var hadStreet = st.street;
       st.street = r[5].error ? null : (street && street.value) || null;
-      st.live = true; batCalc(); render(); streetBox(); loadControl(); loadBoil(); loadNight();
+      st.live = true; batCalc(); render(); streetBox(); loadControl(); loadBoil(); loadNight(); loadHeat();
       if (hadStreet !== st.street) drawWorld();
     });
+  }
+  // ---- gázkazán-termosztát (H1): az otthoni Kali gép olvassa 5 percenként, csak olvasás (2026.12.27) -------------
+  var HEAT_OLD = 45 * 60000;                           // a Kali legalább félóránként ír; ennél régebbi adat nem "most"
+  function heatMinutes(rows, from, to) {               // hány percig kért fűtést [from, to] között; kimaradt adat nem számít
+    var m = 0;
+    for (var i = 0; i < rows.length; i++) {
+      if (!rows[i].status || !rows[i].status.heat) continue;
+      var a = Date.parse(rows[i].ts), b = Math.min(i + 1 < rows.length ? Date.parse(rows[i + 1].ts) : to, a + HEAT_OLD);
+      m += Math.max(0, Math.min(b, to) - Math.max(a, from));
+    }
+    return Math.round(m / 60000);
+  }
+  function loadHeat() {
+    if (!st.heat) { st.heatMin = null; return; }
+    var d0 = new Date(); d0.setHours(0, 0, 0, 0);
+    sb.from('device_status').select('ts,status').eq('pink', 'H1').gte('ts', new Date(+d0 - HEAT_OLD).toISOString()).order('ts', { ascending: true }).limit(1000).then(function (r) {
+      if (r.error || !st.user) return;
+      var rows = r.data || [];
+      st.heatMin = heatMinutes(rows, +d0, Date.now()); st.heatPart = !rows.length || Date.parse(rows[0].ts) > +d0 + HEAT_OLD;
+      render();
+    });
+  }
+  function heatInfo() {                                // null: még nincs bekötve
+    var h = st.heat, s = h && h.status; if (!s || typeof s.room_c !== 'number') return null;
+    var old = Date.now() - Date.parse(h.ts) > HEAT_OLD;
+    return { s: s, old: old, txt: old ? 'nincs friss adat' : !s.power ? 'a termosztát ki van kapcsolva' : s.heat ? 'most fűt' : 'most nem fűt', cls: old ? 'old' : s.power && s.heat ? 'on' : '' };
+  }
+  function heatCard() {
+    var i = heatInfo(); if (!i) return '';
+    var m = st.heatMin, dur = m == null ? '--' : m < 60 ? m + ' p' : Math.floor(m / 60) + ' ó ' + (m % 60) + ' p';
+    return '<div class="ovs hcard ' + i.cls + '"><div class="ovh"><b>Gázfűtés</b><small>' + i.txt + '</small></div><div class="hk">' +
+      '<div><small>Étkező</small><span>' + fmt(i.s.room_c) + '°</span></div><div><small>Beállítva</small><span>' + fmt(i.s.set_c) + '°</span></div>' +
+      '<div><small>Ma fűtött</small><span>' + dur + '</span></div></div><div class="ovnote">' +
+      (i.old ? 'Az utolsó adat ' + ago(Date.parse(st.heat.ts)) + ' jött. Nézd meg, megy-e a Kali gép, és él-e a wifi.' :
+        (i.s.auto ? 'Heti program szerint megy.' : 'Kézi beállítás, heti program nélkül.') + (st.heatPart && m != null ? ' A mai idő csak a bekötés óta számol.' : '')) + '</div></div>';
   }
   var batHist = null, batHistAt = 0;
   function batCalc() {
@@ -3181,7 +3217,7 @@
       });
       load();
     } else {
-      batHist = null; batHistAt = 0; st.batTable = []; st.live = false; st.devs = DEFAULT_DEVS; st.role = null; st.street = null;
+      batHist = null; batHistAt = 0; st.batTable = []; st.live = false; st.heat = null; st.heatMin = null; st.devs = DEFAULT_DEVS; st.role = null; st.street = null;
       st.layouts = []; st.current = null; st.savedKey = '{}';
       demo(); render(); drawWorld(); streetBox();
     }
@@ -3334,8 +3370,8 @@
         h += '<button type="button" class="hrow" data-hpink="' + (d0 ? d0.pink : '') + '"><span>' + esc(ROOM_NAMES[rid] || rid) + '<small>' + why + (hum != null ? ' · pára ' + hum + ' %' : '') + (rt.n > 1 ? ' · ' + rt.n + ' hőmérő' : '') + '</small><small>elem: ' + esc(BAT.full(b)) + (bl ? ' ⚠' : '') + '</small></span><span class="t ' + rt.c + '">' + (rt.t == null ? '--' : fmt(rt.t) + '°') + '</span></button>';
       });
     });
-    h += '<div class="ctln">A gázkazánt a Computherm termosztát kapcsolja (az étkezőben mér); ezt még nem látjuk, a hőmérők mutatják a hatását.</div>';
-    $('tbody').innerHTML = h;
+    if (!heatInfo()) h += '<div class="ctln">A gázkazánt a Computherm termosztát kapcsolja (az étkezőben mér); ezt még nem látjuk, a hőmérők mutatják a hatását.</div>';
+    $('tbody').innerHTML = heatCard() + h;
   }
   function robSheet() {
     $('rbody').innerHTML = ['R1', 'R2'].map(function (p) {
