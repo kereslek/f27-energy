@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { autoCount, gasPower, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { airedMin, autoCount, gasPower, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -381,6 +381,18 @@ Deno.test("szobaablak a naplóból, a konyha nem számít", () => {
   assertEquals(winState([r("7", -1, true)], T0), { since: null, closed: null });
   assertEquals(winState([r("9", -2, true), r("9", -1.5, true), r("10", -1, true), r("10", -0.5, false)], T0), { since: T0 - 2 * H, closed: T0 - 0.5 * H });
   assertEquals(winState([r("8", -2, true), r("8", -1, false)], T0), { since: null, closed: T0 - H });
+});
+Deno.test("rövid ablaknyitás nem szellőztetés (airedMin)", () => {
+  const r = (pink: string, min: number, open: boolean) => ({ pink, t: T0 + min * 60000, open });
+  const m = (rows: any[], at = 0, now = 0) => Math.round(airedMin(rows, T0 + at * 60000, T0 + now * 60000) * 100) / 100;
+  assertEquals(m([r("9", -30, true), r("9", -29.38, false)]), 0.62);                                   // 2026.12.27: 37 mp
+  assertEquals(m([r("9", -40, true), r("9", -38, false), r("10", -20, true), r("10", -16, false)]), 6);  // összeadódik
+  assertEquals(m([r("9", -90, true), r("9", -59, false)]), 31);                                        // hosszú, 1 órán belül csukták
+  assertEquals(m([r("9", -90, true), r("9", -61, false)]), 0);
+  assertEquals(m([r("9", -1, true)]), 1);                                                              // még tart
+  assertEquals(m([r("9", -1, true), r("9", 20, false)], 0, 30), 21);                                   // utólag szellőztetés lett
+  assertEquals(m([r("9", 5, true), r("9", 20, false)], 0, 30), 0);                                     // a kapcsolás után nyitották
+  assertEquals(m([r("7", -30, true), r("7", -5, false)]), 0);                                          // konyha
 });
 Deno.test("nyitott ablak: 15 perc után KI, a vendég bekapcsolása mellett is", () => {
   const ov = { kind: "on", at: T0 - 0.5 * H, guest_key: GK };

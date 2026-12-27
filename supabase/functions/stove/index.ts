@@ -68,6 +68,7 @@ export const WIN_MAX_OFFS = 2;                       // egy szellőztetés alatt
 const WIN_LONG_H = 2;                                // ennyi nyitott ablak után push (beragadt érzékelő is lehet)
 // A vendég gesztusai: foglalásonként 0-ról indul az eltolás, jelenként fél fok, legfeljebb ±1 °C
 export const PREF_STEP = 0.5, PREF_MAX = 1.0, PREF_GAP_H = 3, PREF_WARM_C = 22.0, PREF_BOOST_H = 12, MINE_H = 2;
+export const AIRED_MIN = 5;   // ennyi percnél rövidebb ablaknyitás nem szellőztetés (a tulaj, 2026.12.27)
 
 // ---- budapesti idő --------------------------------------------------------------------------------------
 const FMT = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit",
@@ -100,7 +101,7 @@ export function band(ms: number, pref = 0): [number, number] {
   const h = bp(ms).h, lo = clamp((h >= 22 || h < 6 ? 20.0 : 21.0) + pref, 20.0, 22.0);
   return [lo, lo + 0.5];
 }
-/** Egy kézi kapcsolás: win = szobaablak nyitva vagy 1 órán belül volt; timer = a tulaj időzítője vette le előtte a 3-ast. */
+/** Egy kézi kapcsolás: win = szellőztetés közben vagy utána 1 órán belül (airedMin >= AIRED_MIN); timer = a tulaj időzítője vette le előtte a 3-ast. */
 export type Gest = { at: number; kind: string; stage: number; from: number; t2: number | null; win?: boolean; timer?: boolean };
 /** A gesztusokból a célsáv eltolása. Nem számít: a tulaj saját kapcsolása (mine: az „Én kapcsoltam” gomb időpontjai),
  *  a szellőztetés közbeni kapcsolás, az időzítő utáni visszakapcsolás, a már meleg (22 °C) szoba feltekerése,
@@ -149,6 +150,21 @@ export function winState(rows: { pink: string; t: number; open: boolean | null }
     if (o != null) since = Math.min(since ?? Infinity, o);
   }
   return { since, closed };
+}
+/** Hány percig szellőztettek egy kézi kapcsolás körül: a kapcsolás pillanatában vagy az előtte lévő 1 órában nyitva
+ *  lévő szobaablakok nyitásainak teljes hossza összeadva (egy még tartó nyitás now-ig számít). */
+export function airedMin(rows: { pink: string; t: number; open: boolean | null }[], at: number, now: number): number {
+  let ms = 0;
+  const add = (o: number, c: number) => { if (o <= at && c >= at - H) ms += c - o; };
+  for (const p of ROOM_WINDOWS) {
+    let o: number | null = null;
+    for (const r of rows.filter((x) => x.pink === p && x.open != null && x.t <= now + 60000).sort((x, y) => x.t - y.t)) {
+      if (r.open) o = o ?? r.t;
+      else if (o != null) { add(o, r.t); o = null; }
+    }
+    if (o != null) add(o, now);
+  }
+  return ms / 60000;
 }
 export function leadH(tOut: number | null | undefined): number {
   const t = tOut == null ? 3.0 : tOut;
@@ -787,11 +803,11 @@ export async function run(mode: string) {
     for (const p of WINDOWS) win[p] = openOf(snap[p]?.status || {});
     // szobaablakok a naplóból (percre pontos nyitás, csukás); az offline érzékelő nem számít nyitottnak
     const wrows: any[] = await rest("GET", `device_status?select=pink,ts,status&pink=in.(${ROOM_WINDOWS})&ts=gte.${new Date(now - 26 * H).toISOString()}&order=ts.asc&limit=1000`);
-    const ws = winState([...wrows, ...ROOM_WINDOWS.map((p) => snap[p]).filter(Boolean)]
-      .filter((r) => snap[r.pink]?.online !== false).map((r) => ({ pink: r.pink, t: parseTs(r.ts) ?? 0, open: openOf(r.status || {}) })), now);
+    const wr = [...wrows, ...ROOM_WINDOWS.map((p) => snap[p]).filter(Boolean)]
+      .filter((r) => snap[r.pink]?.online !== false).map((r) => ({ pink: r.pink, t: parseTs(r.ts) ?? 0, open: openOf(r.status || {}) }));
+    const ws = winState(wr, now);
     if (ws.since == null) state.win = null;
     else state.win ||= { since: iso(ws.since), offs: 0 };
-    const nearWin = ws.since != null || (ws.closed != null && now - ws.closed < H);
     // kézi beavatkozás
     const mine = state.set;
     let ov = state.override;
@@ -814,12 +830,14 @@ export async function run(mode: string) {
       const g = (state.guests[stay.guest_key || "?"] ||= { on_at: [], off_at: [] });
       g[kind === "on" ? "on_at" : "off_at"].push({ t: ov.at, t2, stage });
       entry.override_detected = ov;
-      if (stay.guest_key) state.pref.g.push({ at: now, kind, stage, from: mine.stage || 0, t2, win: nearWin,
+      if (stay.guest_key) state.pref.g.push({ at: now, kind, stage, from: mine.stage || 0, t2, win: false,
         timer: kind === "on" && !!state.timer_at && now - Date.parse(state.timer_at) < H });
     }
     if (ov && ov.guest_key !== stay.guest_key) { delete state.override; ov = null; }
     // „Én kapcsoltam” (a tulaj gombja a dashboardon): a 2 órán belüli kézi kapcsolás nem a vendég kérése
     const mineAt = ((await getState("stove_mine").catch(() => null))?.at || []).map((x: string) => Date.parse(x)).filter(Number.isFinite);
+    // szellőztetés közbeni kapcsolás-e: minden körben újraszámolva, mert a nyitás hossza csak a becsukáskor derül ki
+    if (wrows.length) for (const g of state.pref.g) if (now - g.at < 24 * H) g.win = airedMin(wr, g.at, now) >= AIRED_MIN;
     const pr = prefOf(state.pref.g, mineAt), prevOff = state.pref.off ?? 0;
     state.pref.off = pr.off; state.pref.why = pr.why;
     entry.pref = { off: pr.off, why: pr.why };
