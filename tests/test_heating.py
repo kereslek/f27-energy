@@ -103,7 +103,7 @@ class HeatingTest(unittest.TestCase):
         cmds.append({"id": 5, "temp": 21.7})
         b.step()
         self.assertEqual((d.calls, f.goal, log[-1][1]["p_ack"]["ok"], log[-1][1]["p"]["goal"]), ([22.0], 21.7, True, 21.7))
-        up[0], d.room, now[0] = False, 21.8, now[0] + 700     # nincs internet, közben elérte a célt: akkor is leveszi
+        up[0], d.room, now[0] = False, 21.8, now[0] + 950     # nincs internet, közben elérte a célt: akkor is leveszi
         self.assertRaises(OSError, b.step)
         self.assertEqual(d.calls, [22.0, 21.5])
         up[0], now[0] = True, now[0] + 40
@@ -142,15 +142,15 @@ class HeatingTest(unittest.TestCase):
         f.start(21.5, P(21.4, 21.0, False), 0)
         self.assertEqual(f.sp, 22.0)
         m.rad = .1
-        self.assertIsNone(f.decide(P(21.5, 22.0, True), 700))
+        self.assertIsNone(f.decide(P(21.5, 22.0, True), 950))
         m.rad = .5
-        self.assertIsNone(f.decide(P(21.5, 22.0, True), 100))           # 6 percen belül nem kapcsol le
-        self.assertEqual(f.decide(P(21.5, 22.0, True), 700), 21.0)      # +0,1 előtt lekapcsol
+        self.assertIsNone(f.decide(P(21.5, 22.0, True), 850))           # 15 percen belül nem kapcsol le
+        self.assertEqual(f.decide(P(21.5, 22.0, True), 950), 21.0)      # +0,1 előtt lekapcsol
         # szünetben: 21,5-ről hűl, már 21,4 előtt indul
         m.est, m.rad, m.u = 21.47, 0.0, [0.0] * m.dead
-        self.assertIsNone(f.decide(P(21.5, 21.0, False), 1000))         # a 10 perces szünet még tart
-        m.est = 21.42
-        self.assertEqual(f.decide(P(21.5, 21.0, False), 1400), 22.0)
+        self.assertIsNone(f.decide(P(21.5, 21.0, False), 1250))         # a 10 perces szünet még tart
+        m.est = 21.405
+        self.assertEqual(f.decide(P(21.5, 21.0, False), 1650), 22.0)
         # tanulás egy ismert házon, zajos tizedes mérésből
         import random
         r, m, now, room, a, heat, end = random.Random(3), T.Model(), 1e6, 21.55, 0.0, False, 0

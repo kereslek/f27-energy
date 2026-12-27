@@ -25,8 +25,8 @@ IDLE_S, FAST_S = 4.0, 0.7      # kérdezés: alapból, és amíg a hőfok-ablak 
 READ_S, WATCH_S = 60.0, 90.0   # mérés percenként; állítás után ennyi ideig 3 mp-enként, hogy a fűtés indulása is látszódjon
 
 FINE_READ_S = 30.0             # tizedes szabályzásnál ilyen sűrűn mér
-MIN_S = 600.0                  # kazánkímélés: a szünet legalább 10 perc, a fűtés is, ha nincs előrejelzés
-ON_S = 360.0                   # előrejelzéssel a fűtés legalább 6 perc: 10 perc már kb. 0,35 fokot emel, az több a sávnál
+MIN_S = 600.0                  # kazánkímélés: a szünet legalább 10 perc
+ON_S = 900.0                   # a fűtés legalább 15 perc (a tulaj, 2026.12.27): rövidebb alatt a meleg víz nem ér körbe a radiátorokon
 ESC_S = 120.0                  # ha ennyi idő után sem azt teszi, amit kell, fél fokkal tovább lép (legfeljebb a cél +-1 foka)
 
 
@@ -292,7 +292,7 @@ class Fine:
             return None
         d, old = round(p["room_c"] - self.goal, 1), self.sp
         smart = bool(self.model and self.model.est is not None)
-        rest = now - self.since >= (ON_S if smart and self.want else MIN_S)
+        rest = now - self.since >= (ON_S if self.want else MIN_S)
         off, on = d >= .1, d <= -.1                          # a mért határok; előrejelzéssel hamarabb lép
         if smart:
             m, g = self.model, self.goal
