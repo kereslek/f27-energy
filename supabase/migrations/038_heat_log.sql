@@ -37,7 +37,8 @@ end $$;
 create or replace function public.room_log_add() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  begin perform public.room_log_row(new.pink, new.ts, new.status);
+  -- offline (lemerült) hőmérő utolsó értékét a Tuya napokig ismétli: az nem mérés
+  begin if new.online is distinct from false then perform public.room_log_row(new.pink, new.ts, new.status); end if;
   exception when others then null; end;        -- a napló hibája a gyűjtést nem állíthatja meg
   return null;
 end $$;
@@ -46,7 +47,8 @@ drop trigger if exists room_log_add on public.device_status;
 create trigger room_log_add after insert on public.device_status for each row execute function public.room_log_add();
 
 -- az eddigi előzmény átvétele
-select count(public.room_log_row(pink, ts, status)) from public.device_status where status ?| array['va_temperature', 'temp_current'];
+select count(public.room_log_row(pink, ts, status)) from public.device_status where online is distinct from false and status ?| array['va_temperature', 'temp_current'];
+delete from public.room_log r using public.device_status s where s.pink = r.pink and s.ts = r.ts and s.online is false;
 insert into public.heat_log (ts, room, set_c, heat, power, goal, fine, m)
   select ts, (status->>'room_c')::numeric, (status->>'set_c')::numeric, (status->>'heat')::boolean, (status->>'power')::boolean,
     coalesce((status->>'goal')::numeric, (status->>'set_c')::numeric), status ? 'goal', status->'m'
