@@ -9,7 +9,7 @@ import importlib.util  # noqa: E402
 spec = importlib.util.spec_from_file_location("termosztat", ROOT / "kali/termosztat.py")
 T = importlib.util.module_from_spec(spec); spec.loader.exec_module(T)
 OLD = (ROOT / "supabase/migrations/031_heating.sql").read_text(encoding="utf-8")
-SQL = (ROOT / "supabase/migrations/032_heat_ctl.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/033_heat_fast.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/034_heat_fine.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/036_heat_precise.sql").read_text(encoding="utf-8")
+SQL = (ROOT / "supabase/migrations/032_heat_ctl.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/033_heat_fast.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/034_heat_fine.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/036_heat_precise.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/037_heat_learn.sql").read_text(encoding="utf-8")
 PY = (ROOT / "kali/termosztat.py").read_text(encoding="utf-8")
 
 
@@ -132,6 +132,59 @@ class HeatingTest(unittest.TestCase):
         now[0] += 100
         self.assertRaises(TimeoutError, b.step)
         self.assertFalse(b.ack["ok"])
+
+    def test_predictive(self):
+        """Előre lép mindkét irányban, a tanulás a valódi értékhez közelít, a pihenő újraindítás után is számít."""
+        P = lambda room, sp, heat: {"room_c": room, "set_c": sp, "heat": heat, "power": True, "auto": False}
+        # fűtés közben: a szoba még a célon áll, de a radiátorban lévő hő már elég
+        m = T.Model(); f = T.Fine(None, m)
+        m.est, m.rad = 21.45, 0.0
+        f.start(21.5, P(21.4, 21.0, False), 0)
+        self.assertEqual(f.sp, 22.0)
+        m.rad = .1
+        self.assertIsNone(f.decide(P(21.5, 22.0, True), 700))
+        m.rad = .5
+        self.assertIsNone(f.decide(P(21.5, 22.0, True), 100))           # 6 percen belül nem kapcsol le
+        self.assertEqual(f.decide(P(21.5, 22.0, True), 700), 21.0)      # +0,1 előtt lekapcsol
+        # szünetben: 21,5-ről hűl, már 21,4 előtt indul
+        m.est, m.rad, m.u = 21.47, 0.0, [0.0] * m.dead
+        self.assertIsNone(f.decide(P(21.5, 21.0, False), 1000))         # a 10 perces szünet még tart
+        m.est = 21.42
+        self.assertEqual(f.decide(P(21.5, 21.0, False), 1400), 22.0)
+        # tanulás egy ismert házon, zajos tizedes mérésből
+        import random
+        r, m, now, room, a, heat, end = random.Random(3), T.Model(), 1e6, 21.55, 0.0, False, 0
+        m.learn, learn = (lambda: None), m.learn
+        for _ in range(2 * 1440):
+            m.add(round(room + r.gauss(0, .012), 1), heat, now)
+            if heat and now >= end:
+                heat = False
+            elif not heat and room < 21.45:
+                heat, end = True, now + 900
+            a += (heat - a) * 60 / 1500
+            room += (1.2 * a - .12) * 60 / 3600
+            now += 60
+        for _ in range(5):
+            learn()
+        self.assertLess(abs(m.g / m.c - 10), 1.5)
+        self.assertLess(abs(m.g - 1.2), .45)
+        m.add(21.5, False, 5e5)                                          # visszaállított óra: tiszta lap, nem áll le
+        self.assertEqual(len(m.h), 1)
+        # újraindítás: a régi, "at" nélküli fájl is jó; az újból a pihenő is visszajön
+        import tempfile, json, time
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / "cel.json"
+            old = {"goal": 21.5, "sp": 21.0, "want": False, "up": 0, "dn": 0, "until": 9e9, "was": 21.0}
+            c.write_text(json.dumps(old))
+            self.assertEqual(T.Fine(c).decide(P(21.4, 21.0, False), time.monotonic()), 22.0)
+            c.write_text(json.dumps({**old, "at": time.time() - 60}))
+            f = T.Fine(c)
+            self.assertIsNone(f.decide(P(21.4, 21.0, False), time.monotonic()))
+            self.assertEqual((f.goal, f.until), (21.5, 9e9))
+            l = Path(d) / "tanul.json"
+            l.write_text("{fél")
+            self.assertEqual(T.Model(l).h, [])
 
     def test_precise_half_goal_for_24h(self):
         from unittest import mock

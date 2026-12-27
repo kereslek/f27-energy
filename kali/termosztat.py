@@ -18,12 +18,15 @@ from urllib.parse import urlsplit
 
 CFG = Path(__file__).resolve().parent / "config.json"
 GOAL = CFG.with_name("cel.json")   # a tizedes cél újraindítás után is megmarad
+LEARN = CFG.with_name("tanul.json")   # a mérések 3 napra és a megtanult értékek
+PRIOR, PW = (2.1, 0.2, 2100), 0.03      # kiindulás a 2026.12.27-i mérésből: teljes hőnél °C/óra, hűlés °C/óra, a radiátor késése mp
 T_MIN, T_MAX = 16.0, 24.0
 IDLE_S, FAST_S = 4.0, 0.7      # kérdezés: alapból, és amíg a hőfok-ablak nyitva van
 READ_S, WATCH_S = 60.0, 90.0   # mérés percenként; állítás után ennyi ideig 3 mp-enként, hogy a fűtés indulása is látszódjon
 
 FINE_READ_S = 30.0             # tizedes szabályzásnál ilyen sűrűn mér
-MIN_S = 600.0                  # kazánkímélés: fűtés és szünet is legalább 10 perc
+MIN_S = 600.0                  # kazánkímélés: a szünet legalább 10 perc, a fűtés is, ha nincs előrejelzés
+ON_S = 360.0                   # előrejelzéssel a fűtés legalább 6 perc: 10 perc már kb. 0,35 fokot emel, az több a sávnál
 ESC_S = 120.0                  # ha ennyi idő után sem azt teszi, amit kell, fél fokkal tovább lép (legfeljebb a cél +-1 foka)
 
 
@@ -103,26 +106,161 @@ def is_half(t: float) -> bool:
     return abs(t * 2 - round(t * 2)) < 1e-6
 
 
-class Fine:
-    """Tizedes szabályzás: fűt, amíg a szoba a cél + 0,1-et el nem éri, szünet, amíg a cél - 0,1-re nem hűl."""
+def write_json(path, d):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d))
+    tmp.replace(path)                                        # áramszünetnél sem marad félbevágott fájl
+
+
+class Model:
+    """Tanuló előrejelzés. A radiátor késve melegszik és hűl (tau), a szoba °C/óra változása = g * radiátor - c.
+    A tizedre kerekített mérésből becsli a valódi hőfokot, és a saját előzményéből óránként újratanulja g-t, c-t és tau-t."""
+    STEP, KEEP = 120.0, 3 * 86400                            # mp; ennyi mérést tart meg
+    G0, C0, TAU0 = PRIOR
+    TAUS, DEADS = (900, 1500, 2100, 3000, 4200), (1, 2, 4)   # a radiátor késése mp; holtidő 2 perces lépésben
+
     def __init__(self, path=None):
+        self.path, self.h, self.g, self.c, self.tau, self.dead, self.n, self.fit_at, self.saved = path, [], self.G0, self.C0, self.TAU0, 2, 0, 0.0, 0.0
+        self.est, self.b, self.rad, self.u = None, 0.0, 0.0, [0.0] * self.dead
+        try:
+            d = json.loads(path.read_text()) if path else {}
+            self.h = [(float(a), float(b), int(c)) for a, b, c in d["h"]]
+            g, c, tau, dead = float(d["g"]), float(d["c"]), float(d["tau"]), int(d["dead"])
+            if .3 <= g <= 4 and .02 <= c <= .6 and tau in self.TAUS and dead in self.DEADS:
+                self.g, self.c, self.tau, self.dead, self.n = g, c, tau, dead, int(d["n"])
+        except (OSError, ValueError, KeyError, TypeError):
+            self.h = []
+
+    def save(self):
+        if self.path:
+            write_json(self.path, {"g": self.g, "c": self.c, "tau": self.tau, "dead": self.dead, "n": self.n, "h": self.h})
+
+    def grid(self, since: float) -> list:
+        """Egyenletes, 2 perces sor az előzményből; 10 percnél hosszabb kimaradásnál None."""
+        out, h = [], [x for x in self.h if x[0] >= since]
+        if not h:
+            return out
+        i, t = 0, h[0][0]
+        while t <= h[-1][0]:
+            while i + 1 < len(h) and h[i + 1][0] <= t:
+                i += 1
+            out.append((h[i][1], h[i][2]) if t - h[i][0] <= 600 else None)
+            t += self.STEP
+        return out
+
+    def add(self, room: float, heat: bool, t: float):
+        if self.h and t < self.h[-1][0]:                     # az órát visszaállították: a régi idő nem összevethető
+            self.h, self.fit_at, self.saved = [], 0.0, 0.0
+        if not self.h or t - self.h[-1][0] >= self.STEP - 1 or self.h[-1][2] != int(heat):
+            self.h.append((round(t), room, int(heat)))
+            self.h = [x for x in self.h if t - x[0] <= self.KEEP]
+        if t - self.fit_at >= 3600:
+            self.fit_at = t
+            self.learn()
+        self.replay(t)
+        if t - self.saved >= 600:
+            self.saved = t
+            self.save()
+
+    def replay(self, t: float):
+        """A becsült valódi hőfok, a radiátor hője és a pillanatnyi eltérés (nap, főzés, szél) az elmúlt 6 órából."""
+        a, dt = self.STEP / self.tau, self.STEP / 3600
+        self.est, self.b, self.rad, self.u = None, 0.0, 0.0, [0.0] * self.dead
+        for x in self.grid(t - 6 * 3600):
+            u = self.u.pop(0)
+            self.u.append(float(x[1]) if x else 0.0)
+            self.rad += a * (u - self.rad)
+            if self.est is not None:
+                self.est += (self.g * self.rad - self.c + self.b) * dt
+            if not x:
+                continue
+            if self.est is None or abs(self.est - x[0]) > .5:
+                self.est = x[0]
+            fix = max(x[0] - .06 - self.est, min(0.0, x[0] + .06 - self.est))
+            self.est += fix
+            self.b = max(-.4, min(.4, self.b * .997 + fix))
+
+    def path_of(self, on_s: float, horizon: float = 7200) -> list:
+        """A szoba várható hőfoka 2 percenként, ha mostantól on_s mp-ig fűtünk, utána nem."""
+        a, dt, r, u, e, out = self.STEP / self.tau, self.STEP / 3600, self.rad, list(self.u), self.est, [self.est]
+        for i in range(int(horizon / self.STEP)):
+            u.append(1.0 if i * self.STEP < on_s else 0.0)
+            r += a * (u.pop(0) - r)
+            e += (self.g * r - self.c + self.b) * dt
+            out.append(e)
+        return out
+
+    def learn(self):
+        """g, c, tau és a holtidő az elmúlt 3 napból: 3 órás szakaszok, mindnek saját kezdő hőfokkal és hűlési ütemmel, így a nap és
+        a főzés nem látszik fűtésnek. A kiinduló értékhez húzva,
+        hogy kevés adatból ne ugorjon; a jobb késést csak akkor veszi át, ha érdemben jobban illik a mérésre."""
+        x = self.grid(self.h[-1][0] - self.KEEP) if self.h else []
+        L = 90
+        if len(x) < L or sum(1 for q in x if q and q[1]) < 5:    # legalább 3 óra, benne legalább 10 perc fűtés
+            return
+        seg = [i for i in range(0, len(x) - L + 1, 30) if None not in x[i:i + L] and any(q[1] for q in x[max(0, i - 30):i + L])]
+        if not seg:
+            return
+        m1, m2 = (L - 1) / 2, L * (L * L - 1) / 12
+        best = None
+        for tau in self.TAUS:
+            for dead in self.DEADS:
+                al, r, s, us, R = self.STEP / tau, 0.0, 0.0, [0.0] * dead, []
+                for q in x:
+                    r += al * (us.pop(0) - r)
+                    us.append(float(q[1]) if q else 0.0)
+                    s += r * self.STEP / 3600
+                    R.append(s)
+                gg, gy, yy = PW, PW * self.G0, PW * self.G0 ** 2
+                for i in seg:                                    # szakaszonként levonjuk a saját kezdő hőfokot és a saját ütemet
+                    A, Y = R[i:i + L], [q[0] for q in x[i:i + L]]
+                    ma, my = sum(A) / L, sum(Y) / L
+                    ka = sum((k - m1) * v for k, v in enumerate(A)) / m2
+                    ky = sum((k - m1) * v for k, v in enumerate(Y)) / m2
+                    for k in range(0, L, 2):
+                        u, w = A[k] - ma - ka * (k - m1), Y[k] - my - ky * (k - m1)
+                        gg += u * u; gy += u * w; yy += w * w
+                g = gy / gg
+                err = (yy - g * gy) * (1 + .03 * abs(math.log(tau / self.TAU0)) + .02 * abs(dead - 2))
+                if best is None or err < best[0]:
+                    n = [i for i in range(1, len(x)) if x[i] and x[i - 1]]   # a hűlés: a teljes hőmérleg maradéka
+                    c = (g * (R[-1] - R[0]) - (x[-1][0] - x[0][0])) / (len(x) * self.STEP / 3600) if len(n) > .95 * len(x) else self.c
+                    best = (err, g, c, tau, dead)
+        if best:                                             # félig a régi, félig az új: egy furcsa nap ne rántsa el
+            _, g, c, self.tau, self.dead = best
+            self.g, self.c = max(.3, min(4.0, (self.g + g) / 2)), max(.02, min(.6, (self.c + c) / 2))
+            self.n += 1
+
+    def info(self) -> dict:
+        off = self.path_of(0)
+        return {"g": round(self.g, 3), "c": round(self.c, 3), "tau": self.tau, "dead": self.dead, "n": self.n, "b": round(self.b, 3), "est": round(self.est, 3),
+                "rad": round(self.rad, 3), "h1": round(off[30], 2), "sor": len(self.h)}
+
+
+class Fine:
+    """Tizedes szabályzás, előre: annyit fűt, hogy a leállás után még érkező hővel együtt érjen a cél fölé 0,1-del, és akkor indul,
+    hogy a radiátor késése alatt se hűljön a cél alá 0,1-nél többet. Előrejelzés nélkül a mért hőfok +-0,1-es határa dönt."""
+    def __init__(self, path=None, model=None):
+        self.model = model
         self.path, self.goal, self.sp, self.want, self.since, self.esc_at = path, None, None, None, 0.0, 0.0
         self.up = self.dn = 0
+        self.at = 0.0                                        # az utolsó váltás ideje (epoch): a pihenő újraindítás után is számít
         self.until = None                                    # eddig tart (epoch mp); None: amíg mást nem kérnek
         self.ok = set()
         try:
             d = json.loads(path.read_text()) if path else {}
             if T_MIN < float(d["goal"]) < T_MAX:
                 self.goal, self.sp, self.want, self.up, self.dn = float(d["goal"]), float(d["sp"]), bool(d["want"]), int(d["up"]), int(d["dn"])
-                self.until = d.get("until")
+                self.until, self.at = d.get("until"), float(d.get("at", 0))
+                self.since = self.esc_at = time.monotonic() - max(0.0, time.time() - self.at)
                 self.ok = {self.sp, float(d.get("was", self.sp))}
         except (OSError, ValueError, KeyError, TypeError):
             self.goal = None
 
     def save(self):
         if self.path:
-            self.path.write_text(json.dumps({"goal": self.goal, "sp": self.sp, "want": self.want, "up": self.up, "dn": self.dn, "until": self.until,
-                                             "was": next(iter(self.ok - {self.sp}), self.sp)}))
+            write_json(self.path, {"goal": self.goal, "sp": self.sp, "want": self.want, "up": self.up, "dn": self.dn, "until": self.until,
+                                   "was": next(iter(self.ok - {self.sp}), self.sp), "at": self.at})
 
     def drop(self):
         self.goal, self.until, self.up, self.dn = None, None, 0, 0
@@ -137,6 +275,7 @@ class Fine:
     def start(self, goal: float, p: dict, now: float, until: float | None = None) -> float:
         self.until = until
         self.goal, self.want, self.since, self.esc_at, self.up, self.dn = goal, p["room_c"] < goal - 1e-6, now, now, 0, 0
+        self.at = time.time()
         self.sp = self.level()
         self.ok = {p["set_c"], self.sp}
         self.save()
@@ -152,10 +291,19 @@ class Fine:
         if not 5 <= p["room_c"] <= 35:                       # hibás mérésre nem szabályozunk
             return None
         d, old = round(p["room_c"] - self.goal, 1), self.sp
-        rest = now - self.since >= MIN_S
-        if self.want and (d >= .1 and rest or d >= .5) or not self.want and d <= -.1 and rest:
-            self.want, self.since, self.esc_at = not self.want, now, now
-        elif now - self.esc_at >= ESC_S and p["heat"] != self.want and (d < 0 if self.want else d > 0):
+        smart = bool(self.model and self.model.est is not None)
+        rest = now - self.since >= (ON_S if smart and self.want else MIN_S)
+        off, on = d >= .1, d <= -.1                          # a mért határok; előrejelzéssel hamarabb lép
+        if smart:
+            m, g = self.model, self.goal
+            free = m.path_of(0)
+            if self.want:
+                off = off or max(free) >= g + .07            # ami még a radiátorban van, elég a felső határig
+            else:
+                on = d <= -.2 or max(free[:20]) < g - .03 and min(m.path_of(ON_S)) <= g - .1   # most kell indulni, különben alámegy
+        if self.want and (off and rest or d >= .5) or not self.want and on and rest:
+            self.want, self.since, self.esc_at, self.at = not self.want, now, now, time.time()
+        elif now - self.esc_at >= ESC_S and p["heat"] != self.want and (smart or (d < 0 if self.want else d > 0)):
             self.esc_at = now
             if self.want:
                 self.up = min(self.up + 1, 2)
@@ -236,6 +384,7 @@ class Bridge:
     def __init__(self, api, th, clock=time.monotonic, sleep=time.sleep, fine=None):
         self.api, self.th, self.clock, self.sleep, self.fine = api, th, clock, sleep, fine or Fine()
         self.next_read, self.watch_until, self.quick, self.last = 0.0, 0.0, False, None
+        self.m = None
         self.p, self.ack = None, None                        # elküldésre váró mérés és visszajelzés; hiba után újra megy
 
     def local(self):
@@ -246,6 +395,14 @@ class Bridge:
         self.next_read = self.clock() + (3 if watch else FINE_READ_S if self.fine.goal is not None else READ_S)
         had = self.fine.goal
         p = self.th.read()
+        m = self.fine.model
+        if m and p["power"] and 5 <= p["room_c"] <= 35:
+            try:
+                m.add(p["room_c"], p["heat"], time.time())
+                self.m = m.info()
+            except Exception as e:  # noqa: BLE001 (az előrejelzés hibája nem állíthatja meg a szabályzást)
+                m.est, self.m = None, None
+                print("előrejelzés nélkül:", type(e).__name__, e, flush=True)
         sp = self.fine.decide(p, self.clock())
         if had is not None and self.fine.goal is None:
             print("a tizedes szabályzás leállt: a termosztátot máshonnan állították", flush=True)
@@ -265,6 +422,8 @@ class Bridge:
         if not self.p:
             return None
         p = self.p if self.fine.goal is None else {**self.p, "goal": self.fine.goal, "until": self.fine.until and int(self.fine.until)}
+        if self.m:
+            p = {**p, "m": self.m}
         r = self.api.call("heat_push", {"p": p, "p_ack": self.ack})
         if (p["set_c"], p["heat"], p["power"]) != self.last or self.ack:
             print("szoba", p["room_c"], "| beállítva", p["set_c"], *(["| cél", p["goal"]] if "goal" in p else []), "| fűt", p["heat"], "|",
@@ -298,7 +457,7 @@ class Bridge:
 
 def main() -> int:
     api = Api(json.loads(CFG.read_text()))
-    b, bad = Bridge(api, Thermostat(), fine=Fine(GOAL)), 0
+    b, bad = Bridge(api, Thermostat(), fine=Fine(GOAL, Model(LEARN))), 0
     while True:
         try:
             wait, bad = b.step(), 0
