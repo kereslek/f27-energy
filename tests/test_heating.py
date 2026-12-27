@@ -9,7 +9,7 @@ import importlib.util  # noqa: E402
 spec = importlib.util.spec_from_file_location("termosztat", ROOT / "kali/termosztat.py")
 T = importlib.util.module_from_spec(spec); spec.loader.exec_module(T)
 OLD = (ROOT / "supabase/migrations/031_heating.sql").read_text(encoding="utf-8")
-SQL = (ROOT / "supabase/migrations/032_heat_ctl.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/033_heat_fast.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/034_heat_fine.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/036_heat_precise.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/037_heat_learn.sql").read_text(encoding="utf-8")
+SQL = (ROOT / "supabase/migrations/032_heat_ctl.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/033_heat_fast.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/034_heat_fine.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/036_heat_precise.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/037_heat_learn.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/038_heat_log.sql").read_text(encoding="utf-8")
 PY = (ROOT / "kali/termosztat.py").read_text(encoding="utf-8")
 
 
@@ -108,7 +108,7 @@ class HeatingTest(unittest.TestCase):
         self.assertEqual(d.calls, [22.0, 21.5])
         up[0], now[0] = True, now[0] + 40
         b.step()
-        self.assertEqual(log[-2][1]["p"]["set_c"], 21.5)      # a net visszatértével a mérés is odaér
+        self.assertEqual((log[-2][1]["p"]["set_c"], log[-2][1]["p"]["why"], f.why), (21.5, "mert_ki", None))      # a net visszatértével a mérés is odaér
 
         real, push = b.api.call, [0]                          # a visszajelzés elveszik: újra elküldi, de nem állít újra
 
@@ -145,12 +145,12 @@ class HeatingTest(unittest.TestCase):
         self.assertIsNone(f.decide(P(21.4, 21.5, True), 950))
         m.rad = .5
         self.assertIsNone(f.decide(P(21.4, 21.5, True), 850))           # 15 percen belül nem kapcsol le
-        self.assertEqual(f.decide(P(21.4, 21.5, True), 950), 21.0)      # +0,1 előtt lekapcsol
+        self.assertEqual((f.decide(P(21.4, 21.5, True), 950), f.why), (21.0, "elore_ki"))      # +0,1 előtt lekapcsol
         # szünetben: 21,5-ről hűl, már 21,4 előtt indul
         m.est, m.rad, m.u = 21.47, 0.0, [0.0] * m.dead
         self.assertIsNone(f.decide(P(21.5, 21.0, False), 1250))         # a 10 perces szünet még tart
         m.est = 21.405
-        self.assertEqual(f.decide(P(21.5, 21.0, False), 1650), 21.5)
+        self.assertEqual((f.decide(P(21.5, 21.0, False), 1650), f.why), (21.5, "elore_be"))
         # tanulás egy ismert házon, zajos tizedes mérésből
         import random
         r, m, now, room, a, heat, end = random.Random(3), T.Model(), 1e6, 21.55, 0.0, False, 0

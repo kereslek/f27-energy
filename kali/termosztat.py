@@ -21,6 +21,7 @@ GOAL = CFG.with_name("cel.json")   # a tizedes cél újraindítás után is megm
 LEARN = CFG.with_name("tanul.json")   # a mérések 3 napra és a megtanult értékek
 PRIOR, PW = (2.1, 0.2, 2100), 0.03      # kiindulás a 2026.12.27-i mérésből: teljes hőnél °C/óra, hűlés °C/óra, a radiátor késése mp
 T_MIN, T_MAX = 16.0, 24.0
+VERSION = 5                    # a naplóból látszik, melyik program futott
 IDLE_S, FAST_S = 4.0, 0.7      # kérdezés: alapból, és amíg a hőfok-ablak nyitva van
 READ_S, WATCH_S = 60.0, 90.0   # mérés percenként; állítás után ennyi ideig 3 mp-enként, hogy a fűtés indulása is látszódjon
 
@@ -99,7 +100,8 @@ class Thermostat:
 
 def payload(s: dict) -> dict:
     return {"room_c": float(s["room_temp"]), "set_c": float(s["thermostat_temp"]), "heat": bool(s["active"]),
-            "power": bool(s["power"]), "auto": bool(s["auto_mode"])}
+            "power": bool(s["power"]), "auto": bool(s["auto_mode"]),
+            **({"dif": s["dif"]} if isinstance(s.get("dif"), int) else {})}      # a termosztát saját kapcsolási küszöbe, csak naplózzuk
 
 
 def is_half(t: float) -> bool:
@@ -234,7 +236,8 @@ class Model:
     def info(self) -> dict:
         off = self.path_of(0)
         return {"g": round(self.g, 3), "c": round(self.c, 3), "tau": self.tau, "dead": self.dead, "n": self.n, "b": round(self.b, 3), "est": round(self.est, 3),
-                "rad": round(self.rad, 3), "h1": round(off[30], 2), "sor": len(self.h)}
+                "rad": round(self.rad, 3), "h1": round(off[30], 2), "sor": len(self.h),
+                "pk": round(max(off), 3), "lo": round(min(self.path_of(ON_S)), 3)}   # várható csúcs, ha most leáll; várható mélypont, ha most indul
 
 
 def half_up(t: float) -> float:
@@ -251,6 +254,7 @@ class Fine:
         self.at = 0.0                                        # az utolsó váltás ideje (epoch): a pihenő újraindítás után is számít
         self.until = None                                    # eddig tart (epoch mp); None: amíg mást nem kérnek
         self.ok = set()
+        self.why = None                                      # az utolsó váltás oka, a naplónak
         self.go, self.cut, self.hot, self.rise = 0.0, None, False, False       # tanult: ennyivel kell a szoba fölé állítani, hogy induljon; a beállítotthoz képest hol áll le magától
         try:
             d = json.loads(path.read_text()) if path else {}
@@ -291,7 +295,7 @@ class Fine:
     def start(self, goal: float, p: dict, now: float, until: float | None = None) -> float:
         self.until = until
         self.goal, self.want, self.since, self.esc_at, self.up, self.dn = goal, p["room_c"] < goal - 1e-6, now, now, 0, 0
-        self.at = time.time()
+        self.at, self.why = time.time(), "kert"
         if self.want:
             self.begin(p["room_c"])
         self.sp = self.level()
@@ -332,15 +336,19 @@ class Fine:
         if quit_:
             self.cut, self.hot = max(-.5, gap), False
         if self.want and ((off or quit_) and rest or d >= .5) or not self.want and on and rest:
+            if self.want:
+                self.why = "tul_meleg" if d >= .5 else "termosztat_ki" if quit_ else "mert_ki" if d >= .1 else "elore_ki"
+            else:
+                self.why = "mert_be" if d <= (-.2 if smart else -.1) else "elore_be"
             self.want, self.since, self.esc_at, self.at = not self.want, now, now, time.time()
             self.dn = 0
             if self.want:
                 self.begin(p["room_c"])
                 self.rise = self.level() > p["set_c"]
         elif quit_:                                          # túl korán: feljebb, hogy a meleg víz körbeérjen
-            self.up, self.esc_at = min(self.up + 1, 2), now
+            self.up, self.esc_at, self.why = min(self.up + 1, 2), now, "koran_leallt"
         elif now - self.esc_at >= ESC_S and p["heat"] != self.want and (smart or (d < .1 if self.want else d > 0)):
-            self.esc_at = now
+            self.esc_at, self.why = now, "nem_indult" if self.want else "nem_allt_le"
             if self.want:
                 if mine and not self.hot and self.rise:
                     self.go = min(1.0, max(self.go, round(.1 - gap, 1)))   # ennyi kevés volt az induláshoz
@@ -460,12 +468,16 @@ class Bridge:
         if not self.p:
             return None
         p = self.p if self.fine.goal is None else {**self.p, "goal": self.fine.goal, "until": self.fine.until and int(self.fine.until)}
-        if self.m:
-            p = {**p, "m": self.m}
+        f, why = self.fine, self.fine.why
+        p = {**p, "m": {**(self.m or {}), "go": f.go, "v": VERSION, **({} if f.cut is None else {"cut": f.cut}), **({"dif": p["dif"]} if "dif" in p else {})}}
+        if why:
+            p["why"] = why
         r = self.api.call("heat_push", {"p": p, "p_ack": self.ack})
         if (p["set_c"], p["heat"], p["power"]) != self.last or self.ack:
             print("szoba", p["room_c"], "| beállítva", p["set_c"], *(["| cél", p["goal"]] if "goal" in p else []), "| fűt", p["heat"], "|",
                   self.ack["note"] if self.ack else r.get("r"), flush=True)
+        if f.why == why:
+            f.why = None
         self.last, self.p, self.ack = (p["set_c"], p["heat"], p["power"]), None, None
         return r.get("cmd")
 

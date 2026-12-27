@@ -19,10 +19,14 @@ def main() -> int:
           for r in paged(sb, "device_status", "pink,ts,status", pink="in.(T1,T2,T3,T4,T5,T6,T7,T8)", ts=f"gte.{since}", order="ts.asc")]
     hh = paged(sb, "heat_hourly", "*", order="hour.asc,fine.asc")
     wx = paged(sb, "weather_hourly", "ts,temp,radiation,is_forecast", ts=f"gte.{since}", order="ts.asc")
+    log = paged(sb, "heat_log", "*", ts=f"gte.{since}", order="ts.asc")
+    rooms = paged(sb, "room_log", "*", ts=f"gte.{since}", order="ts.asc,pink.asc")
+    runs = sb.select("heat_runs", "*", order="t0.asc")
     state = sb.select("heat_state", "*")
     write_encrypted_json(OUT, {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "h1": h1, "thermo": th,
-                               "hourly": hh, "weather": wx, "state": state}, pw)
-    print(f"Termosztát-sorok: {len(h1)}, hőmérő-sorok: {len(th)}, órás sorok: {len(hh)}, időjárás-órák: {len(wx)}")
+                               "hourly": hh, "weather": wx, "state": state, "log": log, "rooms": rooms, "runs": runs}, pw)
+    print(f"Termosztát-sorok: {len(h1)}, hőmérő-sorok: {len(th)}, órás sorok: {len(hh)}, időjárás-órák: {len(wx)}, "
+          f"napló: {len(log)}, szoba-napló: {len(rooms)}, fűtések: {len(runs)}")
     return 0
 
 
