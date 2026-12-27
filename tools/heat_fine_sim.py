@@ -42,5 +42,5 @@ if __name__ == "__main__":
     for dif in (.1, .2, .5, 1.0):
         print(f"a termosztát saját érzékenysége ±{dif}")
         print("   fél fok  21,5:", sim(21.5, dif, fine=False))
-        for g in (21.6, 21.7, 21.8):
+        for g in (21.5, 21.7):
             print(f"   tizedes  {g}:".replace(".", ","), sim(g, dif))

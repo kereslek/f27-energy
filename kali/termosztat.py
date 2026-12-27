@@ -5,7 +5,7 @@ Percenként kiolvassa a termosztátot a helyi hálózaton (Hysen / Broadlink pro
 Közben pár másodpercenként megkérdezi, van-e megerősített hőfok-kérés (heat_poll); ha a dashboardon nyitva a hőfok-ablak,
 sűrűbben. A kérést azonnal beállítja: csak a hőfokot, 16 és 24 °C között. Mást (ki-be kapcsolás, heti program, zár) soha.
 A termosztát csak fél fokot ismer. Tizedes kérésnél (pl. 21,7) a Fine osztály a tizedre mért hőfok szerint vált a szomszédos
-fél fokok közt; ha valaki a falon, a gyári appban vagy a heti programmal átállítja, az nyer, és a tizedes szabályzás leáll.
+fél fokok közt, kérésre csak megadott ideig; fél fokos célnál is kérhető. Ha valaki a falon, a gyári appban vagy a heti programmal átállítja, az nyer, és a tizedes szabályzás leáll.
 Beállítás: config.json ugyanebben a mappában (url, key, token); a token csak ezen a gépen van meg.
 """
 import http.client
@@ -108,31 +108,34 @@ class Fine:
     def __init__(self, path=None):
         self.path, self.goal, self.sp, self.want, self.since, self.esc_at = path, None, None, None, 0.0, 0.0
         self.up = self.dn = 0
+        self.until = None                                    # eddig tart (epoch mp); None: amíg mást nem kérnek
         self.ok = set()
         try:
             d = json.loads(path.read_text()) if path else {}
             if T_MIN < float(d["goal"]) < T_MAX:
                 self.goal, self.sp, self.want, self.up, self.dn = float(d["goal"]), float(d["sp"]), bool(d["want"]), int(d["up"]), int(d["dn"])
+                self.until = d.get("until")
                 self.ok = {self.sp, float(d.get("was", self.sp))}
         except (OSError, ValueError, KeyError, TypeError):
             self.goal = None
 
     def save(self):
         if self.path:
-            self.path.write_text(json.dumps({"goal": self.goal, "sp": self.sp, "want": self.want, "up": self.up, "dn": self.dn,
+            self.path.write_text(json.dumps({"goal": self.goal, "sp": self.sp, "want": self.want, "up": self.up, "dn": self.dn, "until": self.until,
                                              "was": next(iter(self.ok - {self.sp}), self.sp)}))
 
     def drop(self):
-        self.goal, self.up, self.dn = None, 0, 0
+        self.goal, self.until, self.up, self.dn = None, None, 0, 0
         self.save()
 
     def level(self) -> float:
         g = self.goal
         if self.want:
-            return min(T_MAX, math.floor((g + 1) * 2 + 1e-6) / 2, math.ceil(g * 2 - 1e-6) / 2 + self.up * .5)
-        return max(T_MIN, math.ceil((g - 1) * 2 - 1e-6) / 2, math.floor(g * 2 + 1e-6) / 2 - self.dn * .5)
+            return min(T_MAX, math.floor((g + 1) * 2 + 1e-6) / 2, math.floor(g * 2 + 1e-6) / 2 + .5 + self.up * .5)
+        return max(T_MIN, math.ceil((g - 1) * 2 - 1e-6) / 2, math.ceil(g * 2 - 1e-6) / 2 - .5 - self.dn * .5)
 
-    def start(self, goal: float, p: dict, now: float) -> float:
+    def start(self, goal: float, p: dict, now: float, until: float | None = None) -> float:
+        self.until = until
         self.goal, self.want, self.since, self.esc_at, self.up, self.dn = goal, p["room_c"] < goal - 1e-6, now, now, 0, 0
         self.sp = self.level()
         self.ok = {p["set_c"], self.sp}
@@ -205,7 +208,9 @@ def apply(th, cmd: dict, fine: Fine, now: float = 0.0, sleep=time.sleep) -> tupl
         return res(False, "hibás kérés")
     if not T_MIN <= t <= T_MAX:
         return res(False, "tiltott hőfok")
-    if is_half(t):
+    if cmd.get("fine") and not T_MIN < t < T_MAX:
+        return res(False, "tizedes szabályzás 16,1 és 23,9 fok között mehet")
+    if is_half(t) and not cmd.get("fine"):
         ok, note, p = set_checked(th, t, sleep)
         if ok:
             fine.drop()
@@ -221,7 +226,7 @@ def apply(th, cmd: dict, fine: Fine, now: float = 0.0, sleep=time.sleep) -> tupl
         return res(False, "a termosztát nem válaszol")
     if not p["power"]:
         return res(False, "a termosztát ki van kapcsolva", p)
-    ok, note, q = set_checked(th, fine.start(t, p, now), sleep)
+    ok, note, q = set_checked(th, fine.start(t, p, now, time.time() + cmd["hours"] * 3600 if cmd.get("hours") else None), sleep)
     if not ok:
         fine.drop()
     return res(ok, note, q or p)
@@ -244,7 +249,13 @@ class Bridge:
         sp = self.fine.decide(p, self.clock())
         if had is not None and self.fine.goal is None:
             print("a tizedes szabályzás leállt: a termosztátot máshonnan állították", flush=True)
-        if sp is not None:
+        if self.fine.goal is not None and self.fine.until and time.time() >= self.fine.until:
+            ok, _, q = set_checked(self.th, round(self.fine.goal * 2) / 2, self.sleep)   # letelt: innen a termosztát szabályoz
+            p = q or p
+            if ok:
+                self.fine.drop()
+                print("a tizedes szabályzás ideje letelt", flush=True)
+        elif sp is not None:
             p = set_checked(self.th, sp, self.sleep)[2] or p
         if not watch or (p["set_c"], p["heat"], p["power"]) != self.last or had != self.fine.goal:
             self.p = p
@@ -253,7 +264,7 @@ class Bridge:
         """A várakozó mérés elküldése; None vagy a közben érkezett parancs."""
         if not self.p:
             return None
-        p = self.p if self.fine.goal is None else {**self.p, "goal": self.fine.goal}
+        p = self.p if self.fine.goal is None else {**self.p, "goal": self.fine.goal, "until": self.fine.until and int(self.fine.until)}
         r = self.api.call("heat_push", {"p": p, "p_ack": self.ack})
         if (p["set_c"], p["heat"], p["power"]) != self.last or self.ack:
             print("szoba", p["room_c"], "| beállítva", p["set_c"], *(["| cél", p["goal"]] if "goal" in p else []), "| fűt", p["heat"], "|",
@@ -264,7 +275,7 @@ class Bridge:
     def remote(self):
         cmd = self.push()
         if not cmd:
-            r = self.api.call("heat_poll", {})
+            r = self.api.call("heat_poll", {"p_v": 2})
             self.quick, cmd = bool(r.get("fast")), r.get("cmd")
         while cmd:
             self.ack, p = apply(self.th, cmd, self.fine, self.clock(), self.sleep)

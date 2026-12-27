@@ -7,7 +7,7 @@ await p.route('**/*',r=>{const u=r.request().url();return u.startsWith('http://l
 await p.goto('http://localhost:8765/o2b/?walker=0&pov=0');await p.waitForTimeout(1300);if(m!=='desk'){await p.click('#tabbar [data-tab=heat]');await p.waitForTimeout(400)}
 const open=p.locator('[data-ht=open]:visible').first(),card=p.locator('.hcard:visible').first(),to=()=>p.getAttribute('#htknob','aria-valuenow');
 await open.scrollIntoViewIfNeeded();await card.screenshot({path:os.tmpdir()+`/ht-${m}-card.png`});chk(/21,5°/.test(await card.textContent()),'kiinduló hőfok');
-await open.click();await p.waitForTimeout(300);chk(await p.isVisible('#htbox'),'nyílik');chk(await p.isDisabled('#hthold'),'küldés tiltva, amíg nem tekerte');
+await open.click();await p.waitForTimeout(300);chk(await p.isVisible('#htbox'),'nyílik');chk(await p.isDisabled('#hthold'),'küldés tiltva, amíg nem tekerte');await p.click('#htfine');chk(await p.isEnabled('#hthold')&&/tizedes BE/.test(await p.textContent('#hthold'))&&/21,5°, de tizedes/.test(await p.textContent('#htmsg')),'21,5 tizedesen küldhető');await p.screenshot({path:os.tmpdir()+`/ht-${m}-fine.png`});await p.click('#htfine');chk(await p.isDisabled('#hthold'),'tizedes vissza');
 const d=await p.locator('#htdial').boundingBox(),k=d.width/240,at=(t,r=92)=>{const a=(-135+(t-16)/8*270)*Math.PI/180;return[d.x+(120+r*Math.sin(a))*k,d.y+(120-r*Math.cos(a))*k]};
 await p.mouse.click(...at(18));chk(await to()==='21.5','a körre koppintás ne állítson');await p.mouse.click(...at(21.5));chk(await to()==='21.5','a gombra koppintás ne állítson');
 await p.mouse.move(...at(21.5));await p.mouse.down();for(const t of[21.7,21.9,22.1,22.4,22.5])await p.mouse.move(...at(t));await p.mouse.up();chk(await to()==='22.5','húzás: '+await to());

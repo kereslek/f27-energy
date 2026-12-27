@@ -9,7 +9,7 @@ import importlib.util  # noqa: E402
 spec = importlib.util.spec_from_file_location("termosztat", ROOT / "kali/termosztat.py")
 T = importlib.util.module_from_spec(spec); spec.loader.exec_module(T)
 OLD = (ROOT / "supabase/migrations/031_heating.sql").read_text(encoding="utf-8")
-SQL = (ROOT / "supabase/migrations/032_heat_ctl.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/033_heat_fast.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/034_heat_fine.sql").read_text(encoding="utf-8")
+SQL = (ROOT / "supabase/migrations/032_heat_ctl.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/033_heat_fast.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/034_heat_fine.sql").read_text(encoding="utf-8") + (ROOT / "supabase/migrations/036_heat_precise.sql").read_text(encoding="utf-8")
 PY = (ROOT / "kali/termosztat.py").read_text(encoding="utf-8")
 
 
@@ -82,7 +82,7 @@ class HeatingTest(unittest.TestCase):
         f.start(21.7, m(21.0), 0)
         ack, _ = T.apply(d.th(), {"id": 2, "temp": 21.5}, f, 0, sleep=lambda s: None)   # fél fokos kérés: a termosztát szabályoz
         self.assertEqual((ack["ok"], f.goal), (True, None))
-        for goal in [x / 10 for x in range(161, 240) if x % 5]:
+        for goal in [x / 10 for x in range(161, 240)]:
             for f.want in (True, False):
                 for f.up in (0, 1, 2):
                     f.goal, f.dn = goal, f.up
@@ -133,6 +133,33 @@ class HeatingTest(unittest.TestCase):
         self.assertRaises(TimeoutError, b.step)
         self.assertFalse(b.ack["ok"])
 
+    def test_precise_half_goal_for_24h(self):
+        from unittest import mock
+        now, wall, d, cmds, log = [1000.0], [5e8], Dev(), [{"id": 1, "temp": 21.5, "fine": True, "hours": 24}], []
+
+        class Net:
+            def call(self, fn, body):
+                log.append((fn, body))
+                return {"fast": False, "cmd": cmds.pop() if fn == "heat_poll" and cmds else None}
+        f = T.Fine()
+        b = T.Bridge(Net(), d.th(), clock=lambda: now[0], sleep=lambda s: None, fine=f)
+        with mock.patch.object(T.time, "time", lambda: wall[0]):
+            b.step()
+            self.assertEqual((d.calls, f.goal, f.until, log[-1][1]["p"]["goal"], log[-1][1]["p"]["until"]), ([22.0], 21.5, 5e8 + 86400, 21.5, 500086400))
+            for room, sp in ((21.5, 22.0), (21.6, 21.0), (21.5, 21.0), (21.4, 22.0)):
+                d.room, now[0], wall[0] = room, now[0] + 700, wall[0] + 700
+                b.step()
+                self.assertEqual(d.t, sp, room)
+            now[0], wall[0] = now[0] + 90000, wall[0] + 90000   # letelt: vissza sima 21,5-re, és ott is marad
+            b.step()
+            self.assertEqual((d.t, f.goal, "goal" in log[-2][1]["p"]), (21.5, None, False))
+            n = len(d.calls)
+            now[0] += 700
+            b.step()
+            self.assertEqual(len(d.calls), n)
+        ack, _ = T.apply(d.th(), {"id": 2, "temp": 24, "fine": True}, f, 0, sleep=lambda s: None)
+        self.assertFalse(ack["ok"])
+
     def test_payload(self):
         p = T.payload({"room_temp": 21.6, "thermostat_temp": 21.5, "active": 0, "power": 1, "auto_mode": 0, "hour": 18})
         self.assertEqual(p, {"room_c": 21.6, "set_c": 21.5, "heat": False, "power": True, "auto": False})
@@ -155,7 +182,7 @@ class HeatingTest(unittest.TestCase):
 
     def test_sql_is_narrow(self):
         self.assertIn("set search_path = ''", SQL)
-        self.assertEqual(set(re.findall(r"grant ([^;]+) to anon;", SQL)), {"execute on function public.heat_push(text, jsonb, jsonb)", "execute on function public.heat_poll(text)"})
+        self.assertEqual(set(re.findall(r"grant ([^;]+) to anon;", SQL)), {"execute on function public.heat_push(text, jsonb, jsonb)", "execute on function public.heat_poll(text)", "execute on function public.heat_poll(text, integer)"})
         self.assertIn("pink not in ('M1', 'H1')", OLD)
         self.assertIn("share_ok()", OLD)
 
