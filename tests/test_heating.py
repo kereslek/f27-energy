@@ -87,7 +87,7 @@ class HeatingTest(unittest.TestCase):
                 for f.up in (0, 1, 2):
                     f.goal, f.dn = goal, f.up
                     self.assertTrue(T.is_half(f.level()) and 16 <= f.level() <= 24 and abs(f.level() - goal) <= 1)
-                    self.assertTrue(f.level() > goal if f.want else f.level() < goal)
+                    self.assertTrue(f.level() >= goal if f.want else f.level() < goal)
 
     def test_bridge_survives_outages(self):
         now, d, up, log, cmds = [1000.0], Dev(), [True], [], []
@@ -140,17 +140,17 @@ class HeatingTest(unittest.TestCase):
         m = T.Model(); f = T.Fine(None, m)
         m.est, m.rad = 21.45, 0.0
         f.start(21.5, P(21.4, 21.0, False), 0)
-        self.assertEqual(f.sp, 22.0)
+        self.assertEqual(f.sp, 21.5)                                    # alulról, a legkisebb fél fokkal
         m.rad = .1
-        self.assertIsNone(f.decide(P(21.5, 22.0, True), 950))
+        self.assertIsNone(f.decide(P(21.4, 21.5, True), 950))
         m.rad = .5
-        self.assertIsNone(f.decide(P(21.5, 22.0, True), 850))           # 15 percen belül nem kapcsol le
-        self.assertEqual(f.decide(P(21.5, 22.0, True), 950), 21.0)      # +0,1 előtt lekapcsol
+        self.assertIsNone(f.decide(P(21.4, 21.5, True), 850))           # 15 percen belül nem kapcsol le
+        self.assertEqual(f.decide(P(21.4, 21.5, True), 950), 21.0)      # +0,1 előtt lekapcsol
         # szünetben: 21,5-ről hűl, már 21,4 előtt indul
         m.est, m.rad, m.u = 21.47, 0.0, [0.0] * m.dead
         self.assertIsNone(f.decide(P(21.5, 21.0, False), 1250))         # a 10 perces szünet még tart
         m.est = 21.405
-        self.assertEqual(f.decide(P(21.5, 21.0, False), 1650), 22.0)
+        self.assertEqual(f.decide(P(21.5, 21.0, False), 1650), 21.5)
         # tanulás egy ismert házon, zajos tizedes mérésből
         import random
         r, m, now, room, a, heat, end = random.Random(3), T.Model(), 1e6, 21.55, 0.0, False, 0
@@ -177,7 +177,7 @@ class HeatingTest(unittest.TestCase):
             c = Path(d) / "cel.json"
             old = {"goal": 21.5, "sp": 21.0, "want": False, "up": 0, "dn": 0, "until": 9e9, "was": 21.0}
             c.write_text(json.dumps(old))
-            self.assertEqual(T.Fine(c).decide(P(21.4, 21.0, False), time.monotonic()), 22.0)
+            self.assertEqual(T.Fine(c).decide(P(21.4, 21.0, False), time.monotonic()), 21.5)
             c.write_text(json.dumps({**old, "at": time.time() - 60}))
             f = T.Fine(c)
             self.assertIsNone(f.decide(P(21.4, 21.0, False), time.monotonic()))
@@ -185,6 +185,29 @@ class HeatingTest(unittest.TestCase):
             l = Path(d) / "tanul.json"
             l.write_text("{fél")
             self.assertEqual(T.Model(l).h, [])
+
+    def test_learns_thermostat(self):
+        """A legkisebb fél fokkal indít; ha a termosztát attól túl korán leáll vagy el sem indul, feljebb lép és megjegyzi."""
+        P = lambda room, sp, heat: {"room_c": room, "set_c": sp, "heat": heat, "power": True, "auto": False}
+        f = T.Fine()
+        f.start(21.5, P(21.6, 21.5, False), 0)
+        self.assertEqual(f.decide(P(21.4, 21.0, False), 1000), 21.5)
+        self.assertIsNone(f.decide(P(21.4, 21.5, True), 1030))
+        self.assertEqual(f.decide(P(21.5, 21.5, False), 1300), 22.0)     # 5 perc után magától leállt: tovább kell fűteni
+        self.assertEqual(f.cut, 0)
+        self.assertIsNone(f.decide(P(21.5, 22.0, True), 1330))
+        self.assertEqual(f.decide(P(21.6, 22.0, True), 2000), 21.0)
+        self.assertEqual(f.decide(P(21.4, 21.0, False), 3000), 22.0)     # megjegyezte: legközelebb egyből annyival
+        f.cut = .2
+        f.want, f.sp, f.ok, f.since = False, 21.0, {21.0}, 0
+        self.assertEqual(f.decide(P(21.4, 21.0, False), 5000), 21.5)     # ha csak a cél + 0,2-nél állna le, elég a 21,5
+        self.assertIsNone(f.decide(P(21.4, 21.5, False), 5060))
+        self.assertEqual(f.decide(P(21.4, 21.5, False), 5130), 22.0)     # el sem indult
+        self.assertEqual(f.go, .2)
+        g = T.Fine()
+        g.start(21.5, P(21.4, 21.0, False), 0)
+        self.assertIsNone(g.decide(P(21.4, 21.5, True), 30))
+        self.assertEqual(g.decide(P(21.5, 21.5, False), 1000), 21.0)     # 15 perc után magától leállt: jó így, vége a szakasznak
 
     def test_precise_half_goal_for_24h(self):
         from unittest import mock
@@ -198,9 +221,9 @@ class HeatingTest(unittest.TestCase):
         b = T.Bridge(Net(), d.th(), clock=lambda: now[0], sleep=lambda s: None, fine=f)
         with mock.patch.object(T.time, "time", lambda: wall[0]):
             b.step()
-            self.assertEqual((d.calls, f.goal, f.until, log[-1][1]["p"]["goal"], log[-1][1]["p"]["until"]), ([22.0], 21.5, 5e8 + 86400, 21.5, 500086400))
-            for room, sp in ((21.5, 22.0), (21.6, 21.0), (21.5, 21.0), (21.4, 22.0)):
-                d.room, now[0], wall[0] = room, now[0] + 700, wall[0] + 700
+            self.assertEqual((d.calls, f.goal, f.until, log[-1][1]["p"]["goal"], log[-1][1]["p"]["until"]), ([], 21.5, 5e8 + 86400, 21.5, 500086400))
+            for room, sp in ((21.5, 22.0), (21.6, 21.0), (21.5, 21.0), (21.4, 21.5)):   # 21,5-tel indul; ha attól nem fűt, 22,0
+                d.room, now[0], wall[0] = room, now[0] + 950, wall[0] + 950
                 b.step()
                 self.assertEqual(d.t, sp, room)
             now[0], wall[0] = now[0] + 90000, wall[0] + 90000   # letelt: vissza sima 21,5-re, és ott is marad

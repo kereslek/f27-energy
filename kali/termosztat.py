@@ -237,6 +237,10 @@ class Model:
                 "rad": round(self.rad, 3), "h1": round(off[30], 2), "sor": len(self.h)}
 
 
+def half_up(t: float) -> float:
+    return math.ceil(t * 2 - 1e-6) / 2
+
+
 class Fine:
     """Tizedes szabályzás, előre: annyit fűt, hogy a leállás után még érkező hővel együtt érjen a cél fölé 0,1-del, és akkor indul,
     hogy a radiátor késése alatt se hűljön a cél alá 0,1-nél többet. Előrejelzés nélkül a mért hőfok +-0,1-es határa dönt."""
@@ -247,20 +251,25 @@ class Fine:
         self.at = 0.0                                        # az utolsó váltás ideje (epoch): a pihenő újraindítás után is számít
         self.until = None                                    # eddig tart (epoch mp); None: amíg mást nem kérnek
         self.ok = set()
+        self.go, self.cut, self.hot, self.rise = 0.0, None, False, False       # tanult: ennyivel kell a szoba fölé állítani, hogy induljon; a beállítotthoz képest hol áll le magától
         try:
             d = json.loads(path.read_text()) if path else {}
+            self.go, self.cut = float(d.get("go", 0)), d.get("cut")
             if T_MIN < float(d["goal"]) < T_MAX:
                 self.goal, self.sp, self.want, self.up, self.dn = float(d["goal"]), float(d["sp"]), bool(d["want"]), int(d["up"]), int(d["dn"])
                 self.until, self.at = d.get("until"), float(d.get("at", 0))
                 self.since = self.esc_at = time.monotonic() - max(0.0, time.time() - self.at)
                 self.ok = {self.sp, float(d.get("was", self.sp))}
+                if self.want:
+                    self.up = max(0, round((self.sp - half_up(self.goal)) * 2))   # futó fűtés közben ne lépjen lejjebb
         except (OSError, ValueError, KeyError, TypeError):
             self.goal = None
 
     def save(self):
         if self.path:
             write_json(self.path, {"goal": self.goal, "sp": self.sp, "want": self.want, "up": self.up, "dn": self.dn, "until": self.until,
-                                   "was": next(iter(self.ok - {self.sp}), self.sp), "at": self.at})
+                                   "was": next(iter(self.ok - {self.sp}), self.sp), "at": self.at,
+                                   "go": self.go, "cut": self.cut})
 
     def drop(self):
         self.goal, self.until, self.up, self.dn = None, None, 0, 0
@@ -269,14 +278,24 @@ class Fine:
     def level(self) -> float:
         g = self.goal
         if self.want:
-            return min(T_MAX, math.floor((g + 1) * 2 + 1e-6) / 2, math.floor(g * 2 + 1e-6) / 2 + .5 + self.up * .5)
+            return min(T_MAX, math.floor((g + 1) * 2 + 1e-6) / 2, half_up(g) + self.up * .5)
         return max(T_MIN, math.ceil((g - 1) * 2 - 1e-6) / 2, math.ceil(g * 2 - 1e-6) / 2 - .5 - self.dn * .5)
+
+    def begin(self, room: float):
+        """Fűtés indul: alulról, a legkisebb olyan fél fokkal, amelyik a tanultak szerint elindítja, és amelyiknél a szoba a cél + 0,1-ig
+        nem állítja le magától. Így ha a Kali közben kiesik, a termosztát a cél közelében tart."""
+        self.up, self.hot = 0, False
+        while self.up < 2 and (self.level() - room < self.go - 1e-6 or self.cut is not None and self.goal + .1 >= self.level() + self.cut - 1e-6):
+            self.up += 1
 
     def start(self, goal: float, p: dict, now: float, until: float | None = None) -> float:
         self.until = until
         self.goal, self.want, self.since, self.esc_at, self.up, self.dn = goal, p["room_c"] < goal - 1e-6, now, now, 0, 0
         self.at = time.time()
+        if self.want:
+            self.begin(p["room_c"])
         self.sp = self.level()
+        self.rise = self.sp > p["set_c"]                     # csak a valódi, alulról ráállított indításból tanul
         self.ok = {p["set_c"], self.sp}
         self.save()
         return self.sp
@@ -301,12 +320,31 @@ class Fine:
                 off = off or max(free) >= g + .07            # ami még a radiátorban van, elég a felső határig
             else:
                 on = d <= -.2 or max(free[:20]) < g - .03 and min(m.path_of(ON_S)) <= g - .1   # most kell indulni, különben alámegy
-        if self.want and (off and rest or d >= .5) or not self.want and on and rest:
+        gap = round(p["room_c"] - self.sp, 1)
+        mine = p["set_c"] == self.sp                          # már átvette, amit kértünk
+        if self.want and mine and p["heat"]:
+            if not self.hot:
+                self.go = min(self.go, max(0.0, -gap))
+            elif self.cut is not None and gap >= self.cut:
+                self.cut = round(gap + .1, 1)
+            self.hot = True
+        quit_ = self.want and mine and self.hot and not p["heat"]   # a termosztát magától állt le
+        if quit_:
+            self.cut, self.hot = max(-.5, gap), False
+        if self.want and ((off or quit_) and rest or d >= .5) or not self.want and on and rest:
             self.want, self.since, self.esc_at, self.at = not self.want, now, now, time.time()
-        elif now - self.esc_at >= ESC_S and p["heat"] != self.want and (smart or (d < 0 if self.want else d > 0)):
+            self.dn = 0
+            if self.want:
+                self.begin(p["room_c"])
+                self.rise = self.level() > p["set_c"]
+        elif quit_:                                          # túl korán: feljebb, hogy a meleg víz körbeérjen
+            self.up, self.esc_at = min(self.up + 1, 2), now
+        elif now - self.esc_at >= ESC_S and p["heat"] != self.want and (smart or (d < .1 if self.want else d > 0)):
             self.esc_at = now
             if self.want:
-                self.up = min(self.up + 1, 2)
+                if mine and not self.hot and self.rise:
+                    self.go = min(1.0, max(self.go, round(.1 - gap, 1)))   # ennyi kevés volt az induláshoz
+                self.up, self.rise = min(self.up + 1, 2), True
             else:
                 self.dn = min(self.dn + 1, 2)
         self.sp = self.level()
