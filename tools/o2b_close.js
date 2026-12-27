@@ -34,6 +34,7 @@ const L={
  'ébredés':js(()=>document.querySelectorAll('#routine .rtg')[1].click(),'#rtbox','#rtbox .x'),
  'elmegyek':js(()=>document.querySelectorAll('#routine .rtg')[2].click(),'#rtbox','#rtbox .x'),
  'gázfűtés hőfok':js(()=>document.querySelector('[data-ht=open]').click(),'#htbox','#htbox .x'),
+ 'gázfűtés állapotjelző':{open:async p=>{await p.evaluate(()=>document.querySelector('[data-ht=open]').click());await p.waitForTimeout(150);await p.keyboard.press('ArrowUp');await p.focus('#hthold');await p.keyboard.down('Enter');await p.waitForTimeout(2000);await p.keyboard.up('Enter')},box:'#htp',x:'#htp .px'},
  'kazántisztítás napja':js(()=>document.querySelector('[data-ht=svc]').click(),'#htbox','#htbox .x'),
  'robot-nézet':{open:async p=>{await p.evaluate(()=>window.__o2b.select('R2'));await p.waitForTimeout(200);await p.evaluate(()=>[...document.querySelectorAll('#info button')].find(b=>/Robot-nézet/.test(b.textContent)).click())},box:'#robomode',x:'#b-rmx'},
  'új verzió':js(()=>{document.getElementById('newver').hidden=false},'#newver','#b-newverx'),

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A termosztát-híd telepítése a Kalira (O2B). Percenként olvas; csak a dashboardon megerősített hőfokot állítja be. Újrafuttatható.
-# Eltávolítás: sudo systemctl disable --now termosztat.timer; sudo rm /etc/systemd/system/termosztat.*
+# A termosztát-híd telepítése a Kalira (O2B). Folyamatosan fut; csak a dashboardon megerősített hőfokot állítja be. Újrafuttatható.
+# Eltávolítás: sudo systemctl disable --now termosztat; sudo rm /etc/systemd/system/termosztat.*
 set -euo pipefail
 [ "$(id -u)" -ne 0 ] || { echo "Sima felhasználóként futtasd, ne rootként."; exit 1; }
 D="$HOME/termosztat"
@@ -20,29 +20,27 @@ p.write_text(json.dumps({"url": js["supabaseUrl"], "key": js["supabaseKey"], "to
 os.chmod(p, 0o600)
 print("\nA Kali azonosítója (LENYOMAT). Ezt a sort másold be a chatbe, nem titok:\n" + hashlib.sha256(tok.encode()).hexdigest() + "\n")
 ' "$D"
+# a régi, percenkénti időzítő helyett folyamatosan futó szolgáltatás
+sudo systemctl disable --now termosztat.timer 2>/dev/null || true
 sudo tee /etc/systemd/system/termosztat.service >/dev/null <<EOF
 [Unit]
 Description=O2B termosztat hid
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=0
 [Service]
-Type=oneshot
 User=$USER
 ExecStart="$D/bin/python" "$D/termosztat.py"
-TimeoutStartSec=90
+Restart=always
+RestartSec=10
 NoNewPrivileges=yes
-EOF
-sudo tee /etc/systemd/system/termosztat.timer >/dev/null <<EOF
-[Unit]
-Description=O2B termosztat percenkent
-[Timer]
-OnBootSec=2min
-OnUnitActiveSec=1min
-AccuracySec=5s
+MemoryMax=200M
 [Install]
-WantedBy=timers.target
+WantedBy=multi-user.target
 EOF
 sudo systemctl daemon-reload
-sudo systemctl enable termosztat.timer
-sudo systemctl restart termosztat.timer
-echo "Kész: percenként fut. Amíg a lenyomat nincs bejegyezve, a naplóban \"ismeretlen kulcs\" látszik, ez rendben van. Napló: journalctl -u termosztat -n 5 --no-pager"
+sudo systemctl enable termosztat.service
+sudo systemctl restart termosztat.service
+sleep 12
+systemctl is-active --quiet termosztat.service && echo "Kész, fut:" || echo "HIBA, nem fut:"
+journalctl -u termosztat -n 4 --no-pager -o cat

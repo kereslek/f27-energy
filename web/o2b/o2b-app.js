@@ -3184,6 +3184,7 @@
     var i = heatInfo(); if (!i || !canCtl()) return;
     var c = clamp(Math.round(i.s.set_c * 2) / 2, HT_MIN, HT_MAX);
     st.ht = { mode: mode, from: i.s.set_c, to: c, auto: i.s.auto, phase: 'edit', opener: document.activeElement };
+    if (mode === 'set' && sb && st.user) sb.rpc('heat_wake').then(function () {}, function () {});   // a Kali innentől sűrűbben kérdez
     htRender(true); var f = document.querySelector(mode === 'set' ? '#htknob' : '#htday'); if (f) f.focus();
   }
   function htClose() { clearTimeout(htT); htDrag = null; var o = st.ht && st.ht.opener; st.ht = null; $('htd').hidden = true; if (o && o.isConnected) o.focus(); }
@@ -3210,38 +3211,49 @@
     $('htknob').setAttribute('transform', 'translate(' + k[0].toFixed(1) + ' ' + k[1].toFixed(1) + ')'); $('htknob').setAttribute('aria-valuenow', r.to); $('htknob').setAttribute('aria-valuetext', fmt(r.to) + ' fok');
     $('htfg').setAttribute('d', r.to > HT_MIN ? htArc(HT_MIN, r.to) : ''); $('htv').textContent = fmt(r.to) + '°';
     $('htu').textContent = same ? 'most ennyi' : 'most ' + fmt(r.from) + '°';
-    $('htmsg').textContent = r.msg || (same ? 'Még semmi nem változik.' : (d > 0 ? 'Melegebb lesz ' : 'Hűvösebb lesz ') + fmt(Math.abs(d)) + ' fokkal.' + (r.auto ? ' A heti program a következő váltásakor visszaveszi az irányítást.' : ''));
+    $('htmsg').textContent = (same ? 'Még semmi nem változik.' : (d > 0 ? 'Melegebb lesz ' : 'Hűvösebb lesz ') + fmt(Math.abs(d)) + ' fokkal.' + (r.auto ? ' A heti program a következő váltásakor visszaveszi az irányítást.' : ''));
     b2.disabled = same || r.phase !== 'edit';
-    b2.querySelector('span').textContent = r.phase === 'wait' ? 'Várok a termosztátra…' : same ? 'Előbb tekerd el' : 'Tartsd nyomva: ' + fmt(r.from) + '° → ' + fmt(r.to) + '°';
+    b2.querySelector('span').textContent = same ? 'Előbb tekerd el' : 'Tartsd nyomva: ' + fmt(r.from) + '° → ' + fmt(r.to) + '°';
   }
-  function htMove(to) { var r = st.ht; if (!r || r.mode !== 'set' || r.phase !== 'edit') return; to = clamp(Math.round(to * 2) / 2, HT_MIN, HT_MAX); if (to !== r.to) { r.to = to; r.msg = ''; htHoldEnd(); htRender(); } }
+  function htMove(to) { var r = st.ht; if (!r || r.mode !== 'set' || r.phase !== 'edit') return; to = clamp(Math.round(to * 2) / 2, HT_MIN, HT_MAX); if (to !== r.to) { r.to = to; htHoldEnd(); htRender(); } }
   function htHoldStart() { var b = $('hthold'); if (!st.ht || !b || b.disabled || b.classList.contains('go')) return; b.classList.add('go'); clearTimeout(htT); htT = setTimeout(function () { b.classList.remove('go'); htSend(); }, HT_HOLD); }
   function htHoldEnd() { clearTimeout(htT); var b = $('hthold'); if (b) b.classList.remove('go'); }
+  // Küldés után az ablak bezárul, és egy kis állapotjelző marad: elküldve > a termosztát átvette > a fűtés elindult / nem kell fűteni.
+  function htPill(kind, big, small) {                  // kind: wait | ok | err
+    var e = $('htp'); e.className = kind; e.hidden = false; e.querySelector('b').textContent = big; e.querySelector('small').textContent = small; $('b-htagain').hidden = kind !== 'err' || !canCtl();
+  }
+  function htPillClose() { if (st.hp) clearTimeout(st.hp.t); st.hp = null; $('htp').hidden = true; }
   function htSend() {
     var r = st.ht; if (!r || r.phase !== 'edit' || r.to === r.from) return;
-    r.phase = 'wait'; r.msg = 'Elküldve. A termosztát kb. 1 percen belül átveszi, az ablakot bezárhatod.'; htRender();
-    var end = function (ok, why) {
-      toast(ok ? 'Gázfűtés: ' + fmt(r.to) + '° beállítva' : 'Gázfűtés: ' + why, ok ? 'ok' : 'err');
-      if (ok) { if (st.heat) st.heat = { ts: new Date().toISOString(), status: Object.assign({}, st.heat.status, { set_c: r.to }) }; if (st.ht === r) htClose(); render(); }
-      else if (st.ht === r) { r.phase = 'edit'; r.msg = 'Nem sikerült: ' + why; htRender(); }
+    var i = heatInfo(), was = !!(i && i.s.heat), T = fmt(r.to) + '°', t0 = Date.now(), t1 = 0, id = null, demo = !sb || !st.user;
+    htClose(); htPillClose();
+    var h = st.hp = { t: 0 }, live = function () { return st.hp === h; }, again = function (f, ms) { h.t = setTimeout(function () { if (live()) f(); }, ms); };
+    htPill('wait', T + ' elküldve', 'Várom, hogy a termosztát átvegye…');
+    var fail = function (why) { if (live()) { htPill('err', 'Nem sikerült a ' + T, why); } };
+    var taken = function (s) {                         // s: friss mérés; akkor kész, ha a fűtés a kérésnek megfelelően áll, vagy lejárt a türelem
+      if (!t1) t1 = Date.now();
+      if (s) { st.heat = { ts: new Date().toISOString(), status: Object.assign({}, s, { set_c: r.to }) }; render(); }
+      var c = st.heat.status, want = r.to > c.room_c;
+      if (!!c.heat === want || Date.now() - t1 > 75000) {
+        htPill('ok', T + ' beállítva', c.heat ? (was ? 'A fűtés megy tovább.' : 'Elindult a fűtés.') : (was ? 'A fűtés leállt, ' : 'Most nem kell fűteni, ') + 'az étkező ' + fmt(c.room_c) + '°.');
+        again(htPillClose, 12000); return;
+      }
+      htPill('wait', T + ' beállítva', want ? 'A termosztát átvette. Várom, hogy induljon a fűtés…' : 'A termosztát átvette. Várom, hogy leálljon a fűtés…');
+      again(function () { if (demo) { taken(Object.assign({}, c, { heat: want })); return; } sb.from('device_latest').select('ts,status').eq('pink', 'H1').maybeSingle().then(function (y) { if (live()) taken(y.data && y.data.status); }, function () { if (live()) taken(); }); }, 2000);
     };
-    if (!sb || !st.user) { setTimeout(function () { end(true); }, 900); return; }
-    sb.rpc('heat_set', { p_temp: r.to }).then(function (x) {
-      if (x.error) { end(false, x.error.message || 'nem ment el'); return; }
-      var t0 = Date.now(), id = x.data;
-      (function poll() {
-        setTimeout(function () {
-          if (!st.user) return;
-          sb.from('heat_cmd').select('status,note').eq('id', id).maybeSingle().then(function (y) {
-            var c = y.data;
-            if (c && c.status === 'done') end(true);
-            else if (c && c.status !== 'queued' && c.status !== 'running') end(false, c.status === 'replaced' ? 'közben más hőfokot kértek' : c.note || 'a termosztát nem vette át');
-            else if (Date.now() - t0 > 11 * 60000) end(false, 'a termosztát nem válaszolt, a kérés lejárt');
-            else poll();
-          }, poll);
-        }, 5000);
-      })();
-    }, function () { end(false, 'nincs kapcsolat'); });
+    if (demo) { again(function () { taken(st.heat.status); }, 900); return; }
+    var poll = function () {
+      sb.from('heat_cmd').select('status,note').eq('id', id).maybeSingle().then(function (y) {
+        if (!live()) return;
+        var c = y.data, dt = Date.now() - t0;
+        if (c && c.status === 'done') { sb.from('device_latest').select('ts,status').eq('pink', 'H1').maybeSingle().then(function (z) { if (live()) taken(z.data && z.data.status); }, function () { if (live()) taken(); }); return; }
+        if (c && c.status !== 'queued' && c.status !== 'running') { fail(c.status === 'replaced' ? 'Közben más hőfokot kértek.' : c.note || 'A termosztát nem vette át.'); return; }
+        if (dt > 11 * 60000) { fail('A termosztát nem válaszolt, a kérés lejárt.'); return; }
+        if (dt > 15000) htPill('wait', T + ' elküldve', 'Lassabb a szokásosnál, még várok…');
+        again(poll, dt < 15000 ? 500 : dt < 60000 ? 1000 : 3000);
+      }, function () { if (live()) again(poll, 2000); });
+    };
+    sb.rpc('heat_set', { p_temp: r.to }).then(function (x) { if (!live()) return; if (x.error) { fail(x.error.message || 'Nem ment el.'); return; } id = x.data; poll(); }, function () { fail('Nincs kapcsolat.'); });
   }
   function htSaveDay(fix) {
     var v = $('htday').value, m = $('htmsg'); if (!v || v > isoDay(new Date())) { m.textContent = 'Adj meg egy múltbeli vagy mai dátumot.'; return; }
@@ -3255,7 +3267,7 @@
     if (e.target && e.target.id === 'htd') { htClose(); return; }
     var b = e.target.closest ? e.target.closest('[data-ht]') : null; if (!b) return;
     var k = b.getAttribute('data-ht'); e.stopPropagation();
-    if (k === 'open') htOpen('set'); else if (k === 'svc') htOpen('svc'); else if (k === 'x') htClose(); else if (k === 'save' || k === 'fix') htSaveDay(k === 'fix');
+    if (k === 'open') htOpen('set'); else if (k === 'svc') htOpen('svc'); else if (k === 'x') htClose(); else if (k === 'px') htPillClose(); else if (k === 'again') { htPillClose(); htOpen('set'); } else if (k === 'save' || k === 'fix') htSaveDay(k === 'fix');
   });
   document.addEventListener('pointerdown', function (e) {
     if (!st.ht || !e.target.closest) return;
@@ -3271,7 +3283,7 @@
   });
   ['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, function () { htDrag = null; if (st.ht) htHoldEnd(); }); });
   document.addEventListener('keydown', function (e) {
-    var r = st.ht; if (!r) return;
+    var r = st.ht; if (!r) { if (e.key === 'Escape' && st.hp) htPillClose(); return; }
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); htClose(); return; }
     var id = document.activeElement && document.activeElement.id, dt = { ArrowUp: .5, ArrowRight: .5, ArrowDown: -.5, ArrowLeft: -.5 }[e.key];
     if (id === 'htknob' && dt) { e.preventDefault(); htMove(r.to + dt); }
@@ -3324,7 +3336,7 @@
       });
       load();
     } else {
-      batHist = null; batHistAt = 0; st.batTable = []; st.live = false; st.heat = null; st.heatDays = null; st.heatSvc = null; st.ht = null; $('htd').hidden = true; st.devs = DEFAULT_DEVS; st.role = null; st.street = null;
+      batHist = null; batHistAt = 0; st.batTable = []; st.live = false; st.heat = null; st.heatDays = null; st.heatSvc = null; st.ht = null; $('htd').hidden = true; htPillClose(); st.devs = DEFAULT_DEVS; st.role = null; st.street = null;
       st.layouts = []; st.current = null; st.savedKey = '{}';
       demo(); render(); drawWorld(); streetBox();
     }
