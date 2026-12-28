@@ -67,8 +67,8 @@ def export() -> int:
         visits = sb.select("presence_visits", "*", order="start_at.asc")
     except Exception:                       # noqa: BLE001
         hist, visits = [], []
-    # a mért körök nyers sorai (bojler, főzés): a jelenlét-jelek ellenőrzéséhez
-    circ = paged(sb, "device_status", "pink,ts,status", pink="in.(X7,X8)",
+    # a kályhakapcsoló és a mért körök nyers sorai (kályha, bojler, főzés): percre közeli idővonalhoz
+    circ = paged(sb, "device_status", "pink,ts,status", pink="in.(P,X5,X7,X8)",
                  ts=f"gte.{(datetime.now(timezone.utc) - timedelta(days=7)).isoformat()}", order="ts.asc")
     circ = [{"pink": r["pink"], "ts": r["ts"], "st": r.get("status")} for r in circ]
     write_encrypted_json(OUT, {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
