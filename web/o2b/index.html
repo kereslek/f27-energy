@@ -1197,6 +1197,29 @@ body.wide #toast,body.wide #undo{bottom:86px}body.wide #app:has(#undo:not([hidde
 body.wide #htp{bottom:86px;left:calc((100% - var(--side) - 16px)/2)}#app:has(#undo:not([hidden])) #htp{bottom:calc(164px + env(safe-area-inset-bottom,0px))}#app:has(#htp:not([hidden])) #toast{bottom:calc(238px + env(safe-area-inset-bottom,0px))}
 @media (prefers-reduced-motion:reduce){#htp i{animation-duration:3s}}
 .htpm{display:flex;justify-content:center;gap:6px;margin:4px 0 10px}.htpm .btn{min-width:66px;min-height:44px;padding-inline:8px;white-space:nowrap}.htpm .fi{min-width:92px}.htpm .fi[aria-checked=true]{background:#dfe6ff;border-color:var(--cob);color:#1a34ad}.htpm .fi:disabled{opacity:1}@media (max-height:700px){#htdial{max-width:200px;margin-inline:auto;display:block}}@media (max-height:600px){#htdial{max-width:176px}#htbox:has(#htdial) .lead{display:none}}
+/* gázfűtés kártya: állapot visszaszámlálóval, egy mondat, részletek lenyitva (2026.12.28) */
+.hst{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;font-variant-numeric:tabular-nums}.hcard .hst{font-weight:600}
+.hst .dt{width:8px;height:8px;border-radius:50%;background:#b5ab97}.hst.on .dt{background:#e8860c}.hcard .hst.on{color:#8a4b00}.hst.old .dt{background:#c0341d}
+.hcard .hst.sw{color:#1d1b16;background:#ffedc2;border-radius:99px;padding:4px 11px 4px 6px}.hcard .hst.sw.off{background:#dfe6ff}
+.hst .rg{width:18px;height:18px;border-radius:50%;background:conic-gradient(#e8860c calc(var(--p)*1turn),rgba(70,52,20,.16) 0);-webkit-mask:radial-gradient(circle,transparent 5.5px,#000 6px);mask:radial-gradient(circle,transparent 5.5px,#000 6px)}.hst.off .rg{background:conic-gradient(var(--cob) calc(var(--p)*1turn),rgba(70,52,20,.16) 0)}
+.hmain{display:grid;grid-template-columns:1fr 1fr;gap:10px}.hmain small{display:block;font:500 13px var(--sans);color:var(--mut)}.hmain span{font:600 34px/1.15 var(--serif);color:#1d1b16;letter-spacing:-.02em}.hcard.old .hmain{opacity:.55}
+.hline{margin:8px 0 12px;font:500 14px/1.4 var(--sans);color:#3d382e}.btn.hset{width:100%;min-height:46px;margin:0;background:var(--cob);border-color:var(--cob);color:#fff}.btn.hset:disabled{background:#e9e2d3;border-color:#e9e2d3;color:#5e584c}
+.hday{margin-top:12px;font:500 13.5px var(--sans);color:var(--mut);display:flex;flex-wrap:wrap;gap:0 5px}.hday b{color:#1d1b16}
+.hmore{margin-top:4px}.hmore summary{display:flex!important;align-items:center;min-height:40px!important;padding:0!important;font:600 13.5px var(--sans);color:var(--cob);cursor:pointer;list-style:none}.hmore summary::-webkit-details-marker{display:none}.hmore summary::after{content:"▾";margin-left:6px}.hmore[open] summary::after{content:"▴"}
+.hmore .hk{grid-template-columns:1fr 1fr;margin:2px 0 10px}.hmore .ovnote p{margin:0 0 8px}.hmore .btn{width:100%;min-height:44px;margin:2px 0 0}
+.hrh{display:flex;align-items:baseline;justify-content:space-between;margin:18px 2px 0;font:600 20px var(--serif);color:#1d1b16}.hrh small{font:500 13px var(--sans);color:var(--mut)}
+.hdead{margin-top:14px;padding:12px 14px;border-radius:16px;background:#ffedc2}.hdead b{display:block;font:600 13.5px/1.35 var(--sans);margin-bottom:8px}.hdead div{display:flex;flex-wrap:wrap;gap:6px}
+.hdead button{all:unset;box-sizing:border-box;cursor:pointer;min-height:40px;padding:4px 12px;border-radius:12px;background:#fffdf9;font:600 13px/1.25 var(--sans);display:flex;flex-direction:column;justify-content:center}.hdead button small{font-weight:500;color:var(--mut)}.hdead button:focus-visible{outline:3px solid var(--cob)}
+button#c-in{cursor:pointer}button#c-in:focus-visible{outline:3px solid var(--cob);border-radius:99px}#c-in.ht::after{content:"";width:8px;height:8px;border-radius:50%;background:#e8860c}
+/* telefonon a nyitott lap teljes: mögötte és alatta nem kandikál ki semmi */
+@media (max-width:899px){
+  .sheet,#logincard,#info{bottom:calc(76px + env(safe-area-inset-bottom,0px));max-height:calc(100% - 84px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))}
+  .sheet{top:calc(8px + env(safe-area-inset-top,0px));max-height:none}
+  #app:has(.sheet:not([hidden])) :is(#top,#page){visibility:hidden}#app:has(:is(#info,#logincard):not([hidden])) #side{visibility:hidden}
+}
+#app .hrh small{font-size:13px}.hcard.on .ovh .hst.sw,.hcard .ovh .hst.sw{color:#1d1b16}#tbody{padding-top:1px}.hline{min-height:40px}body.wide .hline{min-height:20px}
+.dv .n,.mo-k small,.cr .n{white-space:normal}.dall .room{margin-top:12px}
+.dv .s{white-space:normal;max-width:56%;text-align:right;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -1207,7 +1230,7 @@ body.wide #htp{bottom:86px;left:calc((100% - var(--side) - 16px)/2)}#app:has(#un
     <div id="chips" aria-label="Most">
       <button type="button" class="chip onchip" id="c-on" title="Most ég"><span class="dotl" aria-hidden="true"></span><span class="cv">--</span></button>
       <div class="chip" id="c-pow"><span class="cv">--</span></div>
-      <div class="chip" id="c-in"><span class="ck">bent</span><span class="cv">--</span></div>
+      <button type="button" class="chip" id="c-in"><span class="ck">bent</span><span class="cv">--</span></button>
       <div class="chip" id="c-out"><span class="ck">kint</span><span class="cv">--</span></div>
     </div>
     <div id="acts">
@@ -1339,8 +1362,8 @@ body.wide #htp{bottom:86px;left:calc((100% - var(--side) - 16px)/2)}#app:has(#un
       </div>
     </form>
   </div>
-  <div class="sheet" id="tsheet" hidden role="dialog" aria-label="Hőmérők">
-    <h2>Hőmérők <button class="btn ib sm x" id="b-tx" type="button" aria-label="Bezárás">✕</button></h2>
+  <div class="sheet" id="tsheet" hidden role="dialog" aria-label="Fűtés és hőmérők">
+    <h2>Fűtés, hőmérők <button class="btn ib sm x" id="b-tx" type="button" aria-label="Bezárás">✕</button></h2>
     <div id="tbody" class="sbody"></div>
   </div>
   <div class="sheet" id="rsheet" hidden role="dialog" aria-label="Robotok">
