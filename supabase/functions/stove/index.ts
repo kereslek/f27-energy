@@ -108,8 +108,9 @@ const f1 = (x: number) => x.toFixed(1);
 // ---- tiszta segédek (tesztelhetők) ----------------------------------------------------------------------
 /** Egyetlen éjszakára szóló terv a tulaj kérésére (2026.12.28., magától lejár): a tulaj 2-es fokozata `two`-ig megy,
  *  utána vissza 1-esre; próba a legalább +1 °C-ot kérő vendégnél: a sáv `to`-ig egy lépcsővel magasabb (+1,5-nél
- *  nappal 23-23,5, éjjel 22,5-23), a plafon 23,5, levezetés nincs; `out` = a hivatalos kijelentkezés. */
-export const PLAN = { from: Date.parse("2026-12-28T20:00:00Z"), two: Date.parse("2026-12-29T00:00:00Z"), out: Date.parse("2026-12-29T09:00:00Z"), to: Date.parse("2026-12-29T10:00:00Z") };
+ *  nappal 23-23,5, éjjel 22,5-23), a plafon 23,5, a levezetés 4,5 óra. */
+export const PLAN = { from: Date.parse("2026-12-28T20:00:00Z"), two: Date.parse("2026-12-29T00:00:00Z"), to: Date.parse("2026-12-29T09:00:00Z") };
+export const PLAN_LEAD_H = 4.5;                 // a próba végén ennyivel a kijelentkezés előtt KI (a tulaj: 4-5 óra)
 export const inPlan = (ms: number) => PLAN.from <= ms && ms < PLAN.to;
 /** A plafon: 23 °C; a terv idején (a tulaj próbája) fél fokkal feljebb. */
 export const capC = (ms: number) => CAP_C + (inPlan(ms) ? 0.5 : 0);
@@ -562,7 +563,7 @@ function rules(c: Ctx): [string, string] {
   const hardOk = (c.actions_24h || 0) < HARD_MAX_24H;
   if (on) {
     // felül: a vendég kézi fűtése 23 °C-ig mehet, a miénk 22,5-ig; fokozatonként csak annyit veszünk le, amennyi kell
-    const own = inPlan(now) && (pf >= 1 || now >= PLAN.out) ? capC(now) : ownMax(pf), lim = guestOn ? capC(now) : own;
+    const own = inPlan(now) && pf >= 1 ? capC(now) : ownMax(pf), lim = guestOn ? capC(now) : own;
     const tag = guestOn ? CAP_TAG + (inPlan(now) ? " (most 23,5)" : "") : `${HI_TAG} (${f1(own)} °C)`;
     const pk = peakAt(c, stage);
     const reOn = byHand && !!last?.cap && ov!.at > last!.at && (now - ov!.at) / H < CAP_REARM_H;
@@ -636,19 +637,17 @@ function rules(c: Ctx): [string, string] {
 
   // 3. távozás előtti levezetés
   const co = c.checkout;
-  if (co && now < co && !(inPlan(now) && pf >= 1)) {   // a próba idején nincs levezetés: a meleg a kijelentkezésig tart
+  if (co && now < co) {
     let lh = leadH(c.t_out_min);
     const na = c.next_arrival;
     if (na != null && (na - co) / H <= 8) lh = Math.min(lh, 3.0);
+    if (inPlan(now) && pf >= 1) lh = PLAN_LEAD_H;
     if ((co - now) / H <= lh + gapH / 2) {
       if (on && sinceLast >= 1 && t2 >= LOW_C + 0.3) return ["off", `levezetés: kijelentkezés ${bpHM(co)}, ${f1(lh)} órával előtte KI (kint min. ${c.t_out_min})`];
       if (!on && t2 < 19.5) return ["on1", `levezetés közben ${f1(t2)} °C, túl hideg: BE`];
       return ["none", `levezetés: kijelentkezésig KI marad (${bpHM(co)})`];
     }
   }
-
-  // a próba 10 és 11 óra között: a vendég gyakran 11 körül megy, addig a kályha marad, ahogy van
-  if (inPlan(now) && now >= PLAN.out) return ["none", `a tulaj próbája: 11 óráig marad (most ${f1(t2)} °C)`];
 
   // 4. érkezés előtti előfűtés
   const arr = c.arrival || (c.guest_key ? null : c.next_arrival);

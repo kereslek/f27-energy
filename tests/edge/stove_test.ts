@@ -503,7 +503,7 @@ Deno.test("friss jel: 4 óráig legalább az 1-es marad", () => {
   assertEquals(a(ctx({ ...off, t2: 21.6 })), "none");
   assertEquals(a(ctx({ ...off, warm_at: null })), "none");
   // levezetés: a jel nem tartja bekapcsolva
-  const m = B("2026-12-27", 7, 7);      // (12.29-én a tulaj próbája miatt nincs levezetés)
+  const m = B("2026-12-27", 7, 7);      // (12.29-én a tulaj próbája miatt más a levezetés)
   assertEquals(a(ctx({ ...base, now: m, checkout: B("2026-12-27", 10), next_arrival: B("2026-12-27", 15), override: null, last_action: null, warm_at: m - H, fc: f([21.8, 21.7, 21.6, 21.5, 21.4, 21.3]) })), "off");
   assertEquals(warmAt([G(0, "on", 2, 1), G(1, "off", 1, 2)]), T0); assertEquals(warmAt([G(0, "on", 2, 1), G(1, "off", 0, 2)]), null);
 });
@@ -569,15 +569,18 @@ Deno.test("rövidebb várakozások (2026.12.28): két jel között 2 óra, a saj
   assertEquals([cold(1.4), cold(1.6)], ["none", "on1"]);
 });
 
-Deno.test("a tulaj próbája 12.28-29: 2-es 01:00-ig, melegebb sáv, 23,5 plafon, nincs levezetés, 11:00-kor vége", () => {
+Deno.test("a tulaj próbája 12.28-29: 2-es 01:00-ig, melegebb sáv, 23,5 plafon, KI 4,5 órával a kijelentkezés előtt", () => {
   const f = { off: [22.3, 22.2, 22.1, 22, 21.9, 21.8], one: [22.4, 22.4, 22.4, 22.4, 22.4, 22.4], two: [22.4, 22.5, 22.7, 22.9, 23, 23.2], three: [23, 23, 23, 23, 23, 23], now: [22, 22, 22, 22, 22, 22] };
-  const c = (now: number, x = {}) => ctx({ now, checkout: B("2026-12-29", 10), next_arrival: B("2026-12-29", 15), t2: 22.4, pref: 1.5, stage: 2, last_action: { kind: "on", at: B("2026-12-28", 21, 14) }, fc: f, ...x });
+  const c = (now: number, x = {}) => ctx({ now, checkout: B("2026-12-29", 10), next_arrival: B("2026-12-29", 15), t2: 22.4, pref: 1.5, stage: 2, last_action: { kind: "on", at: B("2026-12-28", 21, 14) }, fc: f, check_gap_h: 0.5, ...x });
   assertEquals([band(B("2026-12-28", 23), 1.5), band(B("2026-12-29", 8), 1.5), band(B("2026-12-29", 8), 0), band(B("2026-12-29", 12), 1.5)], [[22.5, 23], [23, 23.5], [21, 21.5], [22.5, 23]]);
   assertEquals(a(c(B("2026-12-28", 23, 37))), "none");
   assertEquals(a(c(B("2026-12-29", 1, 7))), "down");
-  assertEquals(a(c(B("2026-12-29", 8, 7), { stage: 1 })), "none");
-  assertEquals(a(c(B("2026-12-29", 8, 7), { stage: 1, t2: 23.5 })), "off");
+  assertEquals(a(c(B("2026-12-29", 5, 7), { stage: 1 })), "none");
+  assertEquals(a(c(B("2026-12-29", 5, 37), { stage: 1, warm_at: B("2026-12-29", 3) })), "off");
+  assertEquals(a(c(B("2026-12-29", 8, 7), { stage: 0, last_action: { kind: "off", at: B("2026-12-29", 5, 37) } })), "none");   // nappal sem megy vissza
+  assertEquals(a(c(B("2026-12-29", 5, 37), { stage: 1, override: { kind: "on", at: B("2026-12-29", 4, 50), guest_key: GK, stage: 1 } })), "none");
+  assertEquals(a(c(B("2026-12-29", 4, 7), { stage: 1, t2: 23.5 })), "off");
   const n = { guest_key: "x:2026-12-29:2027-01-05", checkout: B("2027-01-05", 10), next_arrival: null, arrival: B("2026-12-29", 15), pref: 0, stage: 1, t2: 22.8 };
-  assertEquals(a(c(B("2026-12-29", 10, 7), n)), "none");
+  assertEquals(a(c(B("2026-12-29", 10, 7), n)), "off");
   assertEquals(a(c(B("2026-12-29", 11, 7), n)), "off");
 });

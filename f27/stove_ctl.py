@@ -151,8 +151,8 @@ def warm_at(gs: list[dict], mine: list[float] = ()) -> float | None:
 # PLAN_TWO-ig megy, utána vissza 1-esre; az éjjeli célsáv PLAN_TO-ig egy lépcsővel (0,5 °C) magasabb, éjjel fél fokkal van a nappali alatt
 PLAN_FROM = datetime(2026, 12, 28, 20, 0, tzinfo=timezone.utc)
 PLAN_TWO = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
-PLAN_OUT = datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc)
-PLAN_TO = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
+PLAN_LEAD_H = 4.5                # a próba végén ennyivel a kijelentkezés előtt KI (a tulaj: 4-5 óra)
+PLAN_TO = datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc)
 
 
 def in_plan(t: datetime) -> bool:
@@ -521,7 +521,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
     hard_ok = (ctx.get("actions_24h") or 0) < HARD_MAX_24H
     if on:
         own = own_max(pf)
-        own = cap_c(now) if in_plan(now) and (pf >= 1 or now >= PLAN_OUT) else own
+        own = cap_c(now) if in_plan(now) and pf >= 1 else own
         lim, tag = (cap_c(now), CAP_TAG + (" (most 23,5)" if in_plan(now) else "")) if guest_on else (own, f"{HI_TAG} ({own:.1f} °C)")
         pk = peak_at(ctx, stage)
         re_on = by_hand and bool(last.get("cap")) and ov["at"] > last["at"] \
@@ -601,12 +601,14 @@ def _rules(ctx: dict) -> tuple[str, str]:
 
     # 3. távozás előtti levezetés
     co = ctx.get("checkout")
-    if co and now < co and not (in_plan(now) and pf >= 1):   # a próba idején nincs levezetés
+    if co and now < co:
         lh = lead_h(ctx.get("t_out_min"))
         na = ctx.get("next_arrival")
         if na is not None and (na - co).total_seconds() / 3600 <= 8:
             # vendégcsere ugyanaznap: rövid levezetés (3 óra), hogy az új vendég ne hideg lakásba érkezzen
             lh = min(lh, 3.0)
+        if in_plan(now) and pf >= 1:
+            lh = PLAN_LEAD_H
         # a következő ellenőrzésig hátralévő idő felét is beszámítjuk, hogy ne késsünk le a levezetésről
         if (co - now).total_seconds() / 3600 <= lh + ctx.get("check_gap_h", 4.0) / 2:
             if on and since_last >= 1 and t2 >= LOW_C + 0.3:
@@ -614,10 +616,6 @@ def _rules(ctx: dict) -> tuple[str, str]:
             if not on and t2 < 19.5:
                 return "on1", f"levezetés közben {t2:.1f} °C, túl hideg: BE"
             return "none", f"levezetés: kijelentkezésig KI marad ({co.astimezone(BUDAPEST):%H:%M})"
-
-    # a próba 10 és 11 óra között: a vendég gyakran 11 körül megy, addig a kályha marad, ahogy van
-    if in_plan(now) and now >= PLAN_OUT:
-        return "none", f"a tulaj próbája: 11 óráig marad (most {t2:.1f} °C)"
 
     # 4. érkezés előtti előfűtés: csak ha hideg a lakás; cél a fogadáskor 20,5-21,5 °C a nagy szobában
     arr = ctx.get("arrival") or (None if ctx.get("guest_key") else ctx.get("next_arrival"))
