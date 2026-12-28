@@ -1,4 +1,4 @@
-"""O2B: egy IR-es klíma KI-kapcsolása a tulaj kérésére (egyszeri, kézi; BE-kapcsolni nem tud).
+"""O2B: IR-es klíma KI-kapcsolása a tulaj kérésére (egyszeri, kézi; BE-kapcsolni nem tud).
 
 Actions > "Klíma KI (O2B, egyszeri)". A klímát a szoba Smart IR egysége vezérli, visszajelzése nincs: a "KI" azt
 jelenti, hogy az IR-parancs kiment; hogy a klíma valóban leállt, azt a szoba hőfoka mutatja meg.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from datetime import datetime, timezone
 
 from .crypto import password_from_env, read_encrypted_json, write_encrypted_json
@@ -15,7 +16,18 @@ from .discover import ROOT
 from .tuya import TuyaClient, TuyaError, err_text
 
 OUT = ROOT / "data/o2b/ac_off.json.enc"
-ACS = {"K3": ("Klíma - Kagyló", "Smart IR - Kagyló")}
+GAP_S = 3.5            # két klíma között legalább 3 mp (kapcsolási szabály)
+
+
+def pair(found: dict, pink: str) -> tuple[str, str] | None:
+    """(klíma id, IR-egység id): a klíma a felderítés párosításából, az IR-egység az azonos szobanévből
+    ("Klíma - X" és "Smart IR - X"). A nevek nem kerülnek a kódba, mert személynevet is tartalmazhatnak."""
+    devs, ac = found["devices"], (found.get("mapping") or {}).get(pink)
+    name = next((d["name"] for d in devs if d["id"] == ac), "")
+    if not name.startswith("Klíma - "):
+        return None
+    irs = [d["id"] for d in devs if d["name"] == "Smart IR - " + name[len("Klíma - "):]]
+    return (ac, irs[0]) if len(irs) == 1 else None
 
 
 def turn_off(tc, ac: str, ir: str, dry: bool = False) -> dict:
@@ -45,20 +57,24 @@ def turn_off(tc, ac: str, ir: str, dry: bool = False) -> dict:
 
 def main() -> int:
     pw = password_from_env()
-    pink = os.environ.get("AC", "K3")
-    ac_name, ir_name = ACS[pink]
-    devs = read_encrypted_json(ROOT / "data/o2b/devices.json.enc", pw)["devices"]
-    ids = {n: [d["id"] for d in devs if d["name"] == n] for n in (ac_name, ir_name)}
-    if any(len(v) != 1 for v in ids.values()):
+    pinks = os.environ.get("AC", "K3").split("+")
+    found = read_encrypted_json(ROOT / "data/o2b/devices.json.enc", pw)
+    ids = [pair(found, p) for p in pinks]
+    if not all(ids):
         print("HIBA: az eszköz nem egyértelmű, semmi nem történt.")
         return 1
     dry = os.environ.get("CONFIRM") != "IGEN"
-    res = turn_off(TuyaClient.from_env(), ids[ac_name][0], ids[ir_name][0], dry)
-    write_encrypted_json(OUT, {"at": datetime.now(timezone.utc).isoformat(), "pink": pink, "dry": dry, **res}, pw)
-    for s in res["steps"]:
-        print(s["step"], "OK" if s["ok"] else "HIBA " + s.get("error", ""))
-    print("Próba." if dry else "KI parancs elküldve." if res["sent"] else "A parancs NEM ment ki.")
-    return 0 if dry or res["sent"] else 1
+    tc, out = TuyaClient.from_env(), []
+    for n, (pink, (ac, ir)) in enumerate(zip(pinks, ids)):
+        if n:
+            time.sleep(GAP_S)
+        res = turn_off(tc, ac, ir, dry)
+        out.append({"pink": pink, "at": datetime.now(timezone.utc).isoformat(), **res})
+        for st in res["steps"]:
+            print(pink, st["step"], "OK" if st["ok"] else "HIBA " + st.get("error", ""))
+        print(pink, "Próba." if dry else "KI parancs elküldve." if res["sent"] else "HIBA: a parancs NEM ment ki.")
+    write_encrypted_json(OUT, {"at": datetime.now(timezone.utc).isoformat(), "dry": dry, "acs": out}, pw)
+    return 0 if dry or all(o["sent"] for o in out) else 1
 
 
 if __name__ == "__main__":

@@ -10,9 +10,9 @@ on:
         description: "IGEN = kiküldi a KI parancsot; üresen csak próba"
         default: ""
       ac:
-        description: "Klíma (K3 = kagyló szoba)"
+        description: "Klíma (K3 = kagyló szoba, K4 = gyerekszoba; K3+K4 = egymás után)"
         type: choice
-        options: [K3]
+        options: [K3, K4, K3+K4]
         default: K3
 
 permissions:
