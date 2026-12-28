@@ -34,6 +34,9 @@ const EMPTY_FLOOR_C = 19.0;
 const MIN_OFF_H = 3.0, MIN_ON_H = 4.0;
 const MAX_ACTIONS_24H = 8;
 const OVERRIDE_H = 4.0, STAGE3_H = 3.0;
+// Melegebbet kérő vendégnél (legalább +1 °C) az 1-es fokozat 7 és 23 óra között végig megy, hogy ne találja kikapcsolva
+// a kályhát (a tulaj, 2026.12.28). Kivétel: 23 °C-os plafon, nyitott szobaablak, saját kikapcsolása, levezetés.
+export const DAY_ON_PREF = 1.0, DAY_ON_FROM = 7, DAY_ON_TO = 23;
 const WINDOWS = ["7", "8", "9", "10"];
 export const ROOM_WINDOWS = ["8", "9", "10"];   // a konyhaablak (7) nem számít (a tulaj, 2026.12.26)
 const LOG_KEEP_DAYS = 120;
@@ -498,12 +501,16 @@ export function presenceRecentOf(presT: number | null, rows: { end_date: string 
  *  meleg szoba, gáz, levezetés), ha az előrejelzés szerint a nagy szoba emiatt 20 °C alá hűlne. */
 export function decide(c: Ctx): [string, string] {
   const [act, why] = rules(c);
-  if ((act !== "off" && act !== "pause") || !c.fc || c.t2 == null || !(c.guest_key || c.presence_recent)) return [act, why];
+  if (act !== "off" && act !== "pause") return [act, why];
+  if (!c.fc && dayOn(c) && ![CAP_TAG, HI_TAG, WIN_TAG, "levezetés"].some((x) => why.startsWith(x)))
+    return ["none", "BE marad: a vendég melegebbet kér, nappal az 1-es végig megy"];
+  if (!c.fc || c.t2 == null || !(c.guest_key || c.presence_recent)) return [act, why];
   if (why.startsWith(CAP_TAG) || why.startsWith(HI_TAG) || why.startsWith(WIN_TAG)) return [act, why];
   const left = c.checkout != null && c.now < c.checkout ? (c.checkout - c.now) / H : 99;
   const winding = why.startsWith("levezetés");
   if (!winding && warmFresh(c))
     return ["none", `BE marad: a vendég ${f1((c.now - (c.warm_at as number)) / H)} órája jelezte, hogy fázik (most ${f1(c.t2)} °C)`];
+  if (!winding && dayOn(c)) return ["none", `BE marad: a vendég melegebbet kér, nappal az 1-es végig megy (most ${f1(c.t2)} °C)`];
   const n = Math.min(FLOOR_H, left), low = minIn(c.fc.off, n);
   if (low >= LOW_C + (winding ? 0 : FLOOR_OFF)) return [act, why];
   return ["none", `BE marad: ha most KI, ${f1(n)} órán belül ${f1(low)} °C-ig hűlne (alsó határ 20 °C); most ${f1(c.t2)} °C`];
@@ -511,6 +518,9 @@ export function decide(c: Ctx): [string, string] {
 
 /** Friss-e a vendég „fázom” jele: 4 órán belül tekerte fel, és azóta nem kapcsolta ki teljesen. */
 export const warmFresh = (c: Ctx) => !!c.guest_key && c.warm_at != null && c.now - c.warm_at >= 0 && c.now - c.warm_at < OVERRIDE_H * H;
+
+/** Nappal végig BE: a vendég legalább kétszer jelezte, hogy fázik (az eltolás legalább +1). */
+export const dayOn = (c: Ctx) => { const h = bp(c.now).h; return !!c.guest_key && (c.pref ?? 0) >= DAY_ON_PREF && h >= DAY_ON_FROM && h < DAY_ON_TO; };
 
 function rules(c: Ctx): [string, string] {
   const now = c.now, t2 = c.t2, tr = c.tr2, t3 = c.t3;
@@ -534,7 +544,7 @@ function rules(c: Ctx): [string, string] {
   const byHand = !!ov && ov.kind === "on" && ov.guest_key === c.guest_key;
   // friss „fázom” jel (4 órán belüli feltekerés): a saját határunk helyett a 23 °C-os plafon él, akkor is, ha azóta
   // mi vettük le a 3. fokozatot, vagy ő maga vette vissza 1-esre (2026.12.28. 19:37 esete)
-  const guestOn = byHand || warmFresh(c);
+  const guestOn = byHand || warmFresh(c) || dayOn(c);
   const hardOk = (c.actions_24h || 0) < HARD_MAX_24H;
   if (on) {
     // felül: a vendég kézi fűtése 23 °C-ig mehet, a miénk 22,5-ig; fokozatonként csak annyit veszünk le, amennyi kell
@@ -641,6 +651,10 @@ function rules(c: Ctx): [string, string] {
     if (pArr < lo) return ["on1", `érkezés ${when}: most ${f1(t2)} °C, érkezéskor kb. ${f1(pArr)} lenne, cél ${lo}-${hi}: előfűtés 1-es fokozattal`];
     return ["none", `érkezés ${when}: most ${f1(t2)} °C, érkezéskor kb. ${f1(pArr)}, cél ${lo}-${hi}: nem kell előfűtés`];
   }
+
+  // nappal végig BE a melegebbet kérő vendégnél; a plafon miatti KI után a teljes pihenőt megvárjuk, hogy ne ingázzon
+  if (!on && dayOn(c) && !airing && sinceLast >= 0.98 && !(last?.cap && resting) && peakAt(c, 1) < CAP_C - 0.2)
+    return ["on1", `a vendég melegebbet kér (+${f1(pf)} °C), nappal az 1-es végig megy: most ${f1(t2)} °C, BE`];
 
   // 5. termosztát az előrejelzésből (2026.12.26): nem a mostani hőfok számít, hanem hogy hova érkezik. A kályha 3-5
   // óra késéssel hat: BE, ha nélküle 3-5 óra múlva a sáv alá érne; KI, ha nélküle is a sávban marad, vagy túlmenne.

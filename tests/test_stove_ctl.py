@@ -451,7 +451,17 @@ def test_masfel_fok_es_friss_jel():
     b = dict(now=n, checkout=datetime(2026, 12, 29, 10, tzinfo=BUDAPEST), t2=21.7, t3=35.2, pref=1.0, fc=f,
              warm_at=n - timedelta(minutes=30))
     assert decide(ctx(**b))[0] == "none"
-    off = dict(b, stage=0, t2=22.2, pref=1.5, last_action={"kind": "off", "at": n - timedelta(hours=1.5)})
+    off = dict(b, stage=0, t2=21.3, pref=0.5, last_action={"kind": "off", "at": n - timedelta(hours=1.5)})
     assert decide(ctx(**off))[0] == "on1" and decide(ctx(**dict(off, warm_at=None)))[0] == "none"
     assert warm_at([{"kind": "on", "at": 1, "stage": 2}, {"kind": "off", "at": 2, "stage": 1}, {"kind": "air", "at": 3}]) == 1
     assert warm_at([{"kind": "on", "at": 1, "stage": 2}, {"kind": "off", "at": 2, "stage": 0}]) is None
+
+
+def test_nappal_vegig_be_a_melegebbet_keronel():
+    n = datetime(2026, 12, 11, 13, tzinfo=BUDAPEST)
+    f = {k: [22.4] * 6 for k in ("off", "one", "two", "three")}
+    b = dict(now=n, checkout=datetime(2026, 12, 13, 10, tzinfo=BUDAPEST), t2=22.4, t3=33.0, stage=1, fc=f,
+             last_action={"kind": "on", "at": n - timedelta(hours=9)})
+    assert [decide(ctx(**dict(b, pref=p)))[0] for p in (0.5, 1.0)] == ["off", "none"]
+    off = dict(b, stage=0, pref=1.0, last_action={"kind": "off", "at": n - timedelta(hours=1.2)})
+    assert decide(ctx(**off))[0] == "on1" and decide(ctx(**dict(off, now=n.replace(hour=23), last_action=None)))[0] == "none"

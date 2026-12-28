@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { airings, lowOnOne, ownMax, staffTime, warmAt, airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { dayOn, airings, lowOnOne, ownMax, staffTime, warmAt, airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -496,11 +496,11 @@ Deno.test("friss jel: 4 óráig legalább az 1-es marad", () => {
   assertEquals(a(ctx({ ...base, warm_at: now - 0.5 * H, win_open_h: 0.3 })), "off");                                   // a nyitott ablak is
   assertEquals(a(ctx({ ...base, warm_at: now - 5 * H, t2: 22.4, override: null, pref: 0 })), "off");                    // 4 óra után nem véd
   // mi kapcsoltuk KI, a szoba a sáv alatt: 1 óra után vissza BE; ablaknál, pihenő elején, meleg szobánál nem
-  const off = { ...base, stage: 0, t2: 22.2, pref: 1.5, override: null, warm_at: now - H, last_action: { kind: "off", at: now - 1.5 * H } };
+  const off = { ...base, stage: 0, t2: 21.3, pref: 0.5, override: null, warm_at: now - H, last_action: { kind: "off", at: now - 1.5 * H } };
   assertEquals(a(ctx(off)), "on1");
   assertEquals(a(ctx({ ...off, windows_open: true })), "none");
   assertEquals(a(ctx({ ...off, last_action: { kind: "off", at: now - 0.5 * H } })), "none");
-  assertEquals(a(ctx({ ...off, t2: 22.6 })), "none");
+  assertEquals(a(ctx({ ...off, t2: 21.6 })), "none");
   assertEquals(a(ctx({ ...off, warm_at: null })), "none");
   // levezetés: a jel nem tartja bekapcsolva
   const m = B("2026-12-29", 7, 7);
@@ -537,4 +537,26 @@ Deno.test("3 órája a célsáv alatt az 1-essel: kérdezzük a tulajt", () => {
   const rows = (o = {}) => Array.from({ length: 7 }, (_, i) => ({ t: T0 - (6 - i) * H / 2, stage: 1, t2: 21.5, band: [22, 22.5] as [number, number], win: false, ...(i === 3 ? o : {}) }));
   assert(lowOnOne(rows(), T0)); assert(!lowOnOne(rows({ t2: 22 }), T0)); assert(!lowOnOne(rows({ stage: 2 }), T0));
   assert(!lowOnOne(rows({ win: true }), T0)); assert(!lowOnOne(rows().slice(2), T0)); assert(!lowOnOne([], T0));
+});
+
+Deno.test("melegebbet kérő vendég: 7 és 23 óra között az 1-es végig megy", () => {
+  const f = (one: number[]) => ({ off: one.map((x, i) => x - 0.05 * i), one, now: one });
+  const warm = f([22.4, 22.4, 22.4, 22.4, 22.4, 22.4]), day = B("2026-12-11", 13), co = B("2026-12-13", 10);
+  const on = { now: day, checkout: co, t2: 22.4, t3: 33, stage: 1, last_action: { kind: "on", at: day - 9 * H }, fc: warm };
+  assertEquals(a(ctx({ ...on, pref: 0.5 })), "off");                         // egy jel még nem elég
+  assertEquals(a(ctx({ ...on, pref: 1 })), "none");
+  assertEquals(a(ctx({ ...on, pref: 1, gas_high: true })), "none");
+  assertEquals(a(ctx({ ...on, pref: 1, win_open_h: 0.3 })), "off");
+  assertEquals(a(ctx({ ...on, pref: 1, t2: 22.9, fc: f([23, 23, 23, 23, 23, 23]) })), "off");
+  assertEquals(a(ctx({ ...on, pref: 1, checkout: day + 3 * H })), "off");    // levezetés
+  assertEquals(a(ctx({ ...on, pref: 1, guest_key: null, checkout: null })), "off");
+  const off = { ...on, stage: 0, pref: 1, last_action: { kind: "off", at: day - 1.2 * H } };
+  assertEquals(a(ctx(off)), "on1");
+  assertEquals(a(ctx({ ...off, last_action: { kind: "off", at: day - 0.5 * H } })), "none");
+  assertEquals(a(ctx({ ...off, last_action: { kind: "off", at: day - 1.2 * H, cap: true } })), "none");
+  assertEquals(a(ctx({ ...off, fc: f([22.7, 22.7, 22.7, 22.7, 22.7, 22.7]) })), "none");
+  assertEquals(a(ctx({ ...off, windows_open: true })), "none");
+  assertEquals(a(ctx({ ...off, override: { kind: "off", at: day - 6 * H, guest_key: GK, stage: 0 } })), "none");   // ő kapcsolta KI
+  assertEquals(a(ctx({ ...off, auto_24h: 8 })), "none");
+  for (const [h, w] of [[6, false], [7, true], [22, true], [23, false]] as [number, boolean][]) assertEquals(dayOn(ctx({ now: B("2026-12-11", h), pref: 1 })), w);
 });

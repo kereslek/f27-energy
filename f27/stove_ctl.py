@@ -65,6 +65,8 @@ MIN_OFF_H, MIN_ON_H = 3.0, 4.0
 MAX_ACTIONS_24H = 8
 OVERRIDE_H = 4.0
 STAGE3_H = 3.0
+# Melegebbet kérő vendégnél (legalább +1 °C) az 1-es 7 és 23 óra között végig megy (a tulaj, 2026.12.28)
+DAY_ON_PREF, DAY_ON_FROM, DAY_ON_TO = 1.0, 7, 23
 WINDOWS = ("7", "8", "9", "10")
 ROOM_WINDOWS = ("8", "9", "10")   # a konyhaablak (7) nem számít (a tulaj, 2026.12.26)
 LOG_KEEP = 2000
@@ -124,6 +126,12 @@ def warm_fresh(ctx: dict) -> bool:
     """4 órán belül feltekerte-e a vendég a kályhát (és azóta nem kapcsolta ki teljesen)."""
     w = ctx.get("warm_at")
     return bool(ctx.get("guest_key")) and w is not None and 0 <= (ctx["now"] - w).total_seconds() / 3600 < OVERRIDE_H
+
+
+def day_on(ctx: dict) -> bool:
+    """Nappal végig BE: a vendég legalább kétszer jelezte, hogy fázik (az eltolás legalább +1)."""
+    return bool(ctx.get("guest_key")) and (ctx.get("pref") or 0.0) >= DAY_ON_PREF \
+        and DAY_ON_FROM <= ctx["now"].astimezone(BUDAPEST).hour < DAY_ON_TO
 
 
 def warm_at(gs: list[dict], mine: list[float] = ()) -> float | None:
@@ -430,6 +438,8 @@ def decide(ctx: dict) -> tuple[str, str]:
     előrejelzés (ctx["fc"]) szerint a nagy szoba emiatt 20 °C alá hűlne."""
     act, why = _rules(ctx)
     fc = ctx.get("fc")
+    if act in ("off", "pause") and not fc and day_on(ctx) and not why.startswith((CAP_TAG, HI_TAG, WIN_TAG, "levezetés")):
+        return "none", "BE marad: a vendég melegebbet kér, nappal az 1-es végig megy"
     if act not in ("off", "pause") or not fc or ctx.get("t2") is None \
             or not (ctx.get("guest_key") or ctx.get("presence_recent")) or why.startswith((CAP_TAG, HI_TAG, WIN_TAG)):
         return act, why
@@ -437,6 +447,8 @@ def decide(ctx: dict) -> tuple[str, str]:
     left = (co - now).total_seconds() / 3600 if co and now < co else 99
     if warm_fresh(ctx) and not why.startswith("levezetés"):
         return "none", f"BE marad: a vendég {(now - ctx['warm_at']).total_seconds() / 3600:.1f} órája jelezte, hogy fázik (most {ctx['t2']:.1f} °C)"
+    if day_on(ctx) and not why.startswith("levezetés"):
+        return "none", f"BE marad: a vendég melegebbet kér, nappal az 1-es végig megy (most {ctx['t2']:.1f} °C)"
     n = min(FLOOR_H, left)
     low = min_in(fc["off"], n)
     if low >= LOW_C + (0.0 if why.startswith("levezetés") else FLOOR_OFF):
@@ -475,7 +487,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
     # 0. kemény határok: minden kímélő várakozást felülírnak (a napi 8-as korlátot is, de legfeljebb 12 / 24 óra)
     inside = bool(ctx.get("guest_key")) or bool(ctx.get("presence_recent"))
     by_hand = bool(ov) and ov.get("kind") == "on" and ov.get("guest_key") == ctx.get("guest_key")
-    guest_on = by_hand or warm_fresh(ctx)     # friss „fázom” jel: a saját határunk helyett a 23 °C-os plafon él
+    guest_on = by_hand or warm_fresh(ctx) or day_on(ctx)     # friss „fázom” jel: a saját határunk helyett a 23 °C-os plafon él
     hard_ok = (ctx.get("actions_24h") or 0) < HARD_MAX_24H
     if on:
         own = own_max(pf)
@@ -592,6 +604,11 @@ def _rules(ctx: dict) -> tuple[str, str]:
         if p_arr < lo:
             return "on1", f"érkezés {when}: most {t2:.1f} °C, érkezéskor kb. {p_arr:.1f} lenne, cél {lo}-{hi}: előfűtés 1-es fokozattal"
         return "none", f"érkezés {when}: most {t2:.1f} °C, érkezéskor kb. {p_arr:.1f}, cél {lo}-{hi}: nem kell előfűtés"
+
+    # nappal végig BE a melegebbet kérő vendégnél; a plafon miatti KI után a teljes pihenőt megvárjuk
+    if not on and day_on(ctx) and not airing and since_last >= 0.98 and not (last.get("cap") and resting) \
+            and peak_at(ctx, 1) < CAP_C - 0.2:
+        return "on1", f"a vendég melegebbet kér ({pf:+.1f} °C), nappal az 1-es végig megy: most {t2:.1f} °C, BE"
 
     # 5. termosztát az előrejelzésből (2026.12.26): nem a mostani hőfok számít, hanem hogy hova érkezik. A kályha 3-5
     # óra késéssel hat: BE, ha nélküle 3-5 óra múlva a sáv alá érne; KI, ha nélküle is a sávban marad, vagy túlmenne.
