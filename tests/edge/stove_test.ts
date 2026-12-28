@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { airings, lowOnOne, ownMax, staffTime, warmAt, airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -357,11 +357,11 @@ Deno.test("felső határ az előrejelzésből (2026.12.26. 19:37 esete: nem kapc
 
 // ---- célsáv a vendég gesztusaiból, nyitott ablak, előrejelzéses termosztát (2026.12.26) ----------------------
 const G = (h: number, kind: string, stage: number, from: number, t2 = 20.8, x = {}) => ({ at: T0 + h * H, kind, stage, from, t2, ...x });
-Deno.test("gesztusok: fél fok jelenként, legfeljebb egy fok", () => {
+Deno.test("gesztusok: fél fok jelenként, felfelé legfeljebb másfél, lefelé egy fok", () => {
   assertEquals(prefOf([]).off, 0);
   assertEquals(prefOf([G(0, "on", 1, 0)]).off, 0.5);
   assertEquals(prefOf([G(0, "on", 1, 0), G(1, "on", 3, 1)]).off, 0.5);                       // egy jel
-  assertEquals(prefOf([G(0, "on", 1, 0), G(5, "on", 2, 1), G(10, "on", 3, 2)]).off, 1);
+  assertEquals(prefOf([G(0, "on", 1, 0), G(5, "on", 2, 1), G(10, "on", 3, 2)]).off, 1.5);
   assertEquals(prefOf([G(0, "off", 0, 1, 21.3)]).off, -0.5);
   assertEquals(prefOf([G(0, "on", 3, 1), G(4, "off", 1, 3)]).off, 0.5);                      // a saját feltekerés visszavétele
   assertEquals(prefOf([G(0, "on", 3, 1), G(4, "off", 0, 3, 21.5)]).off, 0);                  // teljes KI: meggondolta magát
@@ -465,4 +465,76 @@ Deno.test("gázkonvektor becslése a polc és a kis szoba különbségéből", (
   assert(gasPower(p(23, 19), p(21, 19), T0)!.kw > 1.8);                   // gyors felfűtés
   assert(Math.abs(hi.m3h * 24 - 4.3) < 0.3 && hi.fth > 12 && hi.fth < 22);
   assertEquals(gasPower([], p(19), T0), null);
+});
+
+// ---- 2026.12.28: másfél fokos sáv, friss jel védelme, szellőztetés mint gyenge jel ---------------------------
+Deno.test("harmadik jel: +1,5, többet nem; 22,5 °C fölött nem számít", () => {
+  const three = [G(0, "on", 1, 0), G(5, "on", 2, 1), G(10, "on", 3, 2, 22.1)];
+  assertEquals(prefOf(three).off, 1.5);
+  assertEquals(prefOf([...three, G(15, "on", 3, 1)]).off, 1.5);
+  assertEquals(prefOf([...three.slice(0, 2), G(10, "on", 3, 2, 22.5)]).off, 1);
+  assertEquals(prefOf([G(0, "off", 0, 1, 21), G(5, "off", 0, 1, 21), G(10, "off", 0, 1, 21)]).off, -1);
+  assertEquals(band(T0, 1.5), [22.5, 23]); assertEquals(band(B("2026-12-12", 23), 1.5), [21.5, 22]);
+  assertEquals([0, 0.5, 1, 1.5, -1].map((x) => Math.round(ownMax(x) * 10) / 10), [22.5, 22.5, 22.8, 23, 22.5]);
+});
+Deno.test("a mostani vendég valódi gesztusai (12.27-28): +1,5", () => {
+  const g = (d: string, h: number, mi: number, kind: string, from: number, stage: number, t2: number) => ({ at: B(d, h, mi), kind, from, stage, t2, win: false });
+  const r = [g("2026-12-27", 9, 37, "on", 1, 3, 20.4), g("2026-12-27", 17, 7, "on", 1, 3, 21.9), g("2026-12-28", 0, 37, "on", 0, 3, 22.1),
+    g("2026-12-28", 1, 7, "off", 2, 1, 22.1), g("2026-12-28", 16, 7, "on", 1, 2, 21.4), g("2026-12-28", 19, 6, "on", 2, 3, 21.7), g("2026-12-28", 19, 37, "off", 2, 1, 21.7)];
+  assertEquals(prefOf(r), { off: 1.5, why: ["+", "+", "+", "visszavétel", "+", "3 órán belül", "visszavétel"] });
+  assertEquals(warmAt(r), B("2026-12-28", 19, 6));
+});
+Deno.test("friss jel: 4 óráig legalább az 1-es marad", () => {
+  const f = (one: number[], off = one) => ({ off, one, now: one, two: one.map((x) => x + 0.5), three: one.map((x) => x + 1) });
+  // 2026.12.28. 19:37: 21,7 °C, a vendég visszavette 1-esre, a várható csúcs 22,6: eddig KI, most marad
+  const now = B("2026-12-28", 19, 37), base = { now, checkout: B("2026-12-29", 10), t2: 21.7, t3: 35.2, pref: 1,
+    last_action: { kind: "off", at: now - 0.5 * H, cap: true }, override: { kind: "off", at: now, guest_key: GK, stage: 1 },
+    fc: f([21.99, 22.18, 22.28, 22.35, 22.39, 22.41]) };
+  assertEquals(a(ctx({ ...base, warm_at: now - 0.5 * H })), "none");
+  assertEquals(a(ctx({ ...base, warm_at: now - 0.5 * H, override: null, fc: f([22.4, 22.6, 22.7, 22.7, 22.7, 22.7]) })), "none");
+  assertEquals(a(ctx({ ...base, warm_at: now - 0.5 * H, fc: f([22.4, 22.6, 22.8, 22.9, 22.9, 22.9]) })), "off");      // a 23-as plafon erősebb
+  assertEquals(a(ctx({ ...base, warm_at: now - 0.5 * H, win_open_h: 0.3 })), "off");                                   // a nyitott ablak is
+  assertEquals(a(ctx({ ...base, warm_at: now - 5 * H, t2: 22.4, override: null, pref: 0 })), "off");                    // 4 óra után nem véd
+  // mi kapcsoltuk KI, a szoba a sáv alatt: 1 óra után vissza BE; ablaknál, pihenő elején, meleg szobánál nem
+  const off = { ...base, stage: 0, t2: 22.2, pref: 1.5, override: null, warm_at: now - H, last_action: { kind: "off", at: now - 1.5 * H } };
+  assertEquals(a(ctx(off)), "on1");
+  assertEquals(a(ctx({ ...off, windows_open: true })), "none");
+  assertEquals(a(ctx({ ...off, last_action: { kind: "off", at: now - 0.5 * H } })), "none");
+  assertEquals(a(ctx({ ...off, t2: 22.6 })), "none");
+  assertEquals(a(ctx({ ...off, warm_at: null })), "none");
+  // levezetés: a jel nem tartja bekapcsolva
+  const m = B("2026-12-29", 7, 7);
+  assertEquals(a(ctx({ ...base, now: m, next_arrival: B("2026-12-29", 15), override: null, last_action: null, warm_at: m - H, fc: f([21.8, 21.7, 21.6, 21.5, 21.4, 21.3]) })), "off");
+  assertEquals(warmAt([G(0, "on", 2, 1), G(1, "off", 1, 2)]), T0); assertEquals(warmAt([G(0, "on", 2, 1), G(1, "off", 0, 2)]), null);
+});
+Deno.test("szellőztetés: egy nem visz le, kettő igen; a kikapcsolással együtt egy jel", () => {
+  const A = (h: number, x = {}) => G(h, "air", 1, 1, 22.6, { min: 20, ...x });
+  assertEquals(prefOf([A(0)]).off, 0);
+  assertEquals(prefOf([A(0), A(2)]).off, 0);
+  assertEquals(prefOf([A(0), A(5)]).off, -0.5);
+  assertEquals(prefOf([A(0), A(25)]).off, 0);
+  assertEquals(prefOf([A(0, { skip: "takarító" }), A(5)]), { off: 0, why: ["takarító", "szellőztetés"] });
+  assertEquals(prefOf([A(0), G(1, "off", 0, 1, 22.4, { win: true })]).off, -0.5);
+  assertEquals(prefOf([A(0), A(5), G(6, "off", 0, 1, 22.4)]).off, -0.5);
+  assertEquals(prefOf([G(0, "off", 0, 1, 22, { left: true })]), { off: 0, why: ["elmentek"] });
+  assertEquals(prefOf([G(0, "on", 1, 0), G(4, "on", 2, 1), A(6), G(12, "on", 3, 1)]).off, 1);       // friss szellőztetés: nincs +1,5
+  assertEquals(prefOf([G(0, "on", 1, 0), G(4, "on", 2, 1), A(6), G(31, "on", 3, 1)]).off, 1.5);
+});
+Deno.test("szellőztetések a naplóból és a takarítóidő", () => {
+  const r = (pink: string, min: number, open: boolean) => ({ pink, t: T0 + min * 60000, open });
+  assertEquals(airings([r("9", 0, true), r("9", 13, false)], T0 + H), []);
+  assertEquals(airings([r("9", 0, true), r("9", 10, false), r("9", 15, true), r("9", 25, false)], T0 + H).map((x) => x.min), [20]);
+  assertEquals(airings([r("9", 0, true), r("10", 0, true), r("9", 19, false), r("10", 19, false)], T0 + H).map((x) => x.min), [19]);
+  assertEquals(airings([r("8", 0, true), r("7", 0, true)], T0 + H), []);
+  assertEquals(airings([r("9", 0, true)], T0 + H).map((x) => x.min), [60]);
+  const b = [{ start_date: "2026-12-18", end_date: "2026-12-20" }, { start_date: "2026-12-26", end_date: "2026-12-29" }, { start_date: "2026-12-29", end_date: "2027-01-05" }];
+  const s = (d: string, h: number) => staffTime(b, B(d, h));
+  assert(s("2026-12-20", 15)); assert(s("2026-12-20", 17)); assert(!s("2026-12-20", 8)); assert(!s("2026-12-19", 12));
+  assert(s("2026-12-26", 14)); assert(!s("2026-12-26", 16)); assert(s("2026-12-29", 12)); assert(!s("2026-12-29", 17)); assert(!s("2026-12-29", 9));
+  assert(s("2026-12-22", 12)); assert(!s("2026-12-30", 12));
+});
+Deno.test("3 órája a célsáv alatt az 1-essel: kérdezzük a tulajt", () => {
+  const rows = (o = {}) => Array.from({ length: 7 }, (_, i) => ({ t: T0 - (6 - i) * H / 2, stage: 1, t2: 21.5, band: [22, 22.5] as [number, number], win: false, ...(i === 3 ? o : {}) }));
+  assert(lowOnOne(rows(), T0)); assert(!lowOnOne(rows({ t2: 22 }), T0)); assert(!lowOnOne(rows({ stage: 2 }), T0));
+  assert(!lowOnOne(rows({ win: true }), T0)); assert(!lowOnOne(rows().slice(2), T0)); assert(!lowOnOne([], T0));
 });

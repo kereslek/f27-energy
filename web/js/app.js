@@ -2277,9 +2277,9 @@
       var tg = st.live && st.role === 'owner' && st.stTgt, tgt = { has: !!tg, gas: '', text: '', tip: '', mine: function () { self.stoveMine(); } };
       if (tg) {
         var hB = +new Date(now).toLocaleString('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', hour12: false }) % 24;
-        var tLo = Math.max(20, Math.min(22, (hB >= 22 || hB < 6 ? 20 : 21) + (+tg.off || 0)));
+        var tLo = Math.max(20, Math.min(22.5, (hB >= 22 || hB < 6 ? 20 : 21) + (+tg.off || 0)));
         tgt.text = 'Cél ' + fmtNum(tLo, 1) + '-' + fmtNum(tLo + 0.5, 1) + ' °C' + (+tg.off ? ' · vendég ' + (tg.off > 0 ? '+' : '-') + fmtNum(Math.abs(tg.off), 1) : '') + (tg.win ? ' · nyitott ablak' : '');
-        tgt.tip = 'A nagy szoba célsávja: nappal 21-21,5, éjjel 20-20,5 °C. A vendég kapcsolásai fél fokonként, legfeljebb egy fokkal tolják el.';
+        tgt.tip = 'A nagy szoba célsávja: nappal 21-21,5, éjjel 20-20,5 °C. A vendég kapcsolásai fél fokonként tolják el, lefelé legfeljebb 1, felfelé 1,5 °C-kal.';
         // gázkonvektor: becslés a polc és a kis szoba különbségéből (030)
         var gz = tg.gas, gOld = !gz || !gz.at || now - Date.parse(gz.at) > 90 * 60000;
         tgt.gas = gOld ? 'Gázkonvektor: nincs friss becslés'

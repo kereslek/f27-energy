@@ -7,9 +7,9 @@
 //     külön hívással, a telepítő workflow-ból);
 //   * KI: a BE álló fokozatokat egyenként (3, 2, 1), 3,5 mp-re;
 //   * kímélés: KI után 3, BE után 4 óra, 24 órán belül legfeljebb 8 művelet; a vendég kézi kapcsolását tiszteli;
-//   * célsáv (2026.12.26): nappal 21-21,5, éjjel 20-20,5 °C, a vendég gesztusai szerint ±1 °C (prefOf);
+//   * célsáv (2026.12.26): nappal 21-21,5, éjjel 20-20,5 °C, a vendég gesztusai szerint -1 és +1,5 °C között (prefOf);
 //   * szobaablak 15 perce nyitva: a kályha KI, bárki kapcsolta be; becsukás után 15 perccel újra dönt;
-//   * kemény határok (2026.12.19): a vendég kézzel legfeljebb 23 °C-ig fűthet, a rendszer magától 22,5-ig,
+//   * kemény határok (2026.12.19): a vendég kézzel legfeljebb 23 °C-ig fűthet, a rendszer magától 22,5-ig (melegebbet kérő vendégnél a célsáv teteje + 0,3-ig),
 //     és amíg vendég van bent, a nagy szoba nem mehet 20 °C alá; előre, a 6 órás előrejelzés szerint (forecast).
 // Mód (edge_state "stove_mode"): "ki" = nem fut, "szaraz" = csak dönt és naplóz, "dontes" = kapcsol is.
 // Állapot: edge_state "stove"; napló: stove_log tábla (csak titkos kulccsal). Kapcsolásról és hibáról push (ntfy).
@@ -51,6 +51,9 @@ const SYNC_FRESH_MS = 3 * H;
 export const CAP_C = 23.0;
 export const CAP_HARD_C = 23.5;                 // ide-oda védelem alatt is: ennél melegebben azonnal KI
 export const OWN_MAX_C = 22.5;
+/** A rendszer saját felső határa: 22,5 °C, melegebbet kérő vendégnél a nappali célsáv teteje + 0,3 (2026.12.28: +1-nél a
+ *  sáv teteje és a határ egybeesett, ezért túl korán vettünk vissza), de legfeljebb a 23 °C-os plafon. */
+export const ownMax = (pref = 0) => Math.min(CAP_C, Math.max(OWN_MAX_C, 21.8 + pref));
 export const LOW_C = 20.0;
 /** A tulaj kérései (kézi módok) nem fogyasztják a termosztát napi 8 kapcsolását, a 12-es korlátba beleszámítanak (2026.12.26). */
 export const OWNER_MODES = ["be2", "le1", "le2", "ures"];
@@ -59,16 +62,20 @@ const HARD_MAX_24H = 12;                        // a határok miatti kapcsoláss
 const CAP_REARM_H = 1.0;                        // ha a vendég a plafon után újra bekapcsolja: 1 órát vár
 const CAP_LAG_H = 4.0, CAP_TRANSIT_H = 1.5;     // a kályha hője 3-5 óra alatt ér a nagy szobába
 export const CAP_TAG = "23 °C-os plafon";
-export const HI_TAG = "22,5 °C-os felső határ";
+export const HI_TAG = "saját felső határ";
 export const LO_TAG = "20 °C-os alsó határ";
 // Nyitott szobaablak (a tulaj, 2026.12.26: ne fűtsön egyszerre és szellőztessen)
 export const WIN_TAG = "nyitott ablak";
 export const WIN_OPEN_H = 0.25, WIN_BACK_H = 0.25;   // 15 perc nyitva: KI; 15 perccel a becsukás után dönt újra
 export const WIN_MAX_OFFS = 2;                       // egy szellőztetés alatt legfeljebb kétszer kapcsoljuk le
 const WIN_LONG_H = 2;                                // ennyi nyitott ablak után push (beragadt érzékelő is lehet)
-// A vendég gesztusai: foglalásonként 0-ról indul az eltolás, jelenként fél fok, legfeljebb ±1 °C
-export const PREF_STEP = 0.5, PREF_MAX = 1.0, PREF_GAP_H = 3, PREF_WARM_C = 22.0, PREF_BOOST_H = 12, MINE_H = 2;
+// A vendég gesztusai: foglalásonként 0-ról indul az eltolás, jelenként fél fok, -1 és +1,5 °C között (a tulaj, 2026.12.28)
+export const PREF_STEP = 0.5, PREF_MAX = 1.5, PREF_MIN = -1.0, PREF_GAP_H = 3, PREF_WARM_C = 22.5, PREF_BOOST_H = 12, MINE_H = 2;
 export const AIRED_MIN = 5;   // ennyi percnél rövidebb ablaknyitás nem szellőztetés (a tulaj, 2026.12.27)
+
+// Szellőztetés mint gyenge „melegem van” jel (a tulaj, 2026.12.28): a nagy szoba ablaka legalább 15 percig, legalább 22 °C-nál
+export const AIR_MIN = 15, AIR_WARM_C = 22.0, AIR_PAIR_H = 24;
+export const LOW_PUSH_H = 3;  // ennyi ideje a célsáv alatt az 1-es fokozattal: push a tulajnak a 2-esről
 
 // ---- budapesti idő --------------------------------------------------------------------------------------
 const FMT = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit",
@@ -96,15 +103,19 @@ const bpHM = (ms: number) => { const p = bp(ms); return `${pad(p.h)}:${pad(p.mi)
 const f1 = (x: number) => x.toFixed(1);
 
 // ---- tiszta segédek (tesztelhetők) ----------------------------------------------------------------------
-/** Célsáv az adott időpontra (a tulaj, 2026.12.26): nappal 21-21,5, éjjel (22-06) 20-20,5 °C, a vendég eltolásával. */
+/** Célsáv az adott időpontra (a tulaj, 2026.12.26): nappal 21-21,5, éjjel (22-06) 20-20,5 °C, a vendég eltolásával
+ *  (-1 és +1,5 °C között; a legmelegebb sáv nappal 22,5-23, éjjel 21,5-22 °C). */
 export function band(ms: number, pref = 0): [number, number] {
-  const h = bp(ms).h, lo = clamp((h >= 22 || h < 6 ? 20.0 : 21.0) + pref, 20.0, 22.0);
+  const h = bp(ms).h, lo = clamp((h >= 22 || h < 6 ? 20.0 : 21.0) + pref, 20.0, 22.5);
   return [lo, lo + 0.5];
 }
 /** Az érkezés napján 14:30 előtt még a takarító vagy a későn induló előző vendég kapcsol: abból az új vendégre nem tanulunk. */
 export const beforeGuest = (stay: Stay, now: number) => stay.arrival != null && now < stay.arrival - 0.5 * H;
-/** Egy kézi kapcsolás: pre = még az új vendég érkezése előtt (beforeGuest); win = szellőztetés közben vagy utána 1 órán belül (airedMin >= AIRED_MIN); timer = a tulaj időzítője vette le előtte a 3-ast. */
-export type Gest = { at: number; kind: string; stage: number; from: number; t2: number | null; win?: boolean; timer?: boolean; pre?: boolean };
+/** kind = "on" / "off": kézi kapcsolás, "air": szellőztetés a nagy szobában (min = perc, skip = miért nem számít).
+ *  press = a kapcsolás ideje kb. 5 percre; left = a kikapcsolás körül nyílt a bejárati ajtó (elmentek).
+ *  Egy kézi kapcsolás: pre = még az új vendég érkezése előtt (beforeGuest); win = szellőztetés közben vagy utána 1 órán belül (airedMin >= AIRED_MIN); timer = a tulaj időzítője vette le előtte a 3-ast. */
+export type Gest = { at: number; kind: string; stage: number; from: number; t2: number | null; win?: boolean; timer?: boolean; pre?: boolean;
+  press?: number; left?: boolean; min?: number; skip?: string };
 /** Kézi kapcsolás-e: az utoljára LÁTOTT álláshoz mérve (nem a saját utolsó beállításunkhoz: ha a vendég odakapcsol
     vissza, az is gesztus; 2026.12.28). A kiinduló fokozatot adja, vagy null-t. `seen` nélkül (régi állapot) a régi szabály. */
 export function manualFrom(stage: number, mine: number | null, seen: number | null, ov: number | null): number | null {
@@ -113,13 +124,23 @@ export function manualFrom(stage: number, mine: number | null, seen: number | nu
   return stage !== mine && ov !== stage ? mine : null;
 }
 /** A gesztusokból a célsáv eltolása. Nem számít: a tulaj saját kapcsolása (mine: az „Én kapcsoltam” gomb időpontjai),
- *  a szellőztetés közbeni kapcsolás, az időzítő utáni visszakapcsolás, a már meleg (22 °C) szoba feltekerése,
+ *  a szellőztetés közbeni kapcsolás, az időzítő utáni visszakapcsolás, a már meleg (22,5 °C) szoba feltekerése,
  *  a saját feltekerés visszavétele 1-2-es fokozatra, és ugyanaz a jel 3 órán belül. */
 export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: string[] } {
-  let off = 0, up = -Infinity, dn = -Infinity, boost = -Infinity;
+  let off = 0, up = -Infinity, dn = -Infinity, boost = -Infinity, air = -Infinity;
   const why: string[] = [];
   for (const g of gs) {
     let w: string;
+    if (g.kind === "air") {
+      // egy szellőztetés csak a legfelső lépcsőt zárja ki 24 óráig; a második (3 óránál később, 24 órán belül) fél fokkal le
+      if (g.pre || g.skip) { why.push(g.pre ? "érkezés előtt" : g.skip as string); continue; }
+      if (g.at - air >= PREF_GAP_H * H && g.at - air <= AIR_PAIR_H * H && g.at - dn >= PREF_GAP_H * H) { off -= PREF_STEP; dn = g.at; w = "-"; }
+      else w = "szellőztetés";
+      air = g.at;
+      off = clamp(off, PREF_MIN, PREF_MAX);
+      why.push(w);
+      continue;
+    }
     if (mine.some((m) => Math.abs(m - g.at) <= MINE_H * H)) { why.push("tulaj"); continue; }
     if (g.pre) { why.push("érkezés előtt"); continue; }
     if (g.kind === "on") {
@@ -127,17 +148,66 @@ export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: str
       else if (g.timer) w = "időzítő";
       else if (g.t2 != null && g.t2 >= PREF_WARM_C) w = "már meleg";
       else if (g.at - up < PREF_GAP_H * H) w = "3 órán belül";
+      else if (off >= 1 && g.at - air < AIR_PAIR_H * H) w = "szellőztetés után";
       else { off += PREF_STEP; up = g.at; w = "+"; }
       boost = g.at;
-    } else if (g.win) w = "ablak";
+    } else if (g.stage === 0 && g.left) w = "elmentek";
+    else if (g.win && !(g.stage === 0 && g.at - air < PREF_GAP_H * H)) w = "ablak";     // meleg szobában szellőztet és ki is kapcsol: egy jel
     else if (g.stage >= 1 && g.at - boost < PREF_BOOST_H * H) w = "visszavétel";
     else if (g.t2 != null && g.t2 < LOW_C) w = "hideg van";
     else if (g.at - dn < PREF_GAP_H * H) w = "3 órán belül";
     else { off -= PREF_STEP; dn = g.at; w = "-"; }
-    off = clamp(off, -PREF_MAX, PREF_MAX);
+    off = clamp(off, PREF_MIN, PREF_MAX);
     why.push(w);
   }
   return { off, why };
+}
+/** A vendég utolsó „fázom” jele (feltekerés), ha azóta nem kapcsolta ki teljesen: 4 óráig legalább az 1-es marad. */
+export function warmAt(gs: Gest[], mine: number[] = []): number | null {
+  let at: number | null = null;
+  for (const g of gs) {
+    if (g.kind === "air" || g.pre || mine.some((m) => Math.abs(m - g.at) <= MINE_H * H)) continue;
+    if (g.kind === "on") at = g.at;
+    else if (g.stage === 0) at = null;
+  }
+  return at;
+}
+/** A nagy szoba ablakainak (9, 10) összevont szellőztetései: 15 percnél rövidebb szünet nem választja szét őket. */
+export function airings(rows: { pink: string; t: number; open: boolean | null }[], now: number): { at: number; end: number; min: number }[] {
+  const iv: [number, number][] = [];
+  for (const p of ["9", "10"]) {
+    let o: number | null = null;
+    for (const r of rows.filter((x) => x.pink === p && x.open != null && x.t <= now + 60000).sort((x, y) => x.t - y.t)) {
+      if (r.open) o = o ?? r.t;
+      else if (o != null) { iv.push([o, r.t]); o = null; }
+    }
+    if (o != null) iv.push([o, now]);
+  }
+  iv.sort((x, y) => x[0] - y[0]);
+  const out: { at: number; end: number; min: number }[] = [];
+  let to = -Infinity;                                       // eddig számoltuk össze (a két ablak közös ideje csak egyszer)
+  for (const [o, c] of iv) {
+    const l = out[out.length - 1];
+    const add = Math.max(0, c - Math.max(o, to)) / 60000;
+    if (l && o - l.end < 15 * 60000) { l.end = Math.max(l.end, c); l.min += add; }
+    else out.push({ at: o, end: c, min: add });
+    to = Math.max(to, c);
+  }
+  return out.filter((x) => x.min >= AIR_MIN);
+}
+/** Takarítóidő-e (a tulaj, 2026.12.28): a kijelentkezés napján 10-16 óra, az érkezés napján 16 óráig, ha előző éjjel nem volt
+ *  vendég, és minden vendég nélküli nap. */
+export function staffTime(rows: { start_date: string; end_date: string }[], at: number): boolean {
+  const d = bpDate(at), h = bp(at).h;
+  if (rows.some((r) => r.start_date < d && r.end_date > d)) return false;
+  if (rows.some((r) => r.end_date === d) && h < 16) return h >= 10;
+  return rows.some((r) => r.start_date === d) ? h < 16 : true;
+}
+/** Legalább 3 órája a célsáv alatt van-e a szoba, miközben végig az 1-es fokozat ment. */
+export function lowOnOne(rows: { t: number; stage: number | null; t2: number | null; band: [number, number] | null; win?: boolean }[], now: number): boolean {
+  const w = rows.filter((r) => r.t >= now - (LOW_PUSH_H + 0.2) * H && r.t <= now);
+  return w.length >= 5 && now - w[0].t >= (LOW_PUSH_H - 0.1) * H &&
+    w.every((r) => r.stage === 1 && r.t2 != null && !!r.band && r.t2 < r.band[0] && !r.win);
 }
 /** A tulaj napi időzítője (Smart Life: Switch 3 OFF) lejárt-e a két időpont között. */
 export function timerBetween(from: number, to: number): boolean {
@@ -384,7 +454,7 @@ export type Ctx = {
   override: { kind: string; at: number; guest_key: string | null; stage?: number } | null;
   gas_high?: boolean; check_gap_h?: number; presence_recent?: boolean;
   t_out_now?: number | null; t_out_mean12?: number | null; sun12?: number | null;
-  pref?: number;                                // a célsáv eltolása a vendég gesztusaiból
+  pref?: number; warm_at?: number | null;                                // a célsáv eltolása a vendég gesztusaiból
   win_open_h?: number | null; win_closed_h?: number | null; win_offs?: number;
   fc?: Fc | null;                               // előrejelzés (forecast); ha nincs, a trend dönt
 };
@@ -432,10 +502,15 @@ export function decide(c: Ctx): [string, string] {
   if (why.startsWith(CAP_TAG) || why.startsWith(HI_TAG) || why.startsWith(WIN_TAG)) return [act, why];
   const left = c.checkout != null && c.now < c.checkout ? (c.checkout - c.now) / H : 99;
   const winding = why.startsWith("levezetés");
+  if (!winding && warmFresh(c))
+    return ["none", `BE marad: a vendég ${f1((c.now - (c.warm_at as number)) / H)} órája jelezte, hogy fázik (most ${f1(c.t2)} °C)`];
   const n = Math.min(FLOOR_H, left), low = minIn(c.fc.off, n);
   if (low >= LOW_C + (winding ? 0 : FLOOR_OFF)) return [act, why];
   return ["none", `BE marad: ha most KI, ${f1(n)} órán belül ${f1(low)} °C-ig hűlne (alsó határ 20 °C); most ${f1(c.t2)} °C`];
 }
+
+/** Friss-e a vendég „fázom” jele: 4 órán belül tekerte fel, és azóta nem kapcsolta ki teljesen. */
+export const warmFresh = (c: Ctx) => !!c.guest_key && c.warm_at != null && c.now - c.warm_at >= 0 && c.now - c.warm_at < OVERRIDE_H * H;
 
 function rules(c: Ctx): [string, string] {
   const now = c.now, t2 = c.t2, tr = c.tr2, t3 = c.t3;
@@ -456,13 +531,16 @@ function rules(c: Ctx): [string, string] {
 
   // 0. kemény határok: minden kímélő várakozást felülírnak (a napi 8-as korlátot is, de legfeljebb 12 / 24 óra)
   const inside = !!c.guest_key || !!c.presence_recent;
-  const guestOn = !!ov && ov.kind === "on" && ov.guest_key === c.guest_key;
+  const byHand = !!ov && ov.kind === "on" && ov.guest_key === c.guest_key;
+  // friss „fázom” jel (4 órán belüli feltekerés): a saját határunk helyett a 23 °C-os plafon él, akkor is, ha azóta
+  // mi vettük le a 3. fokozatot, vagy ő maga vette vissza 1-esre (2026.12.28. 19:37 esete)
+  const guestOn = byHand || warmFresh(c);
   const hardOk = (c.actions_24h || 0) < HARD_MAX_24H;
   if (on) {
     // felül: a vendég kézi fűtése 23 °C-ig mehet, a miénk 22,5-ig; fokozatonként csak annyit veszünk le, amennyi kell
-    const lim = guestOn ? CAP_C : OWN_MAX_C, tag = guestOn ? CAP_TAG : HI_TAG;
+    const own = ownMax(pf), lim = guestOn ? CAP_C : own, tag = guestOn ? CAP_TAG : `${HI_TAG} (${f1(own)} °C)`;
     const pk = peakAt(c, stage);
-    const reOn = guestOn && !!last?.cap && ov!.at > last!.at && (now - ov!.at) / H < CAP_REARM_H;
+    const reOn = byHand && !!last?.cap && ov!.at > last!.at && (now - ov!.at) / H < CAP_REARM_H;
     const young = !guestOn && last?.kind === "on" && sinceLast < 1;
     const hard = guestOn ? t2 >= CAP_HARD_C : t2 >= lim + 0.3;
     if ((guestOn || hardOk || hard) && (hard || (!reOn && !young && (t2 >= lim || pk >= lim)))) {
@@ -585,6 +663,9 @@ function rules(c: Ctx): [string, string] {
         return ["off", `${over ? `${over} óra múlva` : "most"} a célsáv fölött lenne (${f1(over ? fc.one[over - 1] : t2)} °C${cel}): KI, a tárolt hő kitart`];
       return ["none", `BE marad: most ${f1(t2)}, nélküle ${at(4)} °C lenne (sáv ${bd(4)[0]}-${bd(4)[1]}${cel})`];
     }
+    // friss jel, és a szoba még a célsáv alatt: a 3 órás pihenőt nem várjuk ki (1 órát igen), ha a plafon alatt marad
+    if (warmFresh(c) && !airing && sinceLast >= 1 && t2 < band(now, pf)[0] && peakAt(c, 1) < CAP_C - 0.2)
+      return ["on1", `a vendég ${f1((now - (c.warm_at as number)) / H)} órája jelezte, hogy fázik, és a szoba ${f1(t2)} °C, a célsáv ${band(now, pf).join("-")}${cel}: BE`];
     if (resting) return ["none", `KI ${f1(sinceLast)} órája, legalább ${MIN_OFF_H} óráig marad`];
     if (airing) return ["none", "nyitott ablak: most nem kapcsolok BE"];
     const i = low(fc.off, 3, 5, -gasOff);
@@ -845,13 +926,40 @@ export async function run(mode: string) {
       if (!pre) g[kind === "on" ? "on_at" : "off_at"].push({ t: ov.at, t2, stage });
       entry.override_detected = ov;
       if (stay.guest_key) state.pref.g.push({ at: now, kind, stage, from, t2, win: false, pre,
-        timer: kind === "on" && !!state.timer_at && now - Date.parse(state.timer_at) < H });
+        timer: kind === "on" && !!state.timer_at && now - Date.parse(state.timer_at) < H,
+        press: await pressedAt(sw, now) });
     }
     if (ov && ov.guest_key !== stay.guest_key) { delete state.override; ov = null; }
     // „Én kapcsoltam” (a tulaj gombja a dashboardon): a 2 órán belüli kézi kapcsolás nem a vendég kérése
     const mineAt = ((await getState("stove_mine").catch(() => null))?.at || []).map((x: string) => Date.parse(x)).filter(Number.isFinite);
     // szellőztetés közbeni kapcsolás-e: minden körben újraszámolva, mert a nyitás hossza csak a becsukáskor derül ki
     if (wrows.length) for (const g of state.pref.g) if (now - g.at < 24 * H) g.win = airedMin(wr, g.at, now) >= AIRED_MIN;
+    // szellőztetés mint gyenge „melegem van” jel; és elmentek-e a kikapcsoláskor (bejárati ajtó)
+    const pres = (await rest("GET", "presence?select=state,last_at,last_kind,signals&id=eq.1").catch(() => []))?.[0];
+    try {
+      const G: Gest[] = state.pref.g;
+      if (stay.guest_key) for (const x of airings(wr, now)) {
+        let g = G.find((y) => y.kind === "air" && Math.abs(y.at - x.at) < 60000);
+        if (!g) {
+          if (now - x.at > 4 * H) continue;                 // a szoba akkori hőfoka 4 óráig van kéznél
+          const h2 = hist.map((r) => [parseTs(r.ts) ?? 0, tempOf(r.status || {}, meta2)] as [number, number | null]).filter((p) => p[1] != null) as Pt[];
+          g = { at: x.at, kind: "air", stage, from: stage, t2: atOrBefore(h2, x.at) ?? anchor ?? t2, pre: beforeGuest(stay, x.at) };
+          if (g.t2 == null || g.t2 < AIR_WARM_C) g.skip = "nem volt meleg";
+          else if (staffTime(rows, x.at)) g.skip = "takarító";
+          else if ((pres?.signals || []).some((s: any) => ["főzés", "zuhany"].includes(s.kind) && Date.parse(s.at) > x.at - H && Date.parse(s.at) < x.at + 0.25 * H)) g.skip = "főzés, zuhany";
+          G.push(g);
+        }
+        g.min = Math.round(x.min);
+        if (!g.skip && G.some((y) => y.kind === "on" && (y.press ?? y.at) > x.at - H && (y.press ?? y.at) < x.end + 0.5 * H)) g.skip = "közben feltekerte";
+      }
+      G.sort((x, y) => x.at - y.at);
+      const offs = G.filter((g) => g.kind === "off" && g.stage === 0 && !g.left && now - g.at < 2 * H);
+      if (offs.length) {
+        const door: any[] = await rest("GET", `device_status?select=ts,status&pink=eq.5&ts=gte.${new Date(now - 3 * H).toISOString()}&order=ts.asc&limit=200`);
+        const op = door.filter((r) => openOf(r.status || {})).map((r) => parseTs(r.ts) ?? 0);
+        for (const g of offs) { const p = g.press ?? g.at; if (op.some((t) => t > p - 5 * 60000 && t < p + 30 * 60000)) g.left = true; }
+      }
+    } catch (e) { entry.air_error = String((e as Error)?.message || e).slice(0, 60); }
     const pr = prefOf(state.pref.g, mineAt), prevOff = state.pref.off ?? 0;
     state.pref.off = pr.off; state.pref.why = pr.why;
     entry.pref = { off: pr.off, why: pr.why };
@@ -864,7 +972,6 @@ export async function run(mode: string) {
     state.gas = gst;
     entry.gas = gs;
     // jelenlét (a "collect" függvény írja): ha 8 órán belül volt jel, nem vesszük üresnek a lakást
-    const pres = (await rest("GET", "presence?select=state,last_at,last_kind&id=eq.1").catch(() => []))?.[0];
     const presT = pres?.last_at ? Date.parse(pres.last_at) : null;
     const presenceRecent = presenceRecentOf(presT, rows, now);
     entry.presence = pres ? { last_at: pres.last_at, last_kind: pres.last_kind } : null;
@@ -878,16 +985,18 @@ export async function run(mode: string) {
       checkout: stay.checkout, next_arrival: stay.next_arrival, arrival: stay.arrival ?? null,
       t_out_min: temps.length ? Math.min(...temps.slice(0, 12)) : null,
       last_action: last ? { kind: last.kind, at: Date.parse(last.at), pause: !!last.pause, cap: !!last.cap, win: !!last.win } : null,
-      pref: pr.off, win_open_h: ws.since == null ? null : (now - ws.since) / H,
+      pref: pr.off, warm_at: warmAt(state.pref.g, mineAt), win_open_h: ws.since == null ? null : (now - ws.since) / H,
       win_closed_h: ws.closed == null ? null : (now - ws.closed) / H, win_offs: state.win?.offs ?? 0,
       actions_24h: acts.length, auto_24h: auto, gas_high: Object.keys(gst).length > 0, check_gap_h: CHECK_GAP_H, presence_recent: presenceRecent,
       override: ov ? { kind: ov.kind, at: Date.parse(ov.at), guest_key: ov.guest_key, stage: ov.stage } : null,
       t_out_now: temps.length ? temps[0] : null, t_out_mean12: tOutMean12, sun12,
     };
+    let lowRows: Parameters<typeof lowOnOne>[0] = [];
     // előrejelzés: a saját napló utolsó 2 napja (mért W, hőfokok, kint, ablak) és az órás időjárás-előrejelzés
     try {
-      const lg: any[] = await rest("GET", `stove_log?select=t,w:entry->w,t1:entry->t1,t2:entry->t2,to:entry->t_out_now,win:entry->windows_open&t=gte.${new Date(now - 49 * H).toISOString()}&order=t.asc&limit=400`);
+      const lg: any[] = await rest("GET", `stove_log?select=t,w:entry->w,t1:entry->t1,t2:entry->t2,to:entry->t_out_now,win:entry->windows_open,stage:entry->stage,band:entry->band&t=gte.${new Date(now - 49 * H).toISOString()}&order=t.asc&limit=400`);
       const num = (x: any) => (typeof x === "number" ? x : null);
+      lowRows = lg.map((r) => ({ t: Date.parse(r.t), stage: num(r.stage), t2: num(r.t2), band: r.band ?? null, win: r.win === true }));
       const hr: HRow[] = lg.map((r) => ({ t: Date.parse(r.t), w: num(r.w), t1: num(r.t1), t2: num(r.t2), to: num(r.to), win: r.win === true }));
       hr.push({ t: now, w, t1: tval("1"), t2, to: ctx.t_out_now ?? null, win: ctx.windows_open });
       const fu = wx.filter((x) => x.temp != null).map((x) => [Date.parse(x.ts), x.temp, x.radiation ?? 0] as [number, number, number]);
@@ -924,7 +1033,7 @@ export async function run(mode: string) {
       Object.assign(entry, { done: true, stage_after: stage2 });
       const kind = mode === "le2" ? "down" : ({ on1: "on", on2: "on", down: "down" } as Record<string, string>)[action] || "off";
       const cap = reason.startsWith(CAP_TAG);
-      const hardWord = cap ? "23 °C-os plafon" : reason.startsWith(WIN_TAG) ? WIN_TAG : reason.startsWith(HI_TAG) ? "22,5 °C-os felső határ" : reason.startsWith(LO_TAG) ? "20 °C-os alsó határ" : "";
+      const hardWord = cap ? "23 °C-os plafon" : reason.startsWith(WIN_TAG) ? WIN_TAG : reason.startsWith(HI_TAG) ? HI_TAG : reason.startsWith(LO_TAG) ? "20 °C-os alsó határ" : "";
       state.last_action = { kind, at: new Date(now).toISOString(), pause: action === "pause", cap, win: reason.startsWith(WIN_TAG) };
       if (reason.startsWith(WIN_TAG) && state.win) state.win.offs++;
       state.set = { stage: stage2, at: new Date(now).toISOString() };
@@ -969,6 +1078,15 @@ export async function run(mode: string) {
         await setState("stove_cold", { ts: new Date(now).toISOString(), t2 });
       }
     }
+    // az 1-es fokozat 3 órája nem éri el a célsávot: 2-est csak a tulaj kapcsolhat, 6 óránként legfeljebb egyszer kérdezünk
+    lowRows.push({ t: now, stage: entry.stage_after ?? stage, t2, band: entry.band, win: ctx.windows_open });
+    entry.low3 = lowOnOne(lowRows, now);
+    const leftH = stay.checkout != null ? (stay.checkout - now) / H : 99;
+    if (mode === "dontes" && entry.low3 && stay.guest_key && !stay.arrival && leftH > 6 && ctx.fc && ctx.fc.one[1] < entry.band[0]
+        && !(state.low_push && now - Date.parse(state.low_push) < 6 * H)) {
+      state.low_push = new Date(now).toISOString();
+      await push(`${TAG} kályha: kell-e 2-es fokozat?`, `A nagy szoba 3 órája a célsáv alatt van: most ${f1(t2 as number)} °C, a cél ${f1(entry.band[0])}-${f1(entry.band[1])} °C, 1-esen 6 óra múlva kb. ${f1(ctx.fc.one[FLOOR_H - 1])} °C lenne. A gázkonvektor feltekerése olcsóbb. A 2-es: Kályha-szabályzó telepítése (Supabase) > be2.`);
+    }
   } catch (e) {
     const msg = String((e as Error)?.message || e).slice(0, 120);
     Object.assign(entry, { error: "hiba", msg, action: entry.action || "none" });
@@ -980,6 +1098,19 @@ export async function run(mode: string) {
   await rest("DELETE", `stove_log?t=lt.${new Date(now - LOG_KEEP_DAYS * 24 * H).toISOString()}`).catch(() => {});
   await setState("stove", state);
   return entry;
+}
+
+/** A mostani kapcsolóállás kezdete kb. 5 percre (a gyors gyűjtő sorai), hogy ne a félórás kör ideje számítson. */
+async function pressedAt(sw: Record<string, any>, now: number): Promise<number> {
+  try {
+    const rs: any[] = await rest("GET", `device_status?select=ts,status&pink=eq.P&ts=gte.${new Date(now - 45 * 60000).toISOString()}&order=ts.desc&limit=50`);
+    let at = now;
+    for (const r of rs) {
+      if (!["switch_1", "switch_2", "switch_3"].every((k) => r.status?.[k] === sw[k])) break;
+      at = parseTs(r.ts) ?? at;
+    }
+    return at;
+  } catch (_) { return now; }
 }
 
 /** Kell-e az ablakfigyelőnek kapcsolnia (csak az adatbázist olvassa, Tuya-hívás nélkül). */

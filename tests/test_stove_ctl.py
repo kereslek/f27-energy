@@ -439,3 +439,19 @@ def test_owner_requests_do_not_use_the_daily_eight():
     capped = decide(ctx(**base, actions_24h=11))
     free = decide(ctx(**base, actions_24h=11, auto_24h=3))
     assert "kímélem" in capped[1] and "kímélem" not in free[1]
+
+
+def test_masfel_fok_es_friss_jel():
+    """2026.12.28: +1,5-ös sáv, saját határ a sáv szerint, 4 óráig véd a „fázom” jel (a Deno-változattal azonos)."""
+    from f27.stove_ctl import own_max, warm_at
+    n = datetime(2026, 12, 28, 19, 37, tzinfo=BUDAPEST)
+    assert band(n, 1.5) == (22.5, 23.0) and [round(own_max(x), 1) for x in (0, 1, 1.5)] == [22.5, 22.8, 23.0]
+    one = [21.99, 22.18, 22.28, 22.35, 22.39, 22.41]
+    f = {"off": one, "one": one, "two": one, "three": one}
+    b = dict(now=n, checkout=datetime(2026, 12, 29, 10, tzinfo=BUDAPEST), t2=21.7, t3=35.2, pref=1.0, fc=f,
+             warm_at=n - timedelta(minutes=30))
+    assert decide(ctx(**b))[0] == "none"
+    off = dict(b, stage=0, t2=22.2, pref=1.5, last_action={"kind": "off", "at": n - timedelta(hours=1.5)})
+    assert decide(ctx(**off))[0] == "on1" and decide(ctx(**dict(off, warm_at=None)))[0] == "none"
+    assert warm_at([{"kind": "on", "at": 1, "stage": 2}, {"kind": "off", "at": 2, "stage": 1}, {"kind": "air", "at": 3}]) == 1
+    assert warm_at([{"kind": "on", "at": 1, "stage": 2}, {"kind": "off", "at": 2, "stage": 0}]) is None
