@@ -622,7 +622,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
                 return "off", f"{f'{over} óra múlva' if over else 'most'} a célsáv fölött lenne ({fc['one'][over - 1] if over else t2:.1f} °C{cel}): KI, a tárolt hő kitart"
             return "none", f"BE marad: most {t2:.1f}, nélküle {at(4)} °C lenne (sáv {bd(4)[0]}-{bd(4)[1]}{cel})"
         # friss jel, és a szoba még a célsáv alatt: a 3 órás pihenőt nem várjuk ki (1 órát igen), ha a plafon alatt marad
-        if warm_fresh(ctx) and not airing and since_last >= 1 and t2 < band(now, pf)[0] and peak_at(ctx, 1) < CAP_C - 0.2:
+        if warm_fresh(ctx) and not airing and since_last >= 0.98 and t2 < band(now, pf)[0] and peak_at(ctx, 1) < CAP_C - 0.2:
             return "on1", f"a vendég {(now - ctx['warm_at']).total_seconds() / 3600:.1f} órája jelezte, hogy fázik, és a szoba {t2:.1f} °C, a célsáv alatt{cel}: BE"
         if resting:
             return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"

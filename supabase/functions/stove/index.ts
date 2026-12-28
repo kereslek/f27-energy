@@ -664,7 +664,7 @@ function rules(c: Ctx): [string, string] {
       return ["none", `BE marad: most ${f1(t2)}, nélküle ${at(4)} °C lenne (sáv ${bd(4)[0]}-${bd(4)[1]}${cel})`];
     }
     // friss jel, és a szoba még a célsáv alatt: a 3 órás pihenőt nem várjuk ki (1 órát igen), ha a plafon alatt marad
-    if (warmFresh(c) && !airing && sinceLast >= 1 && t2 < band(now, pf)[0] && peakAt(c, 1) < CAP_C - 0.2)
+    if (warmFresh(c) && !airing && sinceLast >= 0.98 && t2 < band(now, pf)[0] && peakAt(c, 1) < CAP_C - 0.2)
       return ["on1", `a vendég ${f1((now - (c.warm_at as number)) / H)} órája jelezte, hogy fázik, és a szoba ${f1(t2)} °C, a célsáv ${band(now, pf).join("-")}${cel}: BE`];
     if (resting) return ["none", `KI ${f1(sinceLast)} órája, legalább ${MIN_OFF_H} óráig marad`];
     if (airing) return ["none", "nyitott ablak: most nem kapcsolok BE"];
