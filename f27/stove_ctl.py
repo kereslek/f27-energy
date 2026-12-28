@@ -284,6 +284,15 @@ def _clamp(x: float, a: float, b: float) -> float:
     return max(a, min(b, x))
 
 
+def manual_from(stage, mine, seen, ov):
+    """Kézi kapcsolás-e, az utoljára LÁTOTT álláshoz mérve (a Deno `manualFrom` párja): a kiinduló fokozat vagy None."""
+    if mine is None:
+        return None
+    if seen is not None:
+        return seen if stage != seen else None
+    return mine if stage != mine and ov != stage else None
+
+
 def peak_at(ctx: dict, k: int) -> float:
     """A nagy szoba várható csúcsa a következő órákban, ha a kályha k fokozaton marad (k = 0: most KI).
     Tagok: a már úton lévő hő (a trendből, lekapcsolva is megjön), a k fokozat további hatása a késés idejére,
@@ -786,12 +795,15 @@ def main() -> int:
             est = {}
         epref = est.get("pref") or {}
         pref = float(epref.get("off") or 0) if epref.get("guest_key") == stay["guest_key"] else 0.0
-        # kézi beavatkozás: a mi utolsó beállításunkhoz képest
+        # kézi beavatkozás: az utoljára látott álláshoz képest
         mine = state.get("set")
         ov = state.get("override")
-        if mine is not None and mine.get("stage") != stage and (not ov or ov.get("stage") != stage):
-            kind = "on" if stage > mine.get("stage", 0) else "off"
-            ov = {"kind": kind, "at": now.isoformat(timespec="seconds"), "stage": stage, "from": mine.get("stage"),
+        came = manual_from(stage, (mine.get("stage") or 0) if mine is not None else None, state.get("last_stage"),
+                           ov.get("stage") if ov else None)
+        state["last_stage"] = stage
+        if came is not None:
+            kind = "on" if stage > came else "off"
+            ov = {"kind": kind, "at": now.isoformat(timespec="seconds"), "stage": stage, "from": came,
                   "t2": t2, "guest_key": stay["guest_key"]}
             state["override"] = ov
             g = state["guests"].setdefault(stay["guest_key"] or "?", {"on_at": [], "off_at": []})
@@ -884,6 +896,7 @@ def main() -> int:
             state["last_action"] = {"kind": kind, "at": now.isoformat(timespec="seconds"), "pause": action == "pause",
                                     "cap": reason.startswith(CAP_TAG), "win": reason.startswith(WIN_TAG)}
             state["set"] = {"stage": stage2, "at": now.isoformat(timespec="seconds")}
+            state["last_stage"] = stage2
             state.pop("override", None) if action != "off3" else None
         elif mine is None:
             state["set"] = {"stage": stage, "at": now.isoformat(timespec="seconds")}

@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { airedMin, autoCount, beforeGuest, gasPower, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -378,6 +378,15 @@ Deno.test("vendégcsere: a takarító kapcsolásából az új vendégre nem tanu
   assert(!beforeGuest(at(14, 37), B("2026-12-29", 14, 37))); assert(!beforeGuest(at(16), B("2026-12-29", 16)));
   assertEquals(prefOf([G(0, "on", 3, 0, 20.8, { pre: true }), G(1, "off", 0, 3, 21.5, { pre: true })]), { off: 0, why: ["érkezés előtt", "érkezés előtt"] });
   assertEquals(prefOf([G(0, "on", 3, 0, 20.8, { pre: true }), G(1, "on", 1, 0)]).off, 0.5);
+});
+Deno.test("kézi kapcsolás az utoljára látott álláshoz mérve", () => {
+  assertEquals(manualFrom(2, 2, 1, 1), 1);          // 2026.12.28 08:07: mi 2-n hagytuk, a vendég 1-re, aztán vissza 2-re
+  assertEquals(manualFrom(2, 2, null, 1), null);    // a régi szabály ezt nem látta
+  assertEquals(manualFrom(1, 2, 1, null), null);    // vendégcsere után a régi eltérés nem új gesztus
+  assertEquals(manualFrom(2, 2, 2, 3), null);       // a 3. fokozat általunk KI
+  assertEquals(manualFrom(3, 1, 1, null), 1); assertEquals(manualFrom(0, 1, 1, null), 1);
+  assertEquals(manualFrom(1, null, null, null), null);
+  assertEquals(manualFrom(3, 1, null, null), 1); assertEquals(manualFrom(3, 1, null, 3), null);
 });
 Deno.test("a tulaj időzítője", () => {
   assert(timerBetween(B("2026-12-12", 11, 37), B("2026-12-12", 12, 7)));

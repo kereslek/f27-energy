@@ -105,6 +105,13 @@ export function band(ms: number, pref = 0): [number, number] {
 export const beforeGuest = (stay: Stay, now: number) => stay.arrival != null && now < stay.arrival - 0.5 * H;
 /** Egy kézi kapcsolás: pre = még az új vendég érkezése előtt (beforeGuest); win = szellőztetés közben vagy utána 1 órán belül (airedMin >= AIRED_MIN); timer = a tulaj időzítője vette le előtte a 3-ast. */
 export type Gest = { at: number; kind: string; stage: number; from: number; t2: number | null; win?: boolean; timer?: boolean; pre?: boolean };
+/** Kézi kapcsolás-e: az utoljára LÁTOTT álláshoz mérve (nem a saját utolsó beállításunkhoz: ha a vendég odakapcsol
+    vissza, az is gesztus; 2026.12.28). A kiinduló fokozatot adja, vagy null-t. `seen` nélkül (régi állapot) a régi szabály. */
+export function manualFrom(stage: number, mine: number | null, seen: number | null, ov: number | null): number | null {
+  if (mine == null) return null;
+  if (seen != null) return stage !== seen ? seen : null;
+  return stage !== mine && ov !== stage ? mine : null;
+}
 /** A gesztusokból a célsáv eltolása. Nem számít: a tulaj saját kapcsolása (mine: az „Én kapcsoltam” gomb időpontjai),
  *  a szellőztetés közbeni kapcsolás, az időzítő utáni visszakapcsolás, a már meleg (22 °C) szoba feltekerése,
  *  a saját feltekerés visszavétele 1-2-es fokozatra, és ugyanaz a jel 3 órán belül. */
@@ -821,20 +828,23 @@ export async function run(mode: string) {
       state.timer_at = new Date(now).toISOString();
       if (mine) mine.stage = stage;
       if (ov) ov.stage = stage;
+      state.last_stage = stage;
       entry.timer = true;
     }
     state.sw = { s: sw, at: new Date(now).toISOString() };
     // a vendég gesztusai foglalásonként; új vendégnél üres lappal indul
     if (state.pref?.guest_key !== stay.guest_key) state.pref = { guest_key: stay.guest_key, g: [] };
-    if (mine && mine.stage !== stage && (!ov || ov.stage !== stage)) {
-      const kind = stage > (mine.stage || 0) ? "on" : "off";
-      ov = { kind, at: new Date(now).toISOString(), stage, from: mine.stage, t2, guest_key: stay.guest_key };
+    const from = manualFrom(stage, mine ? mine.stage || 0 : null, state.last_stage ?? null, ov ? ov.stage : null);
+    state.last_stage = stage;
+    if (from != null) {
+      const kind = stage > from ? "on" : "off";
+      ov = { kind, at: new Date(now).toISOString(), stage, from, t2, guest_key: stay.guest_key };
       state.override = ov;
       const g = (state.guests[stay.guest_key || "?"] ||= { on_at: [], off_at: [] });
       const pre = beforeGuest(stay, now);
       if (!pre) g[kind === "on" ? "on_at" : "off_at"].push({ t: ov.at, t2, stage });
       entry.override_detected = ov;
-      if (stay.guest_key) state.pref.g.push({ at: now, kind, stage, from: mine.stage || 0, t2, win: false, pre,
+      if (stay.guest_key) state.pref.g.push({ at: now, kind, stage, from, t2, win: false, pre,
         timer: kind === "on" && !!state.timer_at && now - Date.parse(state.timer_at) < H });
     }
     if (ov && ov.guest_key !== stay.guest_key) { delete state.override; ov = null; }
@@ -918,6 +928,7 @@ export async function run(mode: string) {
       state.last_action = { kind, at: new Date(now).toISOString(), pause: action === "pause", cap, win: reason.startsWith(WIN_TAG) };
       if (reason.startsWith(WIN_TAG) && state.win) state.win.offs++;
       state.set = { stage: stage2, at: new Date(now).toISOString() };
+      state.last_stage = stage2;
       if (action !== "off3" || mode === "le2") delete state.override;
       const word = ({ on1: "BE (1-es fokozat)", on2: "2-es fokozat", off: "KI", pause: "KI (éjszakai szünet)", down: "vissza 1-esre", off3: "3. fokozat KI" } as Record<string, string>)[action];
       await push(hardWord ? `${TAG} kályha: ${hardWord}, ${word}` : `${TAG} kályha: ${word}`, `${reason}\nNagy szoba ${t2 == null ? "?" : f1(t2)} °C, kályha mögött ${ctx.t3 == null ? "?" : f1(ctx.t3)} °C. Most ${stage2} fokozat.`);
