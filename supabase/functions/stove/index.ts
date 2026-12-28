@@ -101,8 +101,10 @@ export function band(ms: number, pref = 0): [number, number] {
   const h = bp(ms).h, lo = clamp((h >= 22 || h < 6 ? 20.0 : 21.0) + pref, 20.0, 22.0);
   return [lo, lo + 0.5];
 }
-/** Egy kézi kapcsolás: win = szellőztetés közben vagy utána 1 órán belül (airedMin >= AIRED_MIN); timer = a tulaj időzítője vette le előtte a 3-ast. */
-export type Gest = { at: number; kind: string; stage: number; from: number; t2: number | null; win?: boolean; timer?: boolean };
+/** Az érkezés napján 14:30 előtt még a takarító vagy a későn induló előző vendég kapcsol: abból az új vendégre nem tanulunk. */
+export const beforeGuest = (stay: Stay, now: number) => stay.arrival != null && now < stay.arrival - 0.5 * H;
+/** Egy kézi kapcsolás: pre = még az új vendég érkezése előtt (beforeGuest); win = szellőztetés közben vagy utána 1 órán belül (airedMin >= AIRED_MIN); timer = a tulaj időzítője vette le előtte a 3-ast. */
+export type Gest = { at: number; kind: string; stage: number; from: number; t2: number | null; win?: boolean; timer?: boolean; pre?: boolean };
 /** A gesztusokból a célsáv eltolása. Nem számít: a tulaj saját kapcsolása (mine: az „Én kapcsoltam” gomb időpontjai),
  *  a szellőztetés közbeni kapcsolás, az időzítő utáni visszakapcsolás, a már meleg (22 °C) szoba feltekerése,
  *  a saját feltekerés visszavétele 1-2-es fokozatra, és ugyanaz a jel 3 órán belül. */
@@ -112,6 +114,7 @@ export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: str
   for (const g of gs) {
     let w: string;
     if (mine.some((m) => Math.abs(m - g.at) <= MINE_H * H)) { why.push("tulaj"); continue; }
+    if (g.pre) { why.push("érkezés előtt"); continue; }
     if (g.kind === "on") {
       if (g.win) w = "ablak";
       else if (g.timer) w = "időzítő";
@@ -828,9 +831,10 @@ export async function run(mode: string) {
       ov = { kind, at: new Date(now).toISOString(), stage, from: mine.stage, t2, guest_key: stay.guest_key };
       state.override = ov;
       const g = (state.guests[stay.guest_key || "?"] ||= { on_at: [], off_at: [] });
-      g[kind === "on" ? "on_at" : "off_at"].push({ t: ov.at, t2, stage });
+      const pre = beforeGuest(stay, now);
+      if (!pre) g[kind === "on" ? "on_at" : "off_at"].push({ t: ov.at, t2, stage });
       entry.override_detected = ov;
-      if (stay.guest_key) state.pref.g.push({ at: now, kind, stage, from: mine.stage || 0, t2, win: false,
+      if (stay.guest_key) state.pref.g.push({ at: now, kind, stage, from: mine.stage || 0, t2, win: false, pre,
         timer: kind === "on" && !!state.timer_at && now - Date.parse(state.timer_at) < H });
     }
     if (ov && ov.guest_key !== stay.guest_key) { delete state.override; ov = null; }

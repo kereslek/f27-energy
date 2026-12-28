@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { airedMin, autoCount, gasPower, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { airedMin, autoCount, beforeGuest, gasPower, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -368,6 +368,16 @@ Deno.test("gesztusok: fél fok jelenként, legfeljebb egy fok", () => {
   assertEquals(prefOf([G(0, "on", 3, 1, 20.8, { win: true }), G(5, "on", 3, 2, 20.8, { timer: true }), G(9, "on", 3, 1, 23.9)]).off, 0);
   assertEquals(prefOf([G(0, "on", 1, 0)], [T0 + 1.5 * H]).off, 0);                           // „Én kapcsoltam”
   assertEquals(band(T0, 1), [22, 22.5]); assertEquals(band(B("2026-12-12", 23), -1), [20, 20.5]);
+});
+Deno.test("vendégcsere: a takarító kapcsolásából az új vendégre nem tanulunk", () => {
+  const rows = [{ source: "airbnb", start_date: "2026-12-26", end_date: "2026-12-29" }, { source: "airbnb", start_date: "2026-12-29", end_date: "2027-01-05" }] as any;
+  const at = (h: number, mi = 0) => stayInfo(rows, B("2026-12-29", h, mi)), old = at(9, 37), neu = at(10, 7);
+  assertEquals(old.guest_key, "airbnb:2026-12-26:2026-12-29"); assertEquals(neu.guest_key, "airbnb:2026-12-29:2027-01-05");   // itt nullázódik az eltolás
+  assert(!beforeGuest(old, B("2026-12-29", 9, 37)));
+  assert(beforeGuest(neu, B("2026-12-29", 10, 7))); assert(beforeGuest(at(14, 7), B("2026-12-29", 14, 7)));
+  assert(!beforeGuest(at(14, 37), B("2026-12-29", 14, 37))); assert(!beforeGuest(at(16), B("2026-12-29", 16)));
+  assertEquals(prefOf([G(0, "on", 3, 0, 20.8, { pre: true }), G(1, "off", 0, 3, 21.5, { pre: true })]), { off: 0, why: ["érkezés előtt", "érkezés előtt"] });
+  assertEquals(prefOf([G(0, "on", 3, 0, 20.8, { pre: true }), G(1, "on", 1, 0)]).off, 0.5);
 });
 Deno.test("a tulaj időzítője", () => {
   assert(timerBetween(B("2026-12-12", 11, 37), B("2026-12-12", 12, 7)));
