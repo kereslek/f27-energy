@@ -1220,6 +1220,21 @@ button#c-in{cursor:pointer}button#c-in:focus-visible{outline:3px solid var(--cob
 #app .hrh small{font-size:13px}.hcard.on .ovh .hst.sw,.hcard .ovh .hst.sw{color:#1d1b16}#tbody{padding-top:1px}.hline{min-height:40px}body.wide .hline{min-height:20px}
 .dv .n,.mo-k small,.cr .n{white-space:normal}.dall .room{margin-top:12px}
 .dv .s{white-space:normal;max-width:56%;text-align:right;overflow-wrap:anywhere}
+/* gázfűtés: a kért hőfok a főszereplő, a mért csak egy sor; alatta a napló grafikonon (2026.12.28) */
+.hmain{display:block;text-align:center;padding:6px 0 0}.hmain span{display:block;font-size:64px;line-height:1.05}.hmain small{font-size:14px}.hnow{margin:4px 0 0;font:500 14px/1.4 var(--sans);color:var(--mut)}.hnow b{font-weight:600;color:#3d382e}
+.hline{text-align:center;margin:2px 0 14px;min-height:20px}
+.hc{margin:2px 0 14px}.hctab{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;border-radius:12px;background:#efe9dc}
+.hctab button{min-height:38px;border:0;border-radius:10px;background:none;font:600 13.5px var(--sans);color:var(--mut);cursor:pointer}.hctab button[aria-pressed=true]{background:#fff;color:#1d1b16;box-shadow:0 1px 3px rgba(70,52,20,.18)}
+.hcnav{display:flex;align-items:center;justify-content:space-between;margin-top:8px;font:600 14px var(--sans)}.hmore .hcnav .btn{width:44px;min-height:44px;margin:0;font-size:20px;padding:0}.hcnav .btn:disabled{opacity:.35}
+.hcread{margin:8px 0 4px;min-height:20px;font:500 14px/1.4 var(--sans);color:#3d382e}.hcread b{font-weight:600;color:#1d1b16}
+.hcsvg{display:block;width:100%;height:auto;touch-action:pan-y;cursor:crosshair;border-radius:6px;-webkit-user-select:none;user-select:none}.hcsvg.days{cursor:default}.hcsvg:focus{outline:0}.hcsvg:focus-visible,.hcsvg .hit:focus-visible{outline:3px solid var(--cob)}
+.hcsvg .gr{stroke:rgba(70,52,20,.12);stroke-width:1;fill:none}.hcsvg .tk{stroke:rgba(70,52,20,.35);stroke-width:1}.hcsvg .mn{stroke:rgba(70,52,20,.3);stroke-width:1}.hcsvg .ax{font:500 11.5px var(--sans);fill:var(--mut)}
+.hcsvg .hr{fill:#f49a1a;opacity:.2}.hcsvg .hb{fill:#e07a06}.hcsvg .lr{fill:none;stroke:#1d1b16;stroke-width:2;stroke-linejoin:round}.hcsvg .lg{fill:none;stroke:var(--cob);stroke-width:2;stroke-dasharray:5 4}.hcsvg .end{fill:#1d1b16;stroke:#fffdf9;stroke-width:2}.hcsvg .cx{stroke:#1d1b16;stroke-width:1;opacity:.55}
+.hcsvg .db{fill:#e07a06}.hcsvg .db.part{opacity:.45}.hcsvg .hcv{font:600 11.5px var(--sans);fill:#1d1b16}.hcsvg .hit{fill:transparent;cursor:pointer}
+.hckey{display:flex;flex-wrap:wrap;gap:4px 14px;margin:4px 0 6px;font:500 12.5px var(--sans);color:var(--mut)}.hckey span{display:inline-flex;align-items:center;gap:6px}.hckey i{width:16px;height:0;border-top:2px solid #1d1b16}.hckey i.kk1{height:2px!important;background:#1d1b16!important;border:0!important}.hckey i.kk2{background:none;border-top:2px dashed var(--cob)}.hckey i.kk3{height:10px;width:12px;border:0;border-bottom:3px solid #e07a06;background:rgba(244,154,26,.25)}
+.hclist{list-style:none;margin:6px 0 0;padding:0}.hclist li+li{border-top:1px solid rgba(70,52,20,.1)}.hclist button{display:grid;grid-template-columns:8px 88px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;min-height:44px;padding:0;border:0;background:none;text-align:left;font:500 13.5px/1.25 var(--sans);color:#3d382e;cursor:pointer}
+.hclist i{width:8px;height:8px;border-radius:50%;background:#e07a06}.hclist i.goal{background:var(--cob)}.hclist i.gap{background:#b5ab97}.hclist .u{font-weight:600;color:#1d1b16;white-space:nowrap}.hclist .q{white-space:nowrap}.hclist button:hover{background:rgba(70,52,20,.05)}.hclist button:focus-visible,.hcall:focus-visible,.hctab button:focus-visible{outline:3px solid var(--cob)}
+.hcall{min-height:44px;padding:0;border:0;background:none;font:600 13.5px var(--sans);color:var(--cob);cursor:pointer}.hcnote{margin:4px 0 0;font:500 12.5px/1.4 var(--sans);color:var(--mut)}
 </style>
 </head>
 <body>
@@ -1440,6 +1455,7 @@ button#c-in{cursor:pointer}button#c-in:focus-visible{outline:3px solid var(--cob
 <script src="o2b-scene.js"></script>
 <script src="o2b-tree.js"></script>
 <script src="motion.js"></script>
+<script src="heat-chart.js"></script>
 <script src="robotview.js"></script>
 <script src="../js/robotlive.js"></script>
 <script src="o2b-app.js"></script>
