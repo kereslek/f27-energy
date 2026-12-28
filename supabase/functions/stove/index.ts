@@ -106,10 +106,14 @@ const bpHM = (ms: number) => { const p = bp(ms); return `${pad(p.h)}:${pad(p.mi)
 const f1 = (x: number) => x.toFixed(1);
 
 // ---- tiszta segédek (tesztelhetők) ----------------------------------------------------------------------
+/** Egyetlen éjszakára szóló terv a tulaj kérésére (2026.12.28., magától lejár): a tulaj 2-es fokozata `two`-ig megy,
+ *  utána vissza 1-esre; az éjjeli célsáv `to`-ig csak fél fokkal van a nappali alatt (20,5-21 + eltolás). */
+export const PLAN = { from: Date.parse("2026-12-28T20:00:00Z"), two: Date.parse("2026-12-28T22:00:00Z"), to: Date.parse("2026-12-29T09:00:00Z") };
 /** Célsáv az adott időpontra (a tulaj, 2026.12.26): nappal 21-21,5, éjjel (22-06) 20-20,5 °C, a vendég eltolásával
  *  (-1 és +1,5 °C között; a legmelegebb sáv nappal 22,5-23, éjjel 21,5-22 °C). */
 export function band(ms: number, pref = 0): [number, number] {
-  const h = bp(ms).h, lo = clamp((h >= 22 || h < 6 ? 20.0 : 21.0) + pref, 20.0, 22.5);
+  const h = bp(ms).h, night = PLAN.from <= ms && ms < PLAN.to ? 20.5 : 20.0;
+  const lo = clamp((h >= 22 || h < 6 ? night : 21.0) + pref, 20.0, 22.5);
   return [lo, lo + 0.5];
 }
 /** Az érkezés napján 14:30 előtt még a takarító vagy a későn induló előző vendég kapcsol: abból az új vendégre nem tanulunk. */
@@ -471,6 +475,12 @@ export function peakAt(c: Ctx, k: number): number {
   const t2 = c.t2 as number, stage = c.stage || 0;
   // 2026.12.26: ha van előrejelzés (forecast), abból: a legmelegebb a következő 6 órában a k fokozaton. A lenti régi
   // becslés csak tartalék (emelkedő szobánál átlagosan 0,6 °C-kal túl meleget jósolt). 1-esen +0,2 °C ráhagyás.
+  if (k === 2 && c.fc && PLAN.from <= c.now && c.now < PLAN.two) {
+    // a 2-es fokozat csak PLAN.two-ig megy: a modell lineáris, ezért 1-es + a rövid többlet hatása
+    const { one, two } = c.fc, d = [0, ...two.map((x, i) => x - one[i])], r = (PLAN.two - c.now) / H;
+    const dAt = (x: number) => { if (x <= 0) return 0; const i = Math.floor(x); return d[i] + (x - i) * ((d[i + 1] ?? d[i]) - d[i]); };
+    return Math.max(t2, ...one.slice(0, FLOOR_H).map((x, i) => x + d[i + 1] - dAt(i + 1 - r) + PEAK_MARGIN));
+  }
   const fx = c.fc ? [c.fc.off, c.fc.one, c.fc.two, c.fc.three][Math.min(3, k)] : null;
   if (fx?.length) return Math.max(t2, Math.max(...fx.slice(0, FLOOR_H)) + (k === 1 ? PEAK_MARGIN : 0));
   const up = clamp(c.tr2 ?? 0, 0, 0.6);
@@ -588,6 +598,11 @@ function rules(c: Ctx): [string, string] {
         return ["on1", `${LO_TAG}: most ${f1(t2)} °C, ${actual ? "kevés," : `${f1(h)} óra múlva kb. ${f1(low)} °C lenne:`} BE`];
     }
   }
+
+  // a tulaj egy éjszakára szóló terve (PLAN); a vendég közbeni kapcsolása (ov) elsőbbséget kap
+  if (stage >= 2 && c.guest_key && ov?.guest_key !== c.guest_key && PLAN.from <= now && now < PLAN.to)
+    return now < PLAN.two ? ["none", `a tulaj kérése: 2-es fokozat ${bpHM(PLAN.two)}-ig (most ${f1(t2)} °C)`]
+      : ["down", `a tulaj kérése: a 2-es fokozat ${bpHM(PLAN.two)}-ig szólt, vissza 1-esre (most ${f1(t2)} °C)`];
 
   // 1. kézi beavatkozás tisztelete
   if (ov && ov.guest_key === c.guest_key) {

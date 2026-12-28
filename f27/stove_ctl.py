@@ -147,11 +147,19 @@ def warm_at(gs: list[dict], mine: list[float] = ()) -> float | None:
     return at
 
 
+# egyetlen éjszakára szóló terv a tulaj kérésére (2026.12.28., magától lejár; a Deno PLAN-nel azonos): a 2-es fokozat
+# PLAN_TWO-ig megy, utána vissza 1-esre; az éjjeli célsáv PLAN_TO-ig csak fél fokkal van a nappali alatt
+PLAN_FROM = datetime(2026, 12, 28, 20, 0, tzinfo=timezone.utc)
+PLAN_TWO = datetime(2026, 12, 28, 22, 0, tzinfo=timezone.utc)
+PLAN_TO = datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc)
+
+
 def band(t: datetime, pref: float = 0.0) -> tuple[float, float]:
     """Célsáv az adott időpontra (a tulaj, 2026.12.26): nappal 21-21,5, éjjel (22-06) 20-20,5 °C, a vendég
     gesztusaiból számolt eltolással (prefOf a Deno-változatban; csak ott gyűlnek a gesztusok)."""
     h = t.astimezone(BUDAPEST).hour
-    lo = max(20.0, min(22.5, (20.0 if h >= 22 or h < 6 else 21.0) + pref))
+    night = 20.5 if PLAN_FROM <= t < PLAN_TO else 20.0
+    lo = max(20.0, min(22.5, (night if h >= 22 or h < 6 else 21.0) + pref))
     return lo, lo + 0.5
 
 
@@ -332,6 +340,18 @@ def peak_at(ctx: dict, k: int) -> float:
     a tető alatt van). Első, óvatos együtthatók; a naplóból finomodnak. A Deno-változattal azonos."""
     t2, stage = ctx["t2"], ctx.get("stage") or 0
     # 2026.12.26: ha van előrejelzés, abból (a legmelegebb a következő 6 órában); a régi becslés csak tartalék
+    if k == 2 and ctx.get("fc") and PLAN_FROM <= ctx["now"] < PLAN_TWO:
+        # a 2-es fokozat csak PLAN_TWO-ig megy: a modell lineáris, ezért 1-es + a rövid többlet hatása
+        one, two = ctx["fc"]["one"], ctx["fc"]["two"]
+        d = [0.0] + [b - a for a, b in zip(one, two)]
+        r = (PLAN_TWO - ctx["now"]).total_seconds() / 3600
+
+        def d_at(x: float) -> float:
+            if x <= 0:
+                return 0.0
+            i = math.floor(x)
+            return d[i] + (x - i) * ((d[i + 1] if i + 1 < len(d) else d[i]) - d[i])
+        return max([t2] + [x + d[i + 1] - d_at(i + 1 - r) + PEAK_MARGIN for i, x in enumerate(one[:FLOOR_H])])
     xs = (ctx.get("fc") or {}).get(("off", "one", "two", "three")[min(3, k)])
     if xs:
         return max(t2, max(xs[:FLOOR_H]) + (PEAK_MARGIN if k == 1 else 0.0))
@@ -532,6 +552,13 @@ def _rules(ctx: dict) -> tuple[str, str]:
             if low < LOW_C and (actual or not fc):
                 how = "kevés," if guest_off or winding else f"{h:.1f} óra múlva kb. {low:.1f} °C lenne:"
                 return "on1", f"{LO_TAG}: most {t2:.1f} °C, {how} BE"
+
+    # a tulaj egy éjszakára szóló terve (PLAN_*); a vendég közbeni kapcsolása (ov) elsőbbséget kap
+    if stage >= 2 and ctx.get("guest_key") and (ov or {}).get("guest_key") != ctx["guest_key"] and PLAN_FROM <= now < PLAN_TO:
+        two = f"{PLAN_TWO.astimezone(BUDAPEST):%H:%M}"
+        if now < PLAN_TWO:
+            return "none", f"a tulaj kérése: 2-es fokozat {two}-ig (most {t2:.1f} °C)"
+        return "down", f"a tulaj kérése: a 2-es fokozat {two}-ig szólt, vissza 1-esre (most {t2:.1f} °C)"
 
     # 1. kézi beavatkozás tisztelete
     if ov and ov.get("guest_key") == ctx.get("guest_key"):
