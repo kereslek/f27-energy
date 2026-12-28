@@ -31,7 +31,7 @@ const CHECKOUT_H = 10, CHECKIN_H = 15;
 export const PREHEAT_H = 12;
 const ARRIVAL_BAND: [number, number] = [20.5, 21.5];
 const EMPTY_FLOOR_C = 19.0;
-const MIN_OFF_H = 3.0, MIN_ON_H = 4.0;
+const MIN_OFF_H = 1.5, MIN_ON_H = 4.0;
 const MAX_ACTIONS_24H = 8;
 const OVERRIDE_H = 4.0, STAGE3_H = 3.0;
 // Melegebbet kérő vendégnél (legalább +1 °C) az 1-es fokozat 7 és 23 óra között végig megy, hogy ne találja kikapcsolva
@@ -73,12 +73,12 @@ export const WIN_OPEN_H = 0.25, WIN_BACK_H = 0.25;   // 15 perc nyitva: KI; 15 p
 export const WIN_MAX_OFFS = 2;                       // egy szellőztetés alatt legfeljebb kétszer kapcsoljuk le
 const WIN_LONG_H = 2;                                // ennyi nyitott ablak után push (beragadt érzékelő is lehet)
 // A vendég gesztusai: foglalásonként 0-ról indul az eltolás, jelenként fél fok, -1 és +1,5 °C között (a tulaj, 2026.12.28)
-export const PREF_STEP = 0.5, PREF_MAX = 1.5, PREF_MIN = -1.0, PREF_GAP_H = 3, PREF_WARM_C = 22.5, PREF_BOOST_H = 12, MINE_H = 2;
+export const PREF_STEP = 0.5, PREF_MAX = 1.5, PREF_MIN = -1.0, PREF_GAP_H = 3, PREF_GAP_UP_H = 2, PREF_WARM_C = 22.5, PREF_BOOST_H = 12, MINE_H = 2;
 export const AIRED_MIN = 5;   // ennyi percnél rövidebb ablaknyitás nem szellőztetés (a tulaj, 2026.12.27)
 
 // Szellőztetés mint gyenge „melegem van” jel (a tulaj, 2026.12.28): a nagy szoba ablaka legalább 15 percig, legalább 22 °C-nál
 export const AIR_MIN = 15, AIR_WARM_C = 22.0, AIR_PAIR_H = 24;
-export const LOW_PUSH_H = 3;  // ennyi ideje a célsáv alatt az 1-es fokozattal: push a tulajnak a 2-esről
+export const LOW_PUSH_H = 2;  // ennyi ideje a célsáv alatt az 1-es fokozattal: push a tulajnak a 2-esről
 
 // ---- budapesti idő --------------------------------------------------------------------------------------
 const FMT = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit",
@@ -128,7 +128,7 @@ export function manualFrom(stage: number, mine: number | null, seen: number | nu
 }
 /** A gesztusokból a célsáv eltolása. Nem számít: a tulaj saját kapcsolása (mine: az „Én kapcsoltam” gomb időpontjai),
  *  a szellőztetés közbeni kapcsolás, az időzítő utáni visszakapcsolás, a már meleg (22,5 °C) szoba feltekerése,
- *  a saját feltekerés visszavétele 1-2-es fokozatra, és ugyanaz a jel 3 órán belül. */
+ *  a saját feltekerés visszavétele 1-2-es fokozatra, és ugyanaz a jel felfelé 2, lefelé 3 órán belül. */
 export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: string[] } {
   let off = 0, up = -Infinity, dn = -Infinity, boost = -Infinity, air = -Infinity;
   const why: string[] = [];
@@ -150,7 +150,7 @@ export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: str
       if (g.win) w = "ablak";
       else if (g.timer) w = "időzítő";
       else if (g.t2 != null && g.t2 >= PREF_WARM_C) w = "már meleg";
-      else if (g.at - up < PREF_GAP_H * H) w = "3 órán belül";
+      else if (g.at - up < PREF_GAP_UP_H * H) w = "2 órán belül";
       else if (off >= 1 && g.at - air < AIR_PAIR_H * H) w = "szellőztetés után";
       else { off += PREF_STEP; up = g.at; w = "+"; }
       boost = g.at;
@@ -206,7 +206,7 @@ export function staffTime(rows: { start_date: string; end_date: string }[], at: 
   if (rows.some((r) => r.end_date === d) && h < 16) return h >= 10;
   return rows.some((r) => r.start_date === d) ? h < 16 : true;
 }
-/** Legalább 3 órája a célsáv alatt van-e a szoba, miközben végig az 1-es fokozat ment. */
+/** Legalább LOW_PUSH_H órája a célsáv alatt van-e a szoba, miközben végig az 1-es fokozat ment. */
 export function lowOnOne(rows: { t: number; stage: number | null; t2: number | null; band: [number, number] | null; win?: boolean }[], now: number): boolean {
   const w = rows.filter((r) => r.t >= now - (LOW_PUSH_H + 0.2) * H && r.t <= now);
   return w.length >= 5 && now - w[0].t >= (LOW_PUSH_H - 0.1) * H &&
@@ -537,7 +537,7 @@ function rules(c: Ctx): [string, string] {
   const nAuto = c.auto_24h ?? (c.actions_24h || 0), capped = nAuto >= MAX_ACTIONS_24H;   // a tulaj kérései nem számítanak bele
   // szellőztetés: nyitott ablak, vagy az ablak miatti KI után a becsukás óta még nem telt el 15 perc
   const airing = c.windows_open || (!!last?.win && c.win_closed_h != null && c.win_closed_h < WIN_BACK_H);
-  const resting = last?.kind === "off" && !last.win && sinceLast < MIN_OFF_H;   // az ablak miatti KI után nem kell 3 óra
+  const resting = last?.kind === "off" && !last.win && sinceLast < MIN_OFF_H;   // az ablak miatti KI után nem kell pihenő
 
   // 0. kemény határok: minden kímélő várakozást felülírnak (a napi 8-as korlátot is, de legfeljebb 12 / 24 óra)
   const inside = !!c.guest_key || !!c.presence_recent;
@@ -1092,14 +1092,14 @@ export async function run(mode: string) {
         await setState("stove_cold", { ts: new Date(now).toISOString(), t2 });
       }
     }
-    // az 1-es fokozat 3 órája nem éri el a célsávot: 2-est csak a tulaj kapcsolhat, 6 óránként legfeljebb egyszer kérdezünk
+    // az 1-es fokozat LOW_PUSH_H órája nem éri el a célsávot: 2-est csak a tulaj kapcsolhat, 6 óránként legfeljebb egyszer kérdezünk
     lowRows.push({ t: now, stage: entry.stage_after ?? stage, t2, band: entry.band, win: ctx.windows_open });
     entry.low3 = lowOnOne(lowRows, now);
     const leftH = stay.checkout != null ? (stay.checkout - now) / H : 99;
     if (mode === "dontes" && entry.low3 && stay.guest_key && !stay.arrival && leftH > 6 && ctx.fc && ctx.fc.one[1] < entry.band[0]
         && !(state.low_push && now - Date.parse(state.low_push) < 6 * H)) {
       state.low_push = new Date(now).toISOString();
-      await push(`${TAG} kályha: kell-e 2-es fokozat?`, `A nagy szoba 3 órája a célsáv alatt van: most ${f1(t2 as number)} °C, a cél ${f1(entry.band[0])}-${f1(entry.band[1])} °C, 1-esen 6 óra múlva kb. ${f1(ctx.fc.one[FLOOR_H - 1])} °C lenne. A gázkonvektor feltekerése olcsóbb. A 2-es: Kályha-szabályzó telepítése (Supabase) > be2.`);
+      await push(`${TAG} kályha: kell-e 2-es fokozat?`, `A nagy szoba ${LOW_PUSH_H} órája a célsáv alatt van: most ${f1(t2 as number)} °C, a cél ${f1(entry.band[0])}-${f1(entry.band[1])} °C, 1-esen 6 óra múlva kb. ${f1(ctx.fc.one[FLOOR_H - 1])} °C lenne. A gázkonvektor feltekerése olcsóbb. A 2-es: Kályha-szabályzó telepítése (Supabase) > be2.`);
     }
   } catch (e) {
     const msg = String((e as Error)?.message || e).slice(0, 120);

@@ -61,7 +61,7 @@ CHECKOUT_H, CHECKIN_H = 10, 15
 PREHEAT_H = 12                 # előfűtés ennyi órával az érkezés előtt (a tulaj, 2026.12.13)
 ARRIVAL_BAND = (20.5, 21.5)    # a vendéget ilyen nagy szobába fogadjuk (a tulaj, 2026.12.13)
 EMPTY_FLOOR_C = 19.0           # üres lakásban a gáz kb. eddig tartja a nagy szobát (12.07-i kihűlés)
-MIN_OFF_H, MIN_ON_H = 3.0, 4.0
+MIN_OFF_H, MIN_ON_H = 1.5, 4.0
 MAX_ACTIONS_24H = 8
 OVERRIDE_H = 4.0
 STAGE3_H = 3.0
@@ -598,7 +598,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
                 return "off", f"érkezés {when}: most {t2:.1f}, várható {pred:.1f} °C, cél {lo}-{hi}: elég meleg, KI"
             return "none", f"érkezés {when}: előfűtés BE marad (most {t2:.1f}, cél {lo}-{hi})"
         if resting:
-            return "none", f"érkezés {when}: KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
+            return "none", f"érkezés {when}: KI {since_last:.1f} órája, legalább {MIN_OFF_H:g} óráig marad"
         if airing:
             return "none", f"érkezés {when}: nyitott ablak, most nem kapcsolok BE"
         if p_arr < lo:
@@ -642,7 +642,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
         if warm_fresh(ctx) and not airing and since_last >= 0.98 and t2 < band(now, pf)[0] and peak_at(ctx, 1) < CAP_C - 0.2:
             return "on1", f"a vendég {(now - ctx['warm_at']).total_seconds() / 3600:.1f} órája jelezte, hogy fázik, és a szoba {t2:.1f} °C, a célsáv alatt{cel}: BE"
         if resting:
-            return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
+            return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:g} óráig marad"
         if airing:
             return "none", "nyitott ablak: most nem kapcsolok BE"
         i = low(fc["off"], 3, 5, -gas_off)
@@ -676,7 +676,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
                 return "pause", f"éjszakai szünet: kályha mögött {t3:.1f} °C (tárolt hő), nagy szoba {t2:.1f} °C, kint min. {tmin}: KI, hajnalban újra döntök"
         return "none", f"BE marad: most {t2:.1f}, várható {pred:.1f}, sáv {lo}-{hi}"
     if resting:
-        return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:.0f} óráig marad"
+        return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:g} óráig marad"
     loc = now.astimezone(BUDAPEST)
     in_night = loc.hour >= 22 or loc.hour + loc.minute / 60 < PAUSE_RESUME_H
     if last.get("pause") and in_night and since_last < 6 and t2 >= LOW_C:

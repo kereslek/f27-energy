@@ -342,7 +342,7 @@ def test_own_upper_22_5():
 
 
 def test_lower_bound_20_with_guest():
-    off = {"kind": "off", "at": T0 - timedelta(hours=1.5)}
+    off = {"kind": "off", "at": T0 - timedelta(hours=1.2)}
     a, r = decide(ctx(stage=0, t2=20.6, tr2=-0.3, t3=28, last_action=off))         # 3 óra múlva 19,7 lenne
     assert a == "on1" and r.startswith(LO_TAG)
     assert decide(ctx(stage=0, t2=20.6, tr2=-0.1, t3=28, last_action=off))[0] == "none"
