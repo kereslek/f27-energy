@@ -23,7 +23,7 @@ MAP_EVERY_S = 55 * 60
 LIVE_EVERY_S = 60                  # takarítás közben ilyen gyakran frissül a robot helye és útvonala (018_robot_live.sql)
 LIVE_CHECK_S = 30                  # ilyen gyakran nézzük meg az állapotból, takarít-e valamelyik robot
 MAX_PATH = 400                     # az útvonal legfeljebb ennyi pont
-LIVE_COLS = ("path", "pos_at", "bbox")
+LIVE_COLS = ("path", "pos_at", "bbox", "px_mm")
 MAX_SIDE = 900                     # a PNG hosszabb oldala legfeljebb ennyi képpont (méret és adatforgalom miatt)
 
 
@@ -74,6 +74,16 @@ def _pt(md, p, k: float) -> list[float] | None:
     return [round(q.x * k, 1), round(q.y * k, 1)]
 
 
+def _px_mm(md, k: float) -> float | None:
+    """Hány képpont egy milliméter a tárolt képen (042: a Supabase-es élő követés ebből számol)."""
+    try:
+        from vacuum_map_parser_base.map_data import Point
+        a, b = (md.image.dimensions.to_img(Point(x, 0)).x for x in (0, 1000))
+        return round((b - a) * k / 1000, 6) or None
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
 def _path(md, k: float) -> list[list[float]]:
     """A takarítás útvonala (python-roborock: MapData.path.path, Dreame-elemző: MapData.path) képpontban."""
     pa = getattr(md, "path", None) if md is not None else None
@@ -113,7 +123,7 @@ def from_map_data(md, img=None, png_bytes: bytes | None = None, src: str = "") -
     return {"png": b64, "w": w, "h": h, "rooms": rooms[:40],
             "robot": _pt(md, getattr(md, "vacuum_position", None), k) if md is not None else None,
             "charger": _pt(md, getattr(md, "charger", None), k) if md is not None else None, "src": src,
-            "path": _path(md, k) if md is not None else [], "bbox": bb}
+            "path": _path(md, k) if md is not None else [], "bbox": bb, "px_mm": _px_mm(md, k)}
 
 
 # ---- R2: Roborock -------------------------------------------------------------------------------------

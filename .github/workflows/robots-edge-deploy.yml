@@ -1,0 +1,131 @@
+name: Robotfigyelő telepítése (O2B)
+
+# Kézzel indítható TELEPÍTÉS (CLAUDE.md 20. fejezet: az Actions csak építésre, tesztre, telepítésre).
+# A robotporszívók percenkénti figyelése a Supabase-ben fut (supabase/functions/robots), nem itt.
+# Leállítás: mode = leallit. A log publikus: csak darabszám és OK / HIBA.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "telepit = telepítés és indítás; leallit = az időzítő törlése; allapot = csak olvas"
+        required: true
+        default: telepit
+        type: choice
+        options: [telepit, leallit, allapot]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robots-edge
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      O2B_SUPABASE_URL: ${{ vars.O2B_SUPABASE_URL || secrets.O2B_SUPABASE_URL }}
+      O2B_SUPABASE_SECRET_KEY: ${{ secrets.O2B_SUPABASE_SECRET_KEY }}
+      F27_SITE_CONFIG: sites/o2b/site.json
+      TARGET: o2b
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: supabase/setup-cli@v1
+        if: inputs.mode == 'telepit'
+        with:
+          version: latest
+          github-token: ${{ github.token }}
+      - name: Projekt azonosító
+        run: |
+          REF=$(echo "$O2B_SUPABASE_URL" | sed -E 's#^https://([a-z0-9]{20})\.supabase\.co/?$#\1#')
+          [ ${#REF} -eq 20 ] || { echo "::error::Az O2B_SUPABASE_URL nem https://<ref>.supabase.co alakú"; exit 1; }
+          echo "REF=$REF" >> "$GITHUB_ENV"
+      - name: Leállítás (csak leallit módban)
+        if: inputs.mode == 'leallit'
+        run: |
+          python - <<'PY'
+          import os
+          from f27.migrate import run_sql
+          run_sql(os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"], "select cron.unschedule(jobid) from cron.job where jobname = 'o2b-robots-tick'")
+          print("Próbakör: a robotfigyelő leállítva")
+          PY
+      - name: 1. Adatbázis (042)
+        if: inputs.mode == 'telepit'
+        run: SQL_FILE=supabase/migrations/042_robot_edge.sql python -m f27.migrate
+      - name: 2. Robotkulcs és térkép-lépték (egy teljes lekérés)
+        if: inputs.mode == 'telepit'
+        env:
+          ROBOROCK_EMAIL: ${{ secrets.ROBOROCK_EMAIL }}
+          SUPABASE_URL: ${{ env.O2B_SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.O2B_SUPABASE_SECRET_KEY }}
+        run: |
+          pip install -q python-roborock vacuum-map-parser-dreame
+          timeout 200 python - <<'PY'
+          import os
+          from f27.robots import collect
+          from f27.robot_map import collect_maps
+          from f27.supa import SupabaseRest
+          sb = SupabaseRest(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
+          print("Próba, robotok:", collect(sb))
+          print("Próba, térkép:", {k: v.split(",")[0][:40] for k, v in collect_maps(sb, force=True).items()})
+          PY
+      - name: 3. Titkok és függvény
+        if: inputs.mode == 'telepit'
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+        run: |
+          KEY=$(openssl rand -hex 24); echo "::add-mask::$KEY"; echo "CRON_KEY=$KEY" >> "$GITHUB_ENV"
+          MAP=$(python -c "import json;print(json.load(open('sites/o2b/site.json',encoding='utf-8'))['map_url'])")
+          F=$(mktemp)
+          { echo "SITE_SECRET=$O2B_SUPABASE_SECRET_KEY"; echo "ROBOTS_CRON_KEY=$KEY"; echo "NTFY_TOPIC=$NTFY_TOPIC"; echo "NTFY_URL=$NTFY_URL"; echo "MAP_URL=$MAP"; } > "$F"
+          supabase secrets set --project-ref "$REF" --env-file "$F" --yes > /dev/null
+          rm -f "$F"
+          supabase functions deploy robots --project-ref "$REF" --no-verify-jwt --use-api --yes
+      - name: 4. Próbakör
+        if: inputs.mode == 'telepit'
+        run: |
+          sleep 6
+          for i in 1 2; do
+            curl -sS -m 60 -X POST "https://${REF}.supabase.co/functions/v1/robots" -H "Content-Type: application/json" -H "x-cron-key: ${CRON_KEY}" -d '{"force":true}' > r.json || true
+            python -c "
+          import json
+          try: j=json.load(open('r.json'))
+          except Exception: raise SystemExit('Próbakör: HIBA, nincs JSON-válasz')
+          print('Próbakör:', 'OK' if j.get('ok') and not j.get('errors') else 'HIBA', {k: j[k] for k in ('R1','R2','written','pos','errors','errs','error') if k in j})"
+            [ $i = 2 ] || sleep 45
+          done
+      - name: 5. Percenkénti időzítő
+        if: inputs.mode == 'telepit'
+        run: |
+          F=supabase/_cron_tmp.sql
+          cat > "$F" <<SQL
+          create extension if not exists pg_cron;
+          create extension if not exists pg_net with schema extensions;
+          select cron.schedule('o2b-robots-tick', '* * * * *', \$cron\$
+            select net.http_post(
+              url := 'https://${REF}.supabase.co/functions/v1/robots',
+              headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-key', '${CRON_KEY}'),
+              body := '{}'::jsonb, timeout_milliseconds := 50000)
+          \$cron\$);
+          SQL
+          SQL_FILE="$F" python -m f27.migrate
+          rm -f "$F"
+      - name: Állapot
+        if: inputs.mode != 'leallit'
+        run: |
+          python - <<'PY'
+          import os
+          from f27.migrate import run_sql
+          q = lambda s: run_sql(os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"], s)
+          print("Próba, időzítő:", q("select count(*) as n from cron.job where jobname = 'o2b-robots-tick'"))
+          print("Próba, életjel:", q("select round(extract(epoch from now() - updated_at))::int as mp, value->'errs' as hiba, value->'pos' as hely from edge_state where key = 'robots'"))
+          print("Próba, robotok:", q("select pink, round(extract(epoch from now() - ts) / 60)::int as perce, (status->>'cleaning') as takarit from device_latest where pink in ('R1','R2') order by pink"))
+          print("Próba, hely:", q("select pink, round(extract(epoch from now() - pos_at) / 60)::int as perce, px_mm is not null as leptek, jsonb_array_length(coalesce(path, '[]')) as pontok from robot_map order by pink"))
+          PY

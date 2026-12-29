@@ -239,6 +239,7 @@ async def rr_status(auth: dict) -> list[dict]:
                         "battery": st.battery, "charging": state in ("charging", "charged"),
                         "area_m2": st.square_meter_clean_area, "minutes": round((st.clean_time or 0) / 60),
                         "error": st.error_code_name if st.error_code else None, "src": "roborock",
+                        "dev": {"duid": d.duid, "local_key": getattr(getattr(d, "device_info", None), "local_key", None)},
                         "rooms": await _rr_rooms(d), "parts": await _rr_parts(d)})
     finally:
         await dm.close()
@@ -339,6 +340,9 @@ def collect(sb: SupabaseRest) -> int:
             st = asyncio.run(rr_status(rr))
             if st:
                 got["R2"] = st[0]
+                dev = st[0].pop("dev", None)             # a Supabase-es gyors lekérdezéshez (supabase/functions/robots), csak titkos kulccsal olvasható
+                if dev and dev.get("local_key") and rr.get("dev") != dev:
+                    auth_put(sb, "roborock", dict(rr, dev=dev))
         except Exception as e:                       # noqa: BLE001 (a log publikus: csak a hiba fajtája)
             print(f"Roborock: HIBA ({type(e).__name__})")
     if mi and mi.get("service_token"):               # függő jóváhagyásnál még nincs token
