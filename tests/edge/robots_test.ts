@@ -83,3 +83,13 @@ Deno.test("térképkérés válasza: maga a térkép vagy a neve, üres válaszn
   const b = L.mapReply({ out: ["m".repeat(400), "", "ali/x/123/0"] }); if (b.raw?.length !== 400 || b.obj !== "ali/x/123/0") throw new Error("puszta értékek");
   for (const r of [null, {}, { code: 0, out: [{ piid: 1, value: "" }] }]) { const m = L.mapReply(r); if (m.raw || m.obj) throw new Error("üres"); }
 });
+
+Deno.test("menet közbeni helyek: a meglévő út folytatódik, régi térkép nem frissít", () => {
+  const t = Date.parse("2026-12-29T22:00:00Z"), m = { charger: [100, 100], px_mm: 0.02, robot: [100, 90], path: [[100, 95], [100, 90]], pos_at: new Date(t - 60000).toISOString() };
+  const old = { robot: [0, 500], path: [[0, 250], [0, 500]], at: t - 2000000 } as L.Live;
+  const a = mapPatch(m, { ...old, add: [{ t: t - 90000, p: [0, 9000] }, { t: t - 30000, p: [500, 1000] }, { t: t - 10000, p: [1000, 1000] }] }, new Date(t).toISOString());
+  if (JSON.stringify(a) !== JSON.stringify({ robot: [120, 80], path: [[100, 95], [100, 90], [110, 80], [120, 80]], pos_at: new Date(t - 10000).toISOString() })) throw new Error(JSON.stringify(a));
+  if (mapPatch(m, { ...old, add: [] , robot: [0, 500], path: [[0, 250], [0, 500]] }, new Date(t).toISOString())) throw new Error("régi térkép");
+  const b = new Uint8Array(27), d = new DataView(b.buffer); b[4] = 80; d.setInt16(5, 700, true); d.setInt16(7, -300, true); d.setInt16(11, 100, true); d.setInt16(13, 100, true);
+  const h = L.dreameHead(b); if (h.type !== "P" || h.p?.[0] !== 600 || h.p?.[1] !== -400) throw new Error("fejléc");
+});

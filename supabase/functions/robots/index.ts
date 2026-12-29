@@ -5,7 +5,7 @@
 //   - új hiba (elakadás) és a megszűnése: egy-egy push, mint az f27/robots.py-ban (az előző sorhoz mér, nem ismétel).
 // Csak olvas: robotot nem indít, nem állít meg. A tokenek a robot_auth táblában; a válaszban és hibában csak rövid szöveg.
 // deno-lint-ignore-file no-explicit-any
-import { type Live, type Pt, r1Live, r1Status, r2Read, toPx } from "./lib.ts";
+import { type Live, type Pt, r1Live, r1Status, r2Read, thin, toPx } from "./lib.ts";
 
 const env = (k: string) => (globalThis as any).Deno?.env.get(k) || "";
 const SB_URL = () => env("SUPABASE_URL").replace(/\/$/, ""), KEY = () => env("SITE_SECRET");
@@ -50,12 +50,18 @@ async function push(m: { title: string; body: string; high: boolean }) {
     body: `${m.body}\n\nTérkép: ${env("MAP_URL")}`, headers: { Title: hdr(m.title), Priority: m.high ? "high" : "low", Tags: m.high ? "warning,robot" : "white_check_mark" } }).catch(() => null);
   await r?.text().catch(() => null);
 }
-/** A hely csak akkor friss, ha tényleg mozdult: ugyanazt az állást nem adjuk el újnak. */
+/** A hely csak akkor friss, ha tényleg mozdult. A teljes térkép útjára rákerülnek a menet közben küldött helyek (add), a saját idejükkel. */
 export function mapPatch(m: any, lv: Live, nowIso: string): any | null {
   if (!m?.charger || !(m.px_mm > 0)) return null;
-  const q = toPx(lv, m.charger as Pt, m.px_mm), robot = q.robot || q.path[q.path.length - 1] || null;
-  if (!robot || (JSON.stringify(robot) === JSON.stringify(m.robot) && q.path.length === (m.path || []).length)) return null;
-  return { robot, path: q.path, pos_at: lv.at && lv.at < Date.parse(nowIso) ? new Date(lv.at).toISOString() : nowIso };
+  const now = Date.parse(nowIso) || Date.now(), since = Date.parse(m.pos_at || "") || 0, q = toPx(lv, m.charger as Pt, m.px_mm);
+  let at = lv.at || (q.robot || q.path.length ? now : 0), robot: Pt | null = q.robot || q.path[q.path.length - 1] || null, path = q.path;
+  if (lv.add?.length && at <= since) { at = since; robot = m.robot; path = m.path || []; }          // a teljes térkép régi: a már meglévő út folytatódik
+  for (const e of lv.add || []) if (e.t > at && e.t <= now + 120000) {
+    const p = toPx({ robot: e.p, path: [] }, m.charger as Pt, m.px_mm).robot!; at = e.t;
+    if (!robot || robot[0] !== p[0] || robot[1] !== p[1]) { path = [...path, p]; robot = p; }
+  }
+  if (!robot || (JSON.stringify(robot) === JSON.stringify(m.robot) && path.length === (m.path || []).length)) return null;
+  return { robot, path: thin(path), pos_at: new Date(Math.min(at, now)).toISOString() };
 }
 
 export async function run(force = false) {
@@ -66,7 +72,7 @@ export async function run(force = false) {
   const busy = Object.values(prev).some((r) => r.status?.cleaning);
   if (!force && !busy && new Date(now).getUTCMinutes() % 2) return { ...out, skipped: 1 };
   const auth: any = {}; for (const a of (await rest("GET", "robot_auth?select=id,data")) || []) auth[a.id] = a.data;
-  const maps: any = {}; for (const m of (await rest("GET", "robot_map?select=pink,charger,robot,path,px_mm")) || []) maps[m.pink] = m;
+  const maps: any = {}; for (const m of (await rest("GET", "robot_map?select=pink,charger,robot,path,px_mm,pos_at")) || []) maps[m.pink] = m;
   const errs: Record<string, string> = {};
   const save = async (p: string, s: any, online: boolean) => {
     const st = merged(prev[p], s); out[p] = st.cleaning ? "takarít" : online ? "áll" : "offline";

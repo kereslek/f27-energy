@@ -102,7 +102,7 @@ export async function r1Status(auth: Json, country: string): Promise<{ did: stri
 }
 
 // ---- a robot helye és útja a dokkhoz képest, milliméterben -------------------------------------------------
-export type Live = { robot: Pt | null; path: Pt[]; at?: number };          // at: a térkép valódi ideje (ms), ha ismert
+export type Live = { robot: Pt | null; path: Pt[]; at?: number; add?: { t: number; p: Pt }[] };          // at: a térkép valódi ideje (ms), ha ismert
 const rel = (c: Pt, p: Pt): Pt => [p[0] - c[0], p[1] - c[1]];
 export function dreameLive(raw: Uint8Array): Live | null {
   const b = Buffer.from(raw);
@@ -116,6 +116,12 @@ export function dreameLive(raw: Uint8Array): Live | null {
     path.push(rel(ch, [x, y]));
   }
   return { robot: robot[0] === 32767 ? null : rel(ch, robot), path };
+}
+/** Csak a fejléc: a robot helye a dokkhoz mérve; a menet közbeni különbség-képkockákban (P) is benne van. */
+export function dreameHead(raw: Uint8Array): { type: string; p: Pt | null } {
+  const b = Buffer.from(raw); if (b.length < 27) return { type: "?", p: null };
+  const i16 = (o: number) => b.readInt16LE(o), ok = i16(5) !== 32767 && i16(11) !== 32767;
+  return { type: String.fromCharCode(b.readUInt8(4)), p: ok ? rel([i16(11), i16(13)], [i16(5), i16(7)]) : null };
 }
 export function unpackDreame(raw: string): Buffer {
   return inflateSync(un64(raw.trim().replace(/_/g, "/").replace(/-/g, "+")));
@@ -136,13 +142,15 @@ export async function r1Live(auth: Json, country: string, did: string, dg: Json 
   if (got.raw) { try { const lv = dreameLive(unpackDreame(got.raw)); dg.ut = "valasz"; return lv; } catch (e) { dg.valaszhiba = String((e as Error)?.message || "hiba").slice(0, 40); } }
   // a felhő esemény-előzménye: 6.1 = maga a térkép, 6.3 = a feltöltött fájl neve; a legfrissebb nyer
   const now = Math.floor(Date.now() / 1000), hist = async (key: string) => {
-    const q = (await mi(auth, country, "/user/get_user_device_data", { uid: String(auth.user_id), did, time_end: now + 60, time_start: now - 7 * 86400, limit: 5, key, type: "prop" }).catch(() => null)) || [];
+    const q = (await mi(auth, country, "/user/get_user_device_data", { uid: String(auth.user_id), did, time_end: now + 60, time_start: now - 7 * 86400, limit: 20, key, type: "prop" }).catch(() => null)) || [];
     return (q as any[]).map((e) => { let v = e?.value; if (typeof v === "string" && v.trim().startsWith("[")) try { v = JSON.parse(v); } catch { /* marad */ } return { t: +e?.time || 0, v: String(Array.isArray(v) ? v[0] ?? "" : v ?? "") }; }).filter((e) => e.v);
   };
   const [h1, h3, pg] = await Promise.all([hist("6.1"), hist("6.3"), mi(auth, country, "/miotspec/prop/get", { params: [{ did, siid: 6, piid: 3 }] }).catch(() => null)]);
   const age = (t: number) => t ? Math.round((now - t) / 60) : null;
   dg.h1 = h1.length; dg.h1_perce = age(h1[0]?.t || 0); dg.h3 = h3.length; dg.h3_perce = age(h3[0]?.t || 0);
-  for (const e of h1) if (e.t > (h3[0]?.t || 0)) { try { const lv = dreameLive(unpackDreame(e.v)); if (lv) { dg.ut = "elozmeny"; return { ...lv, at: e.t * 1000 }; } } catch { /* a következő */ } }
+  const add: { t: number; p: Pt }[] = []; let ty = "", bad = 0;
+  for (const e of h1.sort((a, b) => a.t - b.t)) try { const h = dreameHead(unpackDreame(e.v)); ty += h.type; if (h.p) add.push({ t: e.t * 1000, p: h.p }); } catch { bad++; }
+  dg.kockak = ty; dg.rossz = bad; dg.pontok = add.length;
   let best: Live | null = null; const names = [...new Set([got.obj, h3[0]?.v, String((Array.isArray(pg?.[0]?.value) ? pg[0].value[0] : pg?.[0]?.value) ?? "")].filter(Boolean) as string[])]; dg.nevek = names.length;
   for (const val of names) for (const obj_name of [val, `${auth.user_id}/${val}`]) {
     const url = (await mi(auth, country, "/v2/home/get_interim_file_url", { obj_name }).catch(() => null))?.url;
@@ -153,7 +161,8 @@ export async function r1Live(auth: Json, country: string, did: string, dg: Json 
     if (lv && (!best || at > (best.at || 0))) { best = { ...lv, at }; dg.ut = "fajl"; dg.fajl_perce = age(at / 1000); }
     break;
   }
-  return best;
+  if (!best) return add.length ? { robot: null, path: [], at: 0, add } : null;
+  best.add = add; return best;
 }
 export function roborockLive(raw: Uint8Array): Live | null {
   const b = Buffer.from(raw); let p = b.readUInt16LE(2), robot: Pt | null = null, ch: Pt | null = null; const path: Pt[] = [];
