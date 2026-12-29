@@ -171,15 +171,26 @@ function msgKey(ts: number, lk: string) {
   const h = ts.toString(16).padStart(8, "0");
   return hash("md5", Buffer.concat([Buffer.from([5, 6, 3, 7, 1, 2, 0, 4].map((i) => h[i]).join("")), Buffer.from(lk), SALT]));
 }
+// AES-128-ECB kizárólag CBC-ből: a Supabase futtatója az IV nélküli módot nem ismeri.
+function ecb(key: Buffer, data: Buffer, enc: boolean): Buffer {
+  const Z = Buffer.alloc(16), one = (b: Buffer) => { const c = enc ? C.createCipheriv("aes-128-cbc", key, Z) : C.createDecipheriv("aes-128-cbc", key, Z); c.setAutoPadding(false); return Buffer.concat([c.update(b), c.final()]); };
+  if (enc) {
+    const n = 16 - data.length % 16, p = Buffer.concat([data, Buffer.alloc(n, n)]), out: Buffer[] = [];
+    for (let i = 0; i < p.length; i += 16) out.push(one(p.subarray(i, i + 16)));
+    return Buffer.concat(out);
+  }
+  const p = one(data); for (let i = 16; i < p.length; i++) p[i] ^= data[i - 16];      // a CBC láncolását visszavesszük
+  return p.subarray(0, p.length - p[p.length - 1]);
+}
 export function rrEncode(lk: string, proto: number, payload: string, ts: number, seq: number, rnd: number): Buffer {
-  const c = C.createCipheriv("aes-128-ecb", msgKey(ts, lk), null), enc = Buffer.concat([c.update(payload, "utf8"), c.final()]), b = Buffer.alloc(19 + enc.length);
+  const enc = ecb(msgKey(ts, lk), Buffer.from(payload), true), b = Buffer.alloc(19 + enc.length);
   b.write("1.0", 0); b.writeUInt32BE(seq, 3); b.writeUInt32BE(rnd, 7); b.writeUInt32BE(ts, 11); b.writeUInt16BE(proto, 15); b.writeUInt16BE(enc.length, 17); enc.copy(b, 19);
   const e = Buffer.alloc(4); e.writeUInt32BE(crc32(b)); return Buffer.concat([b, e]);
 }
 export function rrDecode(lk: string, b: Buffer): { proto: number; seq: number; key: string; payload: Buffer } | null {
   if (b.length < 19 || b.toString("latin1", 0, 3) !== "1.0") return null;
   const ts = b.readUInt32BE(11), n = b.readUInt16BE(17); let payload: Buffer = Buffer.alloc(0);
-  if (n) { const d = C.createDecipheriv("aes-128-ecb", msgKey(ts, lk), null); payload = Buffer.concat([d.update(b.subarray(19, 19 + n)), d.final()]); }
+  if (n) payload = ecb(msgKey(ts, lk), b.subarray(19, 19 + n), false);
   return { proto: b.readUInt16BE(15), seq: b.readUInt32BE(3), key: b.readUInt32BE(7) + ":" + ts, payload };
 }
 export function rrMap(parts: Buffer, nonce: Buffer): Buffer {
