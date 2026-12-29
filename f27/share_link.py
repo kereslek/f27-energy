@@ -39,8 +39,19 @@ def main() -> int:
     if sb.select("share_links", "id", token_hash=f"eq.{h}"):
         print("HIBA: ez a lenyomat már szerepel.")
         return 1
+    # SHARE_DEVICES > 1: közös link (039_share_group.sql): a létrehozástól él, ennyi eszközön nyitható meg
+    try:
+        devices = int(os.environ.get("SHARE_DEVICES") or "1")
+    except ValueError:
+        devices = 0
+    if not 1 <= devices <= 50:
+        print("HIBA: a SHARE_DEVICES 1 és 50 között lehet.")
+        return 1
     now = datetime.now(timezone.utc)
+    group = {} if devices == 1 else {
+        "max_devices": devices, "full_view": True, "expires_at": (now + timedelta(days=days)).isoformat()}
     sb.insert("share_links", [{
+        **group,
         "token_hash": h, "note": note,
         "open_by": (now + timedelta(days=days)).isoformat(),
         "duration": f"{days} days",

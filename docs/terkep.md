@@ -370,6 +370,14 @@ másold vagy oszd meg.
 - Vigyázz: aki a linket megkapja, továbbküldheti. A link alatt látszik, hogy a lakás üres-e és mikor
   jön vendég: csak olyannak küldd, akiben megbízol, és ne tedd ki nyilvánosan.
 
+**Közös vendéglink (30 nap, csak F27):** Hozzáférések > Bemutató link > Meddig éljen? > „30 nap, közös
+link”. Egy cím, amelyet többen használhatnak, legfeljebb 20 eszközön (telefon és gép külön számít).
+A létrehozástól él, mindenkinél ugyanakkor jár le, egyszerre vonható vissza. Csak olvas; a bemutató
+linkhez képest a bojler-napló, a kályha célsávja és a gázbecslés is látszik (`039_share_group.sql`).
+A listában látszik, hány eszközön nyitották meg. Ha a 011, 022 vagy 030 SQL-t (vagy a `setup_all.sql`-t)
+valaki újra lefuttatja, utána a 039-et is futtatni kell. A saját böngésződben inkognitó ablakban nyisd
+meg, különben a saját belépésed helyett a vendégnézet marad ott, amíg ki nem lépsz belőle.
+
 ## Élő értékek
 
 Belépve a térkép percenként frissíti az eszközök állapotát a Supabase `device_latest`

@@ -1221,7 +1221,7 @@
       if (this._clock) return;
       this._clock = setInterval(function () {
         self.setState({ now: Date.now() });
-        if (self.state.live && Date.now() - self.state.histAt > 5 * 60000) self.loadHistory();
+        if (self.state.live && !(self.state.role === 'share' && document.hidden) && Date.now() - self.state.histAt > (self.state.role === 'share' ? 15 : 5) * 60000) self.loadHistory();   // vendéglink: sok néző, kíméljük az adatforgalmat
       }, 60000);
       this._adv = setInterval(function () { self.advNext(); }, ADV_ROTATE_MS);
       this.fetchWeather();
@@ -1617,6 +1617,7 @@
       var self = this, st = this.state, now = Date.now();
       if (!this.sb || !st.user || !st.role) return;
       this.setState({ histAt: now });
+      if (st.role === 'share') this.loadBoiler();     // a közös vendéglink bojler-naplója (039)
       // A Supabase egy kérésre legfeljebb 1000 sort ad (max_rows): lapozva kérjük le, különben a
       // legfrissebb sorok lemaradnának (pl. az utolsó ajtónyitás vagy a kályha utolsó órái).
       var sb = this.sb;
@@ -1640,7 +1641,7 @@
           .gte('ts', new Date(now - 36 * 3600000).toISOString()).order('ts', { ascending: true });
       }).then(function (res) { if (!res.error) self.setState({ ohPow: res.data || [] }); }, function () {});
       // a kályha célsávja (029_stove_target.sql); ha a függvény nincs, a sor nem látszik
-      if (st.role === 'owner') sb.rpc('stove_target').then(function (res) { self.setState({ stTgt: res.error ? null : res.data }); }, function () {});
+      if (st.role === 'owner' || (st.role === 'share' && this._shareFull)) sb.rpc('stove_target').then(function (res) { self.setState({ stTgt: res.error ? null : res.data }); }, function () {});
       // nyílászárók: hosszabb előzmény (csak változáskor és óránként van sor, így 30 nap is kevés)
       fetchPaged(function () {
         return sb.from('device_status').select('pink,ts,status').gte('ts', new Date(now - DOOR_WINDOW_MS).toISOString())
@@ -1909,7 +1910,7 @@
     loadBoiler(force) {
       var self = this, st = this.state;
       if (!window.F27Boiler) return;
-      if (!this.sb || !st.user || ['owner', 'member'].indexOf(st.role) < 0) { this._boilRaw = null; return; }
+      if (!this.sb || !st.user || (['owner', 'member'].indexOf(st.role) < 0 && !(st.role === 'share' && this._shareFull))) { this._boilRaw = null; return; }
       if (!force && this._boilAt && Date.now() - this._boilAt < 10 * 60000) return;
       this._boilAt = Date.now();
       window.F27Boiler.load(this.sb, 'X7').then(function (raw) { self._boilRaw = raw; self.setState({ boilAt: Date.now() }); });
@@ -2273,8 +2274,8 @@
       var frs = st.live ? dataFreshness(st.live, now) : { stale: false };
       stove.hasStale = !!frs.stale;
       stove.staleText = frs.stale ? '⚠ ' + budTime(frs.last) + '-kori adat (' + frs.ago + '), azóta változhatott' : '';
-      // célsáv és a vendég gesztusaiból számolt eltolás (029, csak a tulajnak)
-      var tg = st.live && st.role === 'owner' && st.stTgt, tgt = { has: !!tg, gas: '', text: '', tip: '', mine: function () { self.stoveMine(); } };
+      // célsáv és a vendég gesztusaiból számolt eltolás (029; a tulajnak és a közös vendéglinknek, 039)
+      var tg = st.live && (st.role === 'owner' || st.role === 'share') && st.stTgt, tgt = { has: !!tg, own: st.role === 'owner', gas: '', text: '', tip: '', mine: function () { self.stoveMine(); } };
       if (tg) {
         var hB = +new Date(now).toLocaleString('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', hour12: false }) % 24;
         var tLo = Math.max(20, Math.min(22.5, (hB >= 22 || hB < 6 ? 20 : 21) + (+tg.off || 0)));
@@ -2706,7 +2707,7 @@
         canAccess: !!(loggedIn && st.role && st.role !== 'share' && window.F27Access),
         accessLabel: owner ? 'Hozzáférések (bemutató link, felhasználók)' : 'Jelszavam',
         openAccess: function () { self.openAccess(); },
-        logoutLabel: st.role === 'share' ? 'Kilépés a bemutatóból' : 'Kilépés (kijelentkezés)',
+        logoutLabel: st.role === 'share' ? 'Kilépés a vendégnézetből' : 'Kilépés (kijelentkezés)',
         busy: st.busy,
         login: function (e) { e.preventDefault(); self.login(); },
         passType: st.peek ? 'text' : 'password',
@@ -2827,7 +2828,7 @@
       }
       if (shareTok) {
         this._share = window.F27Access.startShare({ sb: this.sb, site: 'F27', key: 'f27', calendar: true, phoneTop: 74,
-          onReady: function () { self.startShareView(); },
+          onReady: function (d) { self._shareFull = !!(d && d.full); self.startShareView(); },
           onExpire: function () { self._share = null; self.afterLogout(true); self.sb = null; self.setState({ drawer: false }); } });
         return;
       }
@@ -2905,7 +2906,7 @@
     // Bemutató link: ugyanaz a nézet, mint belépve, csak olvasva (a riasztások, tippek és a mentés nélkül).
     startShareView() {
       var self = this;
-      this.setState({ user: { id: 'share', email: 'Ideiglenes bemutató link', name: null }, role: 'share', editMode: false, drag: null, layouts: [], live: null, bk: null });
+      this.setState({ user: { id: 'share', email: 'Vendéglink, csak nézés', name: null }, role: 'share', editMode: false, drag: null, layouts: [], live: null, bk: null, al: { err: 'role' } });
       syncEditAllowed(false); syncEditBtn(false);
       this.refreshLayouts(true);
       this.refreshLive();
@@ -2915,14 +2916,15 @@
       clearInterval(this.bkTimer);
       this.bkTimer = setInterval(function () { self.loadBookings(); }, BK_REFRESH_MS);
       clearInterval(this.liveTimer);
-      this.liveTimer = setInterval(function () { self.refreshLive(); }, LIVE_REFRESH_MS);
+      this.liveTimer = setInterval(function () { if (!document.hidden) self.refreshLive(); }, LIVE_REFRESH_MS);
+      if (!this._shareVis) { this._shareVis = true; document.addEventListener('visibilitychange', function () { if (!document.hidden && self.state.role === 'share') self.refreshLive(); }); }
     }
 
     openAccess() {
       var st = this.state;
       if (!this.sb || !st.role || st.role === 'share' || !window.F27Access) return;
       this.setState({ drawer: false });
-      window.F27Access.openPanel({ sb: this.sb, cfg: window.F27_CONFIG || {}, site: 'F27', role: st.role, userId: st.user && st.user.id,
+      window.F27Access.openPanel({ sb: this.sb, cfg: window.F27_CONFIG || {}, site: 'F27', group: true, role: st.role, userId: st.user && st.user.id,
         roles: ['member', 'viewer', 'cleaner'],
         roleText: { member: 'mindent lát, a foglalásokat is (családtag)', viewer: 'a térképet és az élő adatokat látja, a foglalásokat nem', cleaner: 'lát, és a foglalásokat is látja (érkezés előtti beállítás)' },
         link: location.origin + location.pathname });
@@ -3023,10 +3025,9 @@
         var live = { __any: true };
         rows.forEach(function (r) { live[r.pink] = { ts: r.ts, online: r.online, status: r.status || {}, meta: null }; });
         self.setState({ live: live });
-        // A skálák (devices.meta) csak a tulajnak olvashatók; ha nincs meg (pl. nem futott
-        // a 002-es migráció), csendben marad a feltételezett skála.
-        if (self.state.role !== 'owner') return;
-        self.sb.from('devices').select('pink,meta').then(function (r2) {
+        // A skálák (devices.meta) a tulajnak közvetlenül, másnak a device_scales() függvényből (039);
+        // ha nincs meg, csendben marad a feltételezett skála.
+        (self.state.role === 'owner' ? self.sb.from('devices').select('pink,meta') : self.sb.rpc('device_scales')).then(function (r2) {
           if (r2.error || !r2.data || self.state.live !== live) return;
           var next = Object.assign({}, live);
           r2.data.forEach(function (d) { if (next[d.pink] && d.meta) next[d.pink] = Object.assign({}, next[d.pink], { meta: d.meta }); });

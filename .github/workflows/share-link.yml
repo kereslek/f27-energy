@@ -16,6 +16,9 @@ on:
       note:
         description: "Megjegyzés a tulaj listájához (pl. vezetéknév nélkül: Airbnb-menedzser)"
         default: ""
+      devices:
+        description: "Hány eszközön (1 = egy eszköz; több = közös link, a létrehozástól él)"
+        default: "1"
       target:
         description: "Melyik projekt"
         type: choice
@@ -41,6 +44,7 @@ jobs:
           SHARE_HASH: ${{ inputs.token_hash }}
           SHARE_DAYS: ${{ inputs.days }}
           SHARE_NOTE: ${{ inputs.note }}
+          SHARE_DEVICES: ${{ inputs.devices }}
           SUPABASE_URL: ${{ inputs.target == 'o2b' && (vars.O2B_SUPABASE_URL || secrets.O2B_SUPABASE_URL) || vars.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ inputs.target == 'o2b' && secrets.O2B_SUPABASE_SECRET_KEY || secrets.SUPABASE_SECRET_KEY }}
         run: python -m f27.share_link
