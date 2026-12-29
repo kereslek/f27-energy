@@ -55,7 +55,7 @@ export function mapPatch(m: any, lv: Live, nowIso: string): any | null {
   if (!m?.charger || !(m.px_mm > 0)) return null;
   const q = toPx(lv, m.charger as Pt, m.px_mm), robot = q.robot || q.path[q.path.length - 1] || null;
   if (!robot || (JSON.stringify(robot) === JSON.stringify(m.robot) && q.path.length === (m.path || []).length)) return null;
-  return { robot, path: q.path, pos_at: nowIso };
+  return { robot, path: q.path, pos_at: lv.at && lv.at < Date.parse(nowIso) ? new Date(lv.at).toISOString() : nowIso };
 }
 
 export async function run(force = false) {

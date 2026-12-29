@@ -102,7 +102,7 @@ export async function r1Status(auth: Json, country: string): Promise<{ did: stri
 }
 
 // ---- a robot helye és útja a dokkhoz képest, milliméterben -------------------------------------------------
-export type Live = { robot: Pt | null; path: Pt[] };
+export type Live = { robot: Pt | null; path: Pt[]; at?: number };          // at: a térkép valódi ideje (ms), ha ismert
 const rel = (c: Pt, p: Pt): Pt => [p[0] - c[0], p[1] - c[1]];
 export function dreameLive(raw: Uint8Array): Live | null {
   const b = Buffer.from(raw);
@@ -134,25 +134,26 @@ export async function r1Live(auth: Json, country: string, did: string, dg: Json 
   const rq = await mi(auth, country, "/miotspec/action", { params: { did, siid: 6, aiid: 1, in: [{ piid: 2, value: JSON.stringify({ req_type: 1, frame_type: "I", force_type: 1 }) }] } }).catch((e) => { dg.keres = String(e?.message || "hiba").slice(0, 30); return null; });
   const got = mapReply(rq); dg.keres ??= `kod ${rq?.code ?? "?"}, mezo ${(rq?.out || []).map((q: any) => typeof q === "string" ? "s" + q.length : q?.piid ?? typeof q).join("+") || "nincs"}`;
   if (got.raw) { try { const lv = dreameLive(unpackDreame(got.raw)); dg.ut = "valasz"; return lv; } catch (e) { dg.valaszhiba = String((e as Error)?.message || "hiba").slice(0, 40); } }
-  let val: any = got.obj || (await mi(auth, country, "/miotspec/prop/get", { params: [{ did, siid: 6, piid: 3 }] }).catch(() => null))?.[0]?.value;
-  if (!val) {
-    const now = Math.floor(Date.now() / 1000);
-    val = (await mi(auth, country, "/user/get_user_device_data", { uid: String(auth.user_id), did, time_end: now, time_start: now - 7 * 86400, limit: 1, key: "6.3", type: "prop" }))?.[0]?.value;
-  }
-  if (typeof val === "string" && val.trim().startsWith("[")) val = JSON.parse(val);
-  if (Array.isArray(val)) val = val[0];
-  if (!val) return null;
-  for (const obj_name of [val, `${auth.user_id}/${val}`]) {
+  // a felhő esemény-előzménye: 6.1 = maga a térkép, 6.3 = a feltöltött fájl neve; a legfrissebb nyer
+  const now = Math.floor(Date.now() / 1000), hist = async (key: string) => {
+    const q = (await mi(auth, country, "/user/get_user_device_data", { uid: String(auth.user_id), did, time_end: now + 60, time_start: now - 7 * 86400, limit: 5, key, type: "prop" }).catch(() => null)) || [];
+    return (q as any[]).map((e) => { let v = e?.value; if (typeof v === "string" && v.trim().startsWith("[")) try { v = JSON.parse(v); } catch { /* marad */ } return { t: +e?.time || 0, v: String(Array.isArray(v) ? v[0] ?? "" : v ?? "") }; }).filter((e) => e.v);
+  };
+  const [h1, h3, pg] = await Promise.all([hist("6.1"), hist("6.3"), mi(auth, country, "/miotspec/prop/get", { params: [{ did, siid: 6, piid: 3 }] }).catch(() => null)]);
+  const age = (t: number) => t ? Math.round((now - t) / 60) : null;
+  dg.h1 = h1.length; dg.h1_perce = age(h1[0]?.t || 0); dg.h3 = h3.length; dg.h3_perce = age(h3[0]?.t || 0);
+  for (const e of h1) if (e.t > (h3[0]?.t || 0)) { try { const lv = dreameLive(unpackDreame(e.v)); if (lv) { dg.ut = "elozmeny"; return { ...lv, at: e.t * 1000 }; } } catch { /* a következő */ } }
+  let best: Live | null = null; const names = [...new Set([got.obj, h3[0]?.v, String((Array.isArray(pg?.[0]?.value) ? pg[0].value[0] : pg?.[0]?.value) ?? "")].filter(Boolean) as string[])]; dg.nevek = names.length;
+  for (const val of names) for (const obj_name of [val, `${auth.user_id}/${val}`]) {
     const url = (await mi(auth, country, "/v2/home/get_interim_file_url", { obj_name }).catch(() => null))?.url;
     if (!url) continue;
     const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    if (r.ok) {
-      const lm = Date.parse(r.headers.get("last-modified") || ""); dg.ut = got.obj ? "uj nev" : "regi nev"; dg.fajl_perce = lm ? Math.round((Date.now() - lm) / 60000) : null;
-      return dreameLive(unpackDreame(await r.text()));
-    }
-    await r.body?.cancel();
+    if (!r.ok) { await r.body?.cancel(); continue; }
+    const at = Date.parse(r.headers.get("last-modified") || "") || 0, lv = dreameLive(unpackDreame(await r.text()));
+    if (lv && (!best || at > (best.at || 0))) { best = { ...lv, at }; dg.ut = "fajl"; dg.fajl_perce = age(at / 1000); }
+    break;
   }
-  return null;
+  return best;
 }
 export function roborockLive(raw: Uint8Array): Live | null {
   const b = Buffer.from(raw); let p = b.readUInt16LE(2), robot: Pt | null = null, ch: Pt | null = null; const path: Pt[] = [];
