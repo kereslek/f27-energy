@@ -90,6 +90,7 @@ export async function run(force = false) {
       if (!auth.xiaomi?.service_token) throw new Error("nincs belépés");
       const c = env("XIAOMI_COUNTRY") || "de", r = await r1Status(auth.xiaomi, c); await save("R1", r.status, r.online);
       if (r.status.cleaning) await place("R1", await r1Live(auth.xiaomi, c, r.did, dg));
+      else if (force) { const a = (await r1Live(auth.xiaomi, c, r.did, dg))?.add || []; dg.kulonbozo = new Set(a.map((e) => e.p.join())).size; }      // próbakör: csak ellenőrzi az olvasást, semmit nem ír
     }),
     job("R2", async () => {
       const a = auth.roborock; if (!a?.user_data?.rriot || !a.dev?.local_key) throw new Error("nincs belépés");
