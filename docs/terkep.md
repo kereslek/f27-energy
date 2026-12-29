@@ -385,6 +385,14 @@ nézetéből (hőmérséklet, ajtó/ablak nyitva vagy zárva, kismegszakító te
 fokozat, gateway online). Ahol nincs mérés, ott a kiválasztott pálya demó értéke látszik.
 Az adatokat a Tuya adatgyűjtő tölti majd fel (amíg az nem fut, minden érték demó).
 
+## Hőmérő-grafikonok
+
+Az Élő áttekintésben bármelyik hőmérő-csempére koppintva külön ablak nyílik: mi történt, mi változott, mi várható.
+Folytonos vonal = mért, szaggatott = várható, halványkék = várható sáv (10-ből kb. 8-szor ebbe esik), zöld = célsáv
+(nagy szoba), pontozott szürke = mi lenne, ha a kályhát most kikapcsolnák (vagy, ha áll, 1-esen menne). A grafikonra
+koppintva vagy húzva az adott időpont értéke olvasható; felül a hat hőmérő között egy koppintással (vagy a nyilakkal)
+lehet váltani. Bezárás: ✕, Esc vagy a háttér. Az előrejelzés nem tudja, mikor tekernek a gázkonvektoron.
+
 ## Egyszerű alaprajz
 
 A fiók panel alján: **Egyszerű alaprajz megnyitása**. Ez a régi, sematikus térkép, ami a

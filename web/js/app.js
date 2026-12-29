@@ -1923,6 +1923,47 @@
       var a = window.F27Boiler.analyze(raw, { now: st.now || Date.now(), price: PRICE_B, liveW: cs.w });
       return a.empty ? null : a;
     }
+    // Hőmérő-grafikon (web/js/thermo.js): a szabályzó félórás naplója és előrejelzése (041_thermo_chart.sql)
+    loadThermo() {
+      var self = this;
+      if (!this.sb || !this.state.role || (this._thermoAt && Date.now() - this._thermoAt < 2 * 60000)) return;
+      this._thermoAt = Date.now();
+      var fin = function (d) { if (d) { self._thermo = d; self._thermoErr = false; } else { self._thermoErr = !self._thermo; self._thermoAt = 0; } if (window.F27Thermo.cur) window.F27Thermo.cur.redraw(); };
+      this.sb.rpc('thermo_chart').then(function (r) { fin(r.error ? null : r.data); }, function () { fin(null); });
+    }
+    thermoData() {
+      var st = this.state, now = st.live ? Date.now() : (st.now || Date.now()), src = this._ovSrc || st.live || {}, live = {}, stage = 0, wx = [], wins = [], cook = [];
+      ['1', '2', '3', '4', '12', '13'].forEach(function (p) { var d = src[p]; if (d && d.online !== false && d.status) { var v = liveTemp(d.status, d.meta); if (v != null) live[p] = v; } });
+      if (src.P && src.P.online !== false) stage = liveStage(src.P.status || {}) || 0;
+      if (!st.live) return { demo: true, now: now, live: live, stage: stage, rows: window.F27Thermo.demo(now, live, stage), fc: null, wx: [], wins: [{ p: '9', a: now - 7 * 3600000, b: now - 6.6 * 3600000 }, { p: '8', a: now - 9 * 3600000, b: now - 8.7 * 3600000 }], cook: [] };
+      var hourly = st.weather && st.weather.ok && st.weather.data.hourly || [], by = {};
+      hourly.forEach(function (h) { by[h.key.slice(0, 13)] = h; });
+      for (var i = 0; i <= 13; i++) { var ms = Math.floor(now / 3600000 + i) * 3600000, w = by[budKey(ms).slice(0, 13)]; if (w) wx.push({ ms: ms, t: w.t, sw: w.sw }); }
+      var op = {}, a0 = now - 49 * 3600000;
+      (Array.isArray(st.histDoors) ? st.histDoors : []).forEach(function (r) {
+        if (['7', '8', '9', '10'].indexOf(r.pink) < 0) return;
+        var o = liveOpen(r.status || {}), t = Date.parse(r.ts);
+        if (o && op[r.pink] == null) op[r.pink] = t;
+        else if (o === false && op[r.pink] != null) { if (t > a0) wins.push({ p: r.pink, a: op[r.pink], b: t }); op[r.pink] = null; }
+      });
+      Object.keys(op).forEach(function (k) { if (op[k] != null) wins.push({ p: k, a: op[k], b: null }); });
+      var on = null, meta8 = src.X8 && src.X8.meta;
+      ((st.hist && st.hist.rows) || []).forEach(function (r) {
+        if (r.pink !== 'X8') return;
+        var w = r.online === false || !r.status || r.status.switch === false ? 0 : livePower(r.status, meta8), t = Date.parse(r.ts);
+        if (w > 300) { if (on == null) on = t; } else if (on != null) { if (t > a0) { var l = cook[cook.length - 1]; if (l && on - l.b < 30 * 60000) l.b = t; else cook.push({ a: on, b: t }); } on = null; }
+      });
+      if (on != null) cook.push({ a: on, b: now });
+      var d = this._thermo || {};
+      return { now: now, live: live, stage: stage, rows: d.rows || [], fc: d.fc || null, wx: wx, wins: wins, cook: cook, err: !!this._thermoErr };
+    }
+    openThermo(pink, dev) {
+      var self = this, st = this.state;
+      // a rövid bemutató link nem látja a szabályzó naplóját: ott marad az eszközkártya
+      if (!window.F27Thermo || (st.live && st.role === 'share' && !this._shareFull)) { dev(); return; }
+      if (st.live) this.loadThermo();
+      window.F27Thermo.open({ pink: pink, get: function () { if (self.state.live) self.loadThermo(); return self.thermoData(); }, onDevice: function (p) { self._ovPick(p)(); } });
+    }
     openBoiler(a) {
       if (!a || !window.F27Boiler) return;
       var B = window.F27Boiler, tips = [];
@@ -2258,6 +2299,7 @@
       var src = st.live || demoDevices(now, v.L);
       var rows = st.live ? st.histDoors || (st.hist && st.hist.rows) || null : demoContactHistory(src, now);
       var pick = function (id) { return function () { self.pinFocus(id, pins); }; };
+      this._ovSrc = src; this._ovPick = pick;            // a hőmérő-grafikonhoz (thermoData)
       var stage = cons.stage;
       var stove = {
         big: cons.stageBig, bigCls: cons.stageCls.replace('cs-stage', 'ov-stage'),
@@ -2375,7 +2417,7 @@
         var c = by[t.id], tv = c && c.online !== false ? c.temp : null, d = src[t.id];
         var h = d && d.status ? humidityOf(d.status, d.meta) : null;
         var k = tv == null ? 'off' : t.id === '3' ? (tv > 30 ? 'stove' : 'ok') : tv < 19 ? 'cold' : tv > 23 ? 'warm' : 'ok';
-        return { id: t.id, name: t.name, t: tv == null ? '--' : fmtNum(tv, 1) + '°', h: h == null ? '' : fmtNum(h, 0) + ' %', hasH: h != null, bat: (function (b) { return b.has && c.battPct >= 30 ? { has: false, txt: '', w: '0%', cls: 'ov-bat' } : b; })(battOf(c)), cls: 'ov-t ' + k, tileCls: 'ov-tile temp ' + k, pick: pick(t.id) };
+        return { id: t.id, name: t.name, t: tv == null ? '--' : fmtNum(tv, 1) + '°', h: h == null ? '' : fmtNum(h, 0) + ' %', hasH: h != null, bat: (function (b) { return b.has && c.battPct >= 30 ? { has: false, txt: '', w: '0%', cls: 'ov-bat' } : b; })(battOf(c)), cls: 'ov-t ' + k, tileCls: 'ov-tile temp ' + k, pick: function () { self.openThermo(t.id, pick(t.id)); } };
       });
       var acp = acPower(src);
       var ac = { text: acp.short, tip: acp.text, cls: 'ov-acv' + (acp.kind === 'run' ? ' on' : acp.kind === 'off' ? ' off' : ''), pick: pick('11') };
