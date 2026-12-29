@@ -76,3 +76,9 @@ for (const [state, live] of [[18, true], [8, false]] as any) Deno.test(`Roborock
   eq([r.status.cleaning, r.status.battery, r.status.area_m2, r.status.minutes, r.online], [live, 71, 12.34, 13, true]); eq(!!r.live, live); eq(b.seen, live ? ["get_status", "get_map_v1"] : ["get_status"]);
   if (live) eq(r.live!.robot, [500, -600]);
 });
+
+Deno.test("térképkérés válasza: maga a térkép vagy a neve, üres válasznál semmi", () => {
+  if (L.mapReply({ code: 0, out: [{ piid: 3, value: "a/b/0" }] }).obj !== "a/b/0") throw new Error("név");
+  if (L.mapReply({ out: [{ piid: 1, value: "xyz" }] }).raw !== "xyz") throw new Error("térkép");
+  for (const r of [null, {}, { code: 0, out: [{ piid: 1, value: "" }] }]) { const m = L.mapReply(r); if (m.raw || m.obj) throw new Error("üres"); }
+});

@@ -120,8 +120,17 @@ export function dreameLive(raw: Uint8Array): Live | null {
 export function unpackDreame(raw: string): Buffer {
   return inflateSync(un64(raw.trim().replace(/_/g, "/").replace(/-/g, "+")));
 }
+/** A térképkérés válasza: 1 = maga a térkép, 3 = a feltöltött térkép neve. */
+export function mapReply(r: any): { raw: string | null; obj: string | null } {
+  const o: any[] = Array.isArray(r?.out) ? r.out : [], v = (k: number) => { const x = o.find((q) => q?.piid === k)?.value; return typeof x === "string" && x ? x : null; };
+  return { raw: v(1), obj: v(3) };
+}
 export async function r1Live(auth: Json, country: string, did: string): Promise<Live | null> {
-  let val: any = (await mi(auth, country, "/miotspec/prop/get", { params: [{ did, siid: 6, piid: 3 }] }).catch(() => null))?.[0]?.value;
+  // a robot csak kérésre tölt fel új térképet (a gyári app is így kéri); a mozgását ez nem érinti
+  const rq = await mi(auth, country, "/miotspec/action", { params: { did, siid: 6, aiid: 1, in: [{ piid: 2, value: JSON.stringify({ req_type: 1, frame_type: "I", force_type: 1 }) }] } }).catch(() => null);
+  const got = mapReply(rq);
+  if (got.raw) { try { return dreameLive(unpackDreame(got.raw)); } catch { /* marad a feltöltött térkép */ } }
+  let val: any = got.obj || (await mi(auth, country, "/miotspec/prop/get", { params: [{ did, siid: 6, piid: 3 }] }).catch(() => null))?.[0]?.value;
   if (!val) {
     const now = Math.floor(Date.now() / 1000);
     val = (await mi(auth, country, "/user/get_user_device_data", { uid: String(auth.user_id), did, time_end: now, time_start: now - 7 * 86400, limit: 1, key: "6.3", type: "prop" }))?.[0]?.value;
