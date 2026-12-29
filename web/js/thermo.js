@@ -108,7 +108,8 @@
       var t = Date.parse(r.t);
       if (prev && typeof r.s === 'number' && typeof prev.s === 'number' && r.s !== prev.s) {
         var th = bp(t), x = th.h + th.m / 60, tm = prev.s === 3 && r.s === 2 && [4, 8, 12, 16, 20, 22, 0].some(function (q) { return x >= q && x < q + .6; });
-        var who = tm ? 'időzítő' : r.h ? 'kézzel' : prev.a && prev.a !== 'none' ? 'szabályzó' : 'szabályzó vagy tulaj';
+        // a tulaj szabálya (2026.12.29): ami nem időzítő és nem a szabályzó, az alapból a vendég
+        var who = tm ? 'időzítő' : !r.h && prev.a && prev.a !== 'none' ? 'szabályzó' : r.v ? 'a vendég' : 'kézzel';
         if (S[p].stove) E.push({ k: 'stove', t: t, up: r.s > prev.s, txt: r.s === 0 ? 'Kályha KI' : 'Kályha ' + (prev.s === 0 ? 'BE, ' : '') + r.s + '-es fokozat', who: who });
       }
       if (r.g) { if (S[p].gas && prev && !prev.g && t - gl > 3 * H) E.push({ k: 'gas', t: t, up: true, txt: 'Feltekerték a gázkonvektort', who: 'a polci hőmérőből látszik' }); gl = t; }

@@ -1649,7 +1649,7 @@
       }).then(function (res) { if (!res.error) self.setState({ histDoors: res.data }); }, function () {});
     }
 
-    // „Te voltál?”: kézi kályha-kapcsolás után kérdez (040_stove_ask.sql); a választ nyomva kell tartani
+    // Kézi kályha-kapcsolás: alapból a vendég volt (a tulaj szabálya, 2026.12.29); a tulaj nyomva tartással javíthatja (040_stove_ask.sql)
     stoveAnswer(own) {
       var self = this, q = this.state.stTgt && this.state.stTgt.q;
       if (!this.sb || this.state.role !== 'owner' || this._mineBusy || !q) return;
@@ -2326,7 +2326,7 @@
         var aq = st.role === 'owner' && tg.q;
         if (aq && now - aq.id < 2 * 3600000) {
           tgt.ask = true;
-          tgt.askText = budTime(+aq.at) + ' körül valaki ' + (!+aq.stage ? 'kikapcsolta a kályhát' : aq.kind === 'on' ? (aq.stage === 3 ? '3-as' : aq.stage + '-es') + ' fokozatra tette a kályhát' : 'visszavette a kályhát ' + aq.stage + '-es fokozatra') + '. Te voltál?';
+          tgt.askText = budTime(+aq.at) + (tg.guest === false ? ' körül valaki ' : ' körül a vendég ') + (!+aq.stage ? 'kikapcsolta a kályhát' : aq.kind === 'on' ? (aq.stage === 3 ? '3-as' : aq.stage + '-es') + ' fokozatra tette a kályhát' : 'visszavette a kályhát ' + aq.stage + '-es fokozatra') + '.';
         }
         // gázkonvektor: becslés a polc és a kis szoba különbségéből (030)
         var gz = tg.gas, gOld = !gz || !gz.at || now - Date.parse(gz.at) > 90 * 60000;
