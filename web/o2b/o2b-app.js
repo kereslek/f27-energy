@@ -2467,14 +2467,31 @@
   }
   setInterval(function () { if (POV.p && !document.hidden) povSend(); }, 4000);
   // ?povlite=1 a dashboard címében: a tesztek könnyített 3D-t kérnek (az éles nézetet nem érinti)
-  function povSrc(p) { return 'pov/index.html?r=' + p + (/[?&]povlite=1/.test(location.search) ? '&lite=1' : ''); }
+  function povSrc(p) { return 'pov/index.html?r=' + p + '&room=' + povRoom(p) + (/[?&]povlite=1/.test(location.search) ? '&lite=1' : ''); }
   var POV_XLAB = { full: 'Bezárás: Porszívó-szem (Esc)', pip: 'Bezárás: kis robotablak (Esc)', peek: 'Bezárás: kis robotablak (Esc)' };
   function povNight() { var a = SUN ? SUN.pos(Date.now(), LAT, LON).alt : 10; return a < -2; }
-  function povClip(p) {                                    // a megfelelő mozgókép (robot és napszak); mozgáscsökkentésnél csak az állókép
-    var v = $('povvid'), k = 'pov/clip/' + p + (povNight() ? '-night' : '-day'); if (!v) return;
-    if (v.getAttribute('data-k') !== k) { v.setAttribute('data-k', k); v.poster = k + '.jpg'; v.src = k + '.mp4'; }
-    if (window.matchMedia && matchMedia('(prefers-reduced-motion:reduce)').matches) return;
-    v.muted = true; var q = v.play(); if (q && q.catch) q.catch(function () {});
+  // A robot szobája dönti el, melyik mozgókép megy és melyik 3D épül fel. Fal vagy ajtó alatt a legközelebbi szoba, friss hely nélkül az utoljára látott.
+  var POV_CLIPS = { nappali: 1, etkezo: 1, halo: 1, eloszoba: 1, konyha: 1, furdo_lent: 1, kamra: 1, eloter: 1, kagylo: 1, gyerek: 1, furdo_fent: 1 };
+  var POV_NEAR = { erkely: 'nappali', lepcsohaz: 'eloter' }, povLast = {};
+  function povRoom(p) {
+    var lv = povLive(p), id = lv.roomId;
+    if (!id && lv.pos) {
+      var X = lv.pos[0] * S.K, Y = lv.pos[1] * S.K, bd = 0.9;
+      S.FLOORS[lv.floor].rooms.forEach(function (r) { var d = Math.hypot(Math.max(r.x - X, 0, X - r.x - r.w), Math.max(r.y - Y, 0, Y - r.y - r.d)); if (d < bd) { bd = d; id = r.id; } });
+    }
+    id = POV_NEAR[id] || id;
+    if (POV_CLIPS[id]) povLast[p] = id;
+    return povLast[p] || (p === 'R2' ? 'eloter' : 'nappali');
+  }
+  function povZone(p) { return p === 'R2' ? 'up' : povRoom(p) === 'nappali' ? 'lo' : 'lo2'; }        // a 3D három része: nappali, a többi lenti szoba, emelet
+  function povClip(p) {                                    // a robot szobájának mozgóképe a napszak szerint; mozgáscsökkentésnél csak az állókép
+    var v = $('povvid'), k = 'pov/clip/' + povRoom(p) + (povNight() ? '-night' : '-day'); if (!v) return;
+    if (v.getAttribute('data-k') !== k) {
+      if (v.getAttribute('data-k') && v.animate && !povCalm()) v.animate([{ opacity: .1 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });      // átért egy másik szobába
+      v.setAttribute('data-k', k); v.poster = k + '.jpg'; v.src = k + '.mp4';
+    }
+    if (povCalm()) return;
+    if (v.paused) { v.muted = true; var q = v.play(); if (q && q.catch) q.catch(function () {}); }
   }
   function povClipOff() { var v = $('povvid'); if (v) { v.pause(); v.removeAttribute('src'); v.removeAttribute('data-k'); v.load(); } }
   // a kis alaprajz a kis ablakban: a robot valódi helye és nyoma (ha van friss)
@@ -2489,6 +2506,7 @@
   }
   function povText() {                                     // a kis ablak szövege, alaprajza és a két robot közti váltó
     var p = POV.p, box = $('povcap'); if (!p || !box) return;
+    povClip(p);
     var s = (st.latest[p] || {}).status || {}, lv = povLive(p), run = povRunning(), b = [], on = robOn(p);
     if (on && lv.room) b.push(lv.room);
     if (s.area_m2 != null) b.push(fmt(+s.area_m2, 0) + ' m²'); if (s.minutes != null) b.push(Math.round(s.minutes) + ' perc');
@@ -2520,7 +2538,7 @@
   function povMake(p) {
     var box = $('povbox'), f = document.createElement('iframe'); POV.ready = false;
     f.title = 'Porszívó-szem: ' + robName(p) + ' (szimulált 3D kép)'; f.setAttribute('allow', 'fullscreen'); f.setAttribute('referrerpolicy', 'no-referrer');
-    f.src = povSrc(p); f.addEventListener('load', povSend);
+    POV.z = povZone(p); f.src = povSrc(p); f.addEventListener('load', povSend);
     box.appendChild(f); POV.f = f;
   }
   function povCalm() { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion:reduce)').matches); }
@@ -2654,6 +2672,9 @@
       if (!run.length || (POV.p && POV.mode !== 'full')) c.hidden = true;
       else { c.hidden = false; var p0 = run[0]; c.setAttribute('data-p', p0); c.querySelector('.cv').textContent = run.map(function (p) { return p + ' takarít'; }).join(' · '); }
     }
+    if (POV.mode === 'full' && POV.f) {                   // nagyban: ha átért egy olyan szobába, ami másik 3D-ben van, az épül fel
+      povClip(POV.p); if (POV.z !== povZone(POV.p)) { povDrop(); povUi(); povMake(POV.p); }
+    }
     povBubbles();
     povSend();
   }
@@ -2719,7 +2740,7 @@
     }, function () {});
   }
   setInterval(robPoll, 20000); document.addEventListener('visibilitychange', robPoll);
-  window.__o2bpov = { st: POV, data: povData, sync: povSync, open: povOpen, close: povClose, small: povOpenSmall };
+  window.__o2bpov = { st: POV, rl: RL, room: povRoom, zone: povZone, data: povData, sync: povSync, open: povOpen, close: povClose, small: povOpenSmall };
 
   // ---- új verzió: a telepítés version.txt-t ír; ha a nyitva hagyott oldal régebbi, szólunk (✕ / Esc zárja)
   (function () {

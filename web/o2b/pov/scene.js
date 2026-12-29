@@ -14,6 +14,7 @@ import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildUp, UPCFG } from './scene-up.js';
+import { buildLo2, LO2CFG, ROOMPATH } from './scene-lo2.js';
 
 const W = 1280, H = 720;
 const RH = 3.1;                        // belmagasság
@@ -815,6 +816,8 @@ const FLOORCFG = {
       ];
     }
   },
+  lo2: { ...LO2CFG, pts: Object.keys(ROOMPATH).filter(k => LO2CFG.rooms.some(q => q.id === k)).reduce((a, k) => a.concat(ROOMPATH[k].pts, ROOMPATH[k].cat ? [ROOMPATH[k].cat.slice(0, 2)] : []), []),
+    keys() { const p = V3(2.25, 8.05); return [{ t: 0, pose: 'sit', p, face: 'robot' }, { t: LOOP, pose: 'sit', p, face: 'robot' }]; } },
   up: { ...UPCFG, keys() { return UPCFG.keys({ V3, ahead, LOOP, at: tAt, pos: (tt) => robAt(tt).p }); } }
 };
 // mikor jár a robot a (x, z) közelében (a megadott időtől előre keresve)
@@ -829,16 +832,28 @@ function nominalTime(pts, x, z) {
   let best = 0, bd = 1e9; for (let i = 0; i <= 4000; i++) { const p = c.getPointAt(i / 4000), d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = i / 4000; } }
   return best * L / SPEED;
 }
-// szint kiválasztása: az első képkocka előtt kell hívni (a pov.js a ?r= szerint)
+// egy szoba saját kis köre: a mozgóképek és az élő nyomvonal nélküli nézet ezt használja; Pamutka is abban a szobában van
+let ROOM = null;
+export function setRoom(id) {
+  ensure(); const R = ROOMPATH[id]; if (!R || ROOM === id || (BUILT === 'lo2') !== LO2CFG.rooms.some(q => q.id === id)) return false;
+  ROOM = id; setPath(R.pts, []); prevP = null;
+  const c = R.cat, p = c ? V3(c[0], c[1]) : V3(-30, -30);
+  CAT_KEYS = [{ t: 0, pose: c ? c[2] : 'sit', p, face: c && c[2] === 'groom' ? 2.4 : 'robot' }, { t: LOOP, pose: c ? c[2] : 'sit', p, face: 'robot' }];
+  return true;
+}
+// szint kiválasztása: az első képkocka előtt kell hívni (a pov.js a ?r= és a ?room= szerint); lo2 = lent a nappalin kívül minden
 export function setFloor(f) {
   if (BUILT) return BUILT;
-  BUILT = f === 'up' ? 'up' : 'lo'; FL = FLOORCFG[BUILT];
+  BUILT = f === 'up' || f === 'lo2' ? f : 'lo'; FL = FLOORCFG[BUILT];
   if (BUILT === 'up') {
     const r = buildUp({ scene, room, add, mesh, bx, rbox, std, phys, tex, cv, rnd, aoBlob, rectLight, installReflector, reflHide, makeShafts, regL, regM,
       T: { plasterTex, skyTex } });
     ({ sun, SUND, beams, dust, dustM, sky } = r); crumbs.push(...r.crumbs); FL.obst = r.obst;
     const stops = FL.stopsFor(FL.stopWps.map(([x, z]) => nominalTime(FL.pts, x, z)));
     setPath(FL.pts, stops.map(a => a.slice()));
+  } else if (BUILT === 'lo2') {
+    const r = buildLo2({ scene, room, add, mesh, bx, rbox, std, phys, tex, cv, rnd, aoBlob, rectLight, installReflector, regL, regM, MAT, T: { plasterTex, skyTex, parquetTex, rugTex } });
+    ({ sun, SUND, beams, dust, dustM, sky } = r); crumbs.push(...r.crumbs); setPath(ROOMPATH.etkezo.pts, []);
   } else { buildLo(); setPath(FL.pts, FL.stops); }
   CAT_KEYS = FL.keys();
   LIGHT.sunBase = sun.intensity; LIGHT.sunTarget = sun.target.position.clone(); LIGHT.floor = BUILT;
@@ -1149,7 +1164,7 @@ export function applyLighting(inp = {}) {
   const glow = 0.3 * MU.smoothstep(alt, -12, -1) * (1 - 0.5 * cloud), skyK = Math.max(0.03, dayK * (1 - 0.3 * cloud), glow);
   sun.color.copy(new THREE.Color('#ff9650').lerp(new THREE.Color('#fff0d8'), MU.smoothstep(alt, 2, 28)));
   sun.position.copy(LIGHT.sunTarget).addScaledVector(toSun, 9); sun.intensity = LIGHT.sunBase * sunK * 0.75;
-  const enters = SUNL.value.z > 0.12 && sunK > 0.25;
+  const enters = BUILT !== 'lo2' && SUNL.value.z > 0.12 && sunK > 0.25;
   beams.visible = dust.visible = enters;
   beams.children.forEach(m => { m.material.uniforms.op.value = 0.018 * MU.clamp(sunK * 1.3, 0, 1); }); dustM.uniforms.k.value = sunK;
   LIGHT.ray = enters ? sunK : 0; LIGHT.flare = MU.clamp(sunK * 1.2 + (mode === 'N2' ? 0.25 : 0), 0, 1); LIGHT.sunK = sunK;
@@ -1164,7 +1179,7 @@ export function applyLighting(inp = {}) {
   sky.material.map = skyFor(skyM); sky.material.color.setScalar({ day: 2.4, over: 2.1, dusk: 2.0, night: 1.6 }[skyM]);
   renderer.toneMappingExposure = { N1: 0.56 * (1 + 0.3 * cloud), N2: 0.78, N3: 1.0, N5: 1.1 }[mode];
   LIGHT.nv = mode === 'N5' ? 1 : 0;
-  NVL.intensity = (BUILT === 'up' ? 3 : 1.2) * (mode === 'N3' ? 1 : mode === 'N2' ? 0.5 : 0);
+  NVL.intensity = (BUILT === 'up' ? 3 : BUILT === 'lo2' ? 2.4 : 1.2) * (mode === 'N3' ? 1 : mode === 'N2' ? 0.5 : 0);
   LIGHT.mode = mode; LIGHT.label = LABELS[mode]; LIGHT.lamps = Object.keys(on).filter(k => on[k]);
   renderer.shadowMap.needsUpdate = true;
   return { mode, label: LIGHT.label, sunK, alt, az, cloud, nv: LIGHT.nv, lampsOn: LIGHT.lamps.slice(), sunDir: toSun.toArray().map(v => +v.toFixed(3)) };
@@ -1177,6 +1192,7 @@ export function lightState() { return { mode: LIGHT.mode, label: LIGHT.label, nv
 const LIVE = { ok: false, init: false, pts: [], cum: [], L: 0, s: 0, p: new THREE.Vector3(), h: 0, hInit: false, delay: 60 };
 export function modelledAt(x, z, floor = BUILT) {
   if (floor === 'up') return UPCFG.rooms.some(r => r.id !== 'lepcso' && x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+  if (floor === 'lo2') return LO2CFG.rooms.some(r => x >= r.x0 - 0.1 && x <= r.x1 + 0.1 && z >= r.z0 - 0.1 && z <= r.z1 + 0.1);
   return x >= 0.12 && x <= 4.28 && z >= 0.12 && z <= 6.08;
 }
 function chaikin(a, n) {
@@ -1238,7 +1254,7 @@ function liveRob(dt) {
 // Pamutka az élő módban: egyszerű, a robottól független viselkedés a szobában (a forgatókönyv-kulcsok a szkriptelt útvonalhoz kötöttek)
 const LC = { init: false, floor: null, mode: 'rest', p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), pose: 'groom', face: 0, tEnd: 0, t0: 0, t1: 0, seed: 99 };
 function lrnd() { LC.seed = (LC.seed * 16807) % 2147483647; return (LC.seed - 1) / 2147483646; }
-function roomIdAt(x, z) { if (BUILT !== 'up') return 'lo'; const R = UPCFG.rooms.find(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1); return R ? R.id : '?'; }
+function roomIdAt(x, z) { if (BUILT === 'lo') return 'lo'; const R = FL.rooms.find(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1); return R ? R.id : '?'; }
 function aheadClear(x, z) { // nem ül a robot útjába: a következő ~3 m nyomvonalától legalább 0,55 m
   for (let s = LIVE.s; s <= Math.min(LIVE.L, LIVE.s + 3); s += 0.3) { const q = livePos(s); if (Math.hypot(q[0] - x, q[1] - z) < 0.55) return false; }
   return true;

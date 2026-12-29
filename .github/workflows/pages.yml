@@ -79,6 +79,7 @@ jobs:
           sed -i "s#src=\"pov.js\"#src=\"pov.js?v=$V\"#" _site/o2b/pov/index.html
           sed -i "s#import('./scene.js')#import('./scene.js?v=$V')#" _site/o2b/pov/pov.js
           sed -i "s#from './scene-up.js'#from './scene-up.js?v=$V'#" _site/o2b/pov/scene.js
+          sed -i "s#from './scene-lo2.js'#from './scene-lo2.js?v=$V'#" _site/o2b/pov/scene.js
           grep -c "?v=$V" _site/index.html
           touch _site/.nojekyll
 

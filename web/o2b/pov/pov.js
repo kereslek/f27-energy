@@ -3,6 +3,8 @@
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 let rob = qs.get('r') === 'R2' ? 'R2' : 'R1';
+const LO2 = { etkezo: 1, halo: 1, eloszoba: 1, furdo_lent: 1, kamra: 1, konyha: 1 };
+const ZONE = rob === 'R2' ? 'up' : LO2[qs.get('room')] ? 'lo2' : 'lo';   // melyik 3D épül fel (a szülő a szoba szerint kéri: ?room=)
 let data = null; // a szülőtől: {p, name, state, stateTxt, cleaning, battery, area_m2, minutes}
 const fmt = (x, d = 1) => x.toFixed(d).replace('.', ',');
 const num = (v) => typeof v === 'number' && isFinite(v);
@@ -39,8 +41,9 @@ function applyData() {
   lt.className = 'tag' + (st.mode === 'N5' ? ' nv' : st.mode === 'N2' ? ' dusk' : '');
   window.__light = st;
   const d = data || {}, run = !!d.cleaning;
-  livePathOk = !!(run && d.livePath && scRef.setLive({ path: d.livePath, floor: rob === 'R2' ? 'up' : 'lo', delay: 60 }));
+  livePathOk = !!(run && d.livePath && scRef.setLive({ path: d.livePath, floor: ZONE, delay: 60 }));
   if (!(run && d.livePath)) scRef.setLive(null);
+  if (run && !livePathOk && d.roomId) scRef.setRoom(d.roomId);   // nincs elég friss nyom: a szoba saját kis köre
   const h = $('honest'), nt = $('livenote');
   if (livePathOk) {
     h.textContent = d.sim ? 'szimulált kép és útvonal (demó), kb. 1 perc késéssel' : 'szimulált kép · a robot valódi útvonalán, kb. 1 perc késéssel';
@@ -49,7 +52,7 @@ function applyData() {
     h.textContent = 'szimulált kép · a robotnak nincs kamerája';
     const where = d.roomId && ROOM_IN[d.roomId] ? ROOM_IN[d.roomId] : null;
     const lp = d.livePath && d.livePath.length >= 2 ? d.livePath[d.livePath.length - 1] : null;
-    if (run && lp && !scRef.modelledAt(lp[0], lp[1], rob === 'R2' ? 'up' : 'lo')) { noteTxt = where ? 'A robot most ' + where + ' jár, ott még nincs 3D' : 'A robot most olyan helyen jár, ahol még nincs 3D'; }
+    if (run && lp && !scRef.modelledAt(lp[0], lp[1], ZONE)) { noteTxt = where ? 'A robot most ' + where + ' jár, ott még nincs 3D' : 'A robot most olyan helyen jár, ahol még nincs 3D'; }
     else noteTxt = '';
     nt.textContent = noteTxt; nt.hidden = !noteTxt;
   }
@@ -118,6 +121,7 @@ function linesUp(ev) {
     [S2 + L2 + 2.2, S2 + L2 + 5.4, 'C', 'Nyúúújtóóózom… az emelet nekem hajnalban a legjobb.']
   ].filter(l => l[1] > l[0]);
 }
+const LINES_ROOM = [[1.5, 4.0, 'R1', 'Morzsák, macskaszőr, minden jöhet.'], [6.0, 8.2, 'C', 'Mrrr… látlak ám.'], [9.0, 11.4, 'R1', 'Falak mentén haladok, lábakat kerülgetem.']];
 let LINES = LINES_LO, UPI = null;
 const mini = $('mini').getContext('2d'), trail = [];
 function liveLine(s) {
@@ -150,7 +154,7 @@ function hudUpdate(s, T) {
     mini.fillStyle = '#8c9a86'; UPI.rooms.forEach(r => { mini.fillStyle = r.c; mini.fillRect(r.x0 * sc, r.z0 * sc, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc); });
     mini.fillStyle = '#5d6a58'; UPI.furn.forEach(([x, z, w, d]) => mini.fillRect(x * sc, z * sc, w * sc, d * sc));
     mini.strokeStyle = '#1d211c'; mini.lineWidth = 5; UPI.rooms.forEach(r => mini.strokeRect(r.x0 * sc, r.z0 * sc, (r.x1 - r.x0) * sc, (r.z1 - r.z0) * sc));
-    mini.fillStyle = '#2b2f2a'; mini.fillRect(0.25 * sc, 7.4 * sc, 1.0 * sc, 2.6 * sc);
+    if (ZONE === 'up') { mini.fillStyle = '#2b2f2a'; mini.fillRect(0.25 * sc, 7.4 * sc, 1.0 * sc, 2.6 * sc); }
   } else {
     mini.fillStyle = '#8c9a86'; mini.fillRect(0, 0, 4.4 * sc, 6.2 * sc); mini.fillRect(0, 6.35 * sc, 4.45 * sc, 4.7 * sc);
     mini.fillStyle = '#6d7a68'; [[0.15, 1.9, 0.95, 2.5], [0.15, 4.15, 1.75, 0.95], [4.0, 0.95, 0.4, 4.5], [0.05, 0.3, 0.45, 1.0], [1.74, 7.2, 0.96, 1.9]].forEach(([x, z, w, d]) => mini.fillRect(x * sc, z * sc, w * sc, d * sc));
@@ -170,7 +174,8 @@ async function main() {
   let sc;
   try { sc = await import('./scene.js'); }
   catch (e) { const m = $('msg'); m.style.display = 'flex'; m.textContent = 'A 3D nézet ezen az eszközön nem indult el (WebGL szükséges).'; try { parent.postMessage({ type: 'pov-error' }, location.origin); } catch (_) {} return; }
-  sc.setFloor(rob === 'R2' ? 'up' : 'lo');
+  sc.setFloor(ZONE); if (qs.get('room')) sc.setRoom(qs.get('room'));
+  if (ZONE === 'lo2') { UPI = sc.floorInfo(); LINES = LINES_ROOM; const R = UPI.rooms.find(q => q.id === qs.get('room')); $('v1').textContent = R ? R.n : 'Étkező'; }
   if (rob === 'R2') { UPI = sc.floorInfo(); LINES = linesUp(UPI.ev); $('v1').textContent = 'Előtér'; }
   sc.setMode('p2');
   window.__sc = sc; scRef = sc; applyData();
