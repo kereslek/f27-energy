@@ -73,8 +73,9 @@ export async function run(force = false) {
     if (needsWrite(prev[p], st, online, now)) { await rest("POST", "device_status", [{ pink: p, online, status: st }], "return=minimal"); out.written++; }
     const m = prev[p] ? pushFor(p, prev[p].status, st) : null; if (m) await push(m);
   };
+  const dg: any = {};
   const place = async (p: string, lv: Live | null) => {
-    const b = lv && mapPatch(maps[p], lv, nowIso);
+    const b = lv && mapPatch(maps[p], lv, nowIso); dg.lepett = !!b; dg.kep = lv ? "van" : "nincs"; dg.robothely = !!lv?.robot;
     if (b) { await rest("PATCH", `robot_map?pink=eq.${p}`, b, "return=minimal"); out.pos++; }
   };
   const job = async (p: string, f: () => Promise<void>) => { try { await f(); } catch (e) { out.errors++; errs[p] = String((e as Error)?.message || "hiba").slice(0, 60); } };
@@ -82,7 +83,7 @@ export async function run(force = false) {
     job("R1", async () => {
       if (!auth.xiaomi?.service_token) throw new Error("nincs belépés");
       const c = env("XIAOMI_COUNTRY") || "de", r = await r1Status(auth.xiaomi, c); await save("R1", r.status, r.online);
-      if (r.status.cleaning) await place("R1", await r1Live(auth.xiaomi, c, r.did));
+      if (r.status.cleaning) await place("R1", await r1Live(auth.xiaomi, c, r.did, dg));
     }),
     job("R2", async () => {
       const a = auth.roborock; if (!a?.user_data?.rriot || !a.dev?.local_key) throw new Error("nincs belépés");
@@ -90,8 +91,8 @@ export async function run(force = false) {
       if (r.status.cleaning) await place("R2", r.live);
     }),
   ]);
-  await rest("POST", "edge_state?on_conflict=key", [{ key: "robots", value: { ...out, errs }, updated_at: nowIso }], "resolution=merge-duplicates,return=minimal");
-  return { ...out, errs };
+  await rest("POST", "edge_state?on_conflict=key", [{ key: "robots", value: { ...out, errs, dg }, updated_at: nowIso }], "resolution=merge-duplicates,return=minimal");
+  return { ...out, errs, dg };
 }
 const reply = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
 export const handler = async (req: Request) => {

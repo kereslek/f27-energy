@@ -98,7 +98,7 @@ jobs:
           import json
           try: j=json.load(open('r.json'))
           except Exception: raise SystemExit('Próbakör: HIBA, nincs JSON-válasz')
-          print('Próbakör:', 'OK' if j.get('ok') and not j.get('errors') else 'HIBA', {k: j[k] for k in ('R1','R2','written','pos','errors','errs','error') if k in j})"
+          print('Próbakör:', 'OK' if j.get('ok') and not j.get('errors') else 'HIBA', {k: j[k] for k in ('R1','R2','written','pos','errors','errs','error','dg') if k in j})"
             [ $i = 2 ] || sleep 45
           done
       - name: 5. Percenkénti időzítő
@@ -125,7 +125,7 @@ jobs:
           from f27.migrate import run_sql
           q = lambda s: run_sql(os.environ["REF"], os.environ["SUPABASE_ACCESS_TOKEN"], s)
           print("Próba, időzítő:", q("select count(*) as n from cron.job where jobname = 'o2b-robots-tick'"))
-          print("Próba, életjel:", q("select round(extract(epoch from now() - updated_at))::int as mp, value->'errs' as hiba, value->'pos' as hely from edge_state where key = 'robots'"))
+          print("Próba, életjel:", q("select round(extract(epoch from now() - updated_at))::int as mp, value->'errs' as hiba, value->'pos' as hely, value->'dg' as dg from edge_state where key = 'robots'"))
           print("Próba, robotok:", q("select pink, round(extract(epoch from now() - ts) / 60)::int as perce, (status->>'cleaning') as takarit from device_latest where pink in ('R1','R2') order by pink"))
           print("Próba, hely:", q("select pink, round(extract(epoch from now() - pos_at) / 60)::int as perce, px_mm is not null as leptek, jsonb_array_length(coalesce(path, '[]')) as pontok from robot_map order by pink"))
           PY

@@ -125,11 +125,11 @@ export function mapReply(r: any): { raw: string | null; obj: string | null } {
   const o: any[] = Array.isArray(r?.out) ? r.out : [], v = (k: number) => { const x = o.find((q) => q?.piid === k)?.value; return typeof x === "string" && x ? x : null; };
   return { raw: v(1), obj: v(3) };
 }
-export async function r1Live(auth: Json, country: string, did: string): Promise<Live | null> {
+export async function r1Live(auth: Json, country: string, did: string, dg: Json = {}): Promise<Live | null> {
   // a robot csak kérésre tölt fel új térképet (a gyári app is így kéri); a mozgását ez nem érinti
-  const rq = await mi(auth, country, "/miotspec/action", { params: { did, siid: 6, aiid: 1, in: [{ piid: 2, value: JSON.stringify({ req_type: 1, frame_type: "I", force_type: 1 }) }] } }).catch(() => null);
-  const got = mapReply(rq);
-  if (got.raw) { try { return dreameLive(unpackDreame(got.raw)); } catch { /* marad a feltöltött térkép */ } }
+  const rq = await mi(auth, country, "/miotspec/action", { params: { did, siid: 6, aiid: 1, in: [{ piid: 2, value: JSON.stringify({ req_type: 1, frame_type: "I", force_type: 1 }) }] } }).catch((e) => { dg.keres = String(e?.message || "hiba").slice(0, 30); return null; });
+  const got = mapReply(rq); dg.keres ??= `kod ${rq?.code ?? "?"}, mezo ${(rq?.out || []).map((q: any) => q?.piid).join("+") || "nincs"}`;
+  if (got.raw) { try { const lv = dreameLive(unpackDreame(got.raw)); dg.ut = "valasz"; return lv; } catch { /* marad a feltöltött térkép */ } }
   let val: any = got.obj || (await mi(auth, country, "/miotspec/prop/get", { params: [{ did, siid: 6, piid: 3 }] }).catch(() => null))?.[0]?.value;
   if (!val) {
     const now = Math.floor(Date.now() / 1000);
@@ -142,7 +142,10 @@ export async function r1Live(auth: Json, country: string, did: string): Promise<
     const url = (await mi(auth, country, "/v2/home/get_interim_file_url", { obj_name }).catch(() => null))?.url;
     if (!url) continue;
     const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    if (r.ok) return dreameLive(unpackDreame(await r.text()));
+    if (r.ok) {
+      const lm = Date.parse(r.headers.get("last-modified") || ""); dg.ut = got.obj ? "uj nev" : "regi nev"; dg.fajl_perce = lm ? Math.round((Date.now() - lm) / 60000) : null;
+      return dreameLive(unpackDreame(await r.text()));
+    }
     await r.body?.cancel();
   }
   return null;
