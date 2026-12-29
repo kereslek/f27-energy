@@ -80,5 +80,6 @@ for (const [state, live] of [[18, true], [8, false]] as any) Deno.test(`Roborock
 Deno.test("térképkérés válasza: maga a térkép vagy a neve, üres válasznál semmi", () => {
   if (L.mapReply({ code: 0, out: [{ piid: 3, value: "a/b/0" }] }).obj !== "a/b/0") throw new Error("név");
   if (L.mapReply({ out: [{ piid: 1, value: "xyz" }] }).raw !== "xyz") throw new Error("térkép");
+  const b = L.mapReply({ out: ["m".repeat(400), "", "ali/x/123/0"] }); if (b.raw?.length !== 400 || b.obj !== "ali/x/123/0") throw new Error("puszta értékek");
   for (const r of [null, {}, { code: 0, out: [{ piid: 1, value: "" }] }]) { const m = L.mapReply(r); if (m.raw || m.obj) throw new Error("üres"); }
 });

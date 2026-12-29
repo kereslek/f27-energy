@@ -120,16 +120,20 @@ export function dreameLive(raw: Uint8Array): Live | null {
 export function unpackDreame(raw: string): Buffer {
   return inflateSync(un64(raw.trim().replace(/_/g, "/").replace(/-/g, "+")));
 }
-/** A térképkérés válasza: 1 = maga a térkép, 3 = a feltöltött térkép neve. */
+/** A térképkérés válasza: piid 1 = maga a térkép, 3 = a feltöltött térkép neve; a felhő gyakran csak a puszta értékeket adja, sorrendben. */
 export function mapReply(r: any): { raw: string | null; obj: string | null } {
-  const o: any[] = Array.isArray(r?.out) ? r.out : [], v = (k: number) => { const x = o.find((q) => q?.piid === k)?.value; return typeof x === "string" && x ? x : null; };
-  return { raw: v(1), obj: v(3) };
+  const o: any[] = Array.isArray(r?.out) ? r.out : []; let raw: string | null = null, obj: string | null = null;
+  for (const q of o) {
+    const v = typeof q === "string" ? q : q?.value; if (typeof v !== "string" || !v) continue;
+    if (q?.piid === 1 || (q?.piid == null && v.length > 300)) raw = v; else if (q?.piid === 3 || (q?.piid == null && v.length > 8 && !/^[\[{]/.test(v))) obj = v;
+  }
+  return { raw, obj };
 }
 export async function r1Live(auth: Json, country: string, did: string, dg: Json = {}): Promise<Live | null> {
   // a robot csak kérésre tölt fel új térképet (a gyári app is így kéri); a mozgását ez nem érinti
   const rq = await mi(auth, country, "/miotspec/action", { params: { did, siid: 6, aiid: 1, in: [{ piid: 2, value: JSON.stringify({ req_type: 1, frame_type: "I", force_type: 1 }) }] } }).catch((e) => { dg.keres = String(e?.message || "hiba").slice(0, 30); return null; });
-  const got = mapReply(rq); dg.keres ??= `kod ${rq?.code ?? "?"}, mezo ${(rq?.out || []).map((q: any) => q?.piid).join("+") || "nincs"}`;
-  if (got.raw) { try { const lv = dreameLive(unpackDreame(got.raw)); dg.ut = "valasz"; return lv; } catch { /* marad a feltöltött térkép */ } }
+  const got = mapReply(rq); dg.keres ??= `kod ${rq?.code ?? "?"}, mezo ${(rq?.out || []).map((q: any) => typeof q === "string" ? "s" + q.length : q?.piid ?? typeof q).join("+") || "nincs"}`;
+  if (got.raw) { try { const lv = dreameLive(unpackDreame(got.raw)); dg.ut = "valasz"; return lv; } catch (e) { dg.valaszhiba = String((e as Error)?.message || "hiba").slice(0, 40); } }
   let val: any = got.obj || (await mi(auth, country, "/miotspec/prop/get", { params: [{ did, siid: 6, piid: 3 }] }).catch(() => null))?.[0]?.value;
   if (!val) {
     const now = Math.floor(Date.now() / 1000);
