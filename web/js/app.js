@@ -2483,7 +2483,7 @@
           if (guestUntil && guestUntil > now) opts.push({ label: bkm.cur ? 'Ennél a vendégnél ne' : 'A következő vendégig ne', when: dayTime(guestUntil, now) + '-ig', pick: function () { self.dismissTip(t, 'booking', guestUntil); } });
           if (t.tone !== 'red') opts.push({ label: 'Ilyen tippet ne mutass', when: 'visszakapcsolható', sep: true, pick: function () { self.dismissTip(t, 'never', null); } });
           return { cls: 'adv-tip ' + t.tone + (i === idx ? ' cur' : '') + (st.ipOpen === i ? ' open' : '') + (menuOpen ? ' menu' : ''), text: t.long, short: t.short, hasDev: !!t.dev,
-            canDism: !t.noDism, ok: function () { self.dismissTip(t, 'ok', null); },
+            canDism: st.role !== 'share' && (!t.noDism), ok: function () { self.dismissTip(t, 'ok', null); },
             later: function () { self.setState({ dismMenu: menuOpen ? null : t.key }); }, menuOpen: menuOpen, menuAttr: menuOpen ? 'true' : 'false',
             opts: opts.map(function (o) { return { label: o.label, when: o.when, cls: 'dm-it' + (o.sep ? ' sep' : ''), pick: o.pick }; }),
             expanded: st.ipOpen === i ? 'true' : 'false', toggle: function () { self.setState({ ipOpen: st.ipOpen === i ? null : i }); },
@@ -2524,6 +2524,7 @@
 
     saveDismissal(key, d) {
       var st = this.state;
+      if (st.role === 'share') return;
       if (!this.sb || !st.user || st.dismRemote !== true) return;
       var self = this;
       var q = d ? this.sb.from('tip_dismissals').upsert({ user_id: st.user.id, tip_key: key, mode: d.mode, until_ts: d.until ? new Date(d.until).toISOString() : null, label: d.label || null }, { onConflict: 'user_id,tip_key' })

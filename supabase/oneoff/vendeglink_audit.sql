@@ -1,7 +1,7 @@
 -- Vendéglink-audit (újrafuttatható, semmit nem hagy hátra): anon szerepkörrel, érvényes próbalinkkel
 -- megpróbál írni minden táblába, és ellenőrzi, melyik függvényt hívhatja. Hibánál megáll, különben OK.
 do $$
-declare bad text := ''; r record; n bigint; tok text := 'audit' || replace(gen_random_uuid()::text, '-', ''); ses text := 'sess' || replace(gen_random_uuid()::text, '-', '');
+declare bad text := ''; r record; n bigint; tok text := 'audit-link-' || replace(gen_random_uuid()::text, '-', ''); ses text := 'audit-sess-' || replace(gen_random_uuid()::text, '-', '');
 begin
   begin
     insert into public.share_links (token_hash, note, open_by, duration, expires_at, max_devices, full_view)
