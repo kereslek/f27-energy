@@ -343,6 +343,18 @@ def manual_from(stage, mine, seen, ov):
     return mine if stage != mine and ov != stage else None
 
 
+# a tulaj napi időzítője (Smart Life: „Switch 3: OFF”), budapesti idő; a Deno-változattal azonos
+TIMERS_3 = ((4, 0), (8, 0), (12, 0), (16, 0), (20, 0), (22, 0), (23, 59))
+
+
+def next_timer(now: datetime) -> datetime:
+    """Mikor kapcsolja le legközelebb az időzítő a 3. fokozatot."""
+    day = now.astimezone(BUDAPEST).date()
+    ts = [datetime(d.year, d.month, d.day, h, m, tzinfo=BUDAPEST).astimezone(timezone.utc)
+          for d in (day, day + timedelta(days=1)) for h, m in TIMERS_3]
+    return min(t for t in ts if t > now)
+
+
 def peak_at(ctx: dict, k: int) -> float:
     """A nagy szoba várható csúcsa a következő órákban, ha a kályha k fokozaton marad (k = 0: most KI).
     Tagok: a már úton lévő hő (a trendből, lekapcsolva is megjön), a k fokozat további hatása a késés idejére,
@@ -350,18 +362,19 @@ def peak_at(ctx: dict, k: int) -> float:
     a tető alatt van). Első, óvatos együtthatók; a naplóból finomodnak. A Deno-változattal azonos."""
     t2, stage = ctx["t2"], ctx.get("stage") or 0
     # 2026.12.26: ha van előrejelzés, abból (a legmelegebb a következő 6 órában); a régi becslés csak tartalék
-    if k == 2 and ctx.get("fc") and PLAN_FROM <= ctx["now"] < PLAN_TWO:
-        # a 2-es fokozat csak PLAN_TWO-ig megy: a modell lineáris, ezért 1-es + a rövid többlet hatása
-        one, two = ctx["fc"]["one"], ctx["fc"]["two"]
-        d = [0.0] + [b - a for a, b in zip(one, two)]
-        r = (PLAN_TWO - ctx["now"]).total_seconds() / 3600
+    if k == 3 and ctx.get("fc"):
+        # 2026.12.29 (a tulaj): a 3-ast a következő időzítő (TIMERS_3) úgyis lekapcsolja, onnan 2-esen megy tovább.
+        # A modell lineáris: 2-es + a 3. fokozat addigi többletének hatása
+        two, three = ctx["fc"]["two"], ctx["fc"]["three"]
+        d = [0.0] + [b - a for a, b in zip(two, three)]
+        r = (next_timer(ctx["now"]) - ctx["now"]).total_seconds() / 3600
 
         def d_at(x: float) -> float:
             if x <= 0:
                 return 0.0
             i = math.floor(x)
             return d[i] + (x - i) * ((d[i + 1] if i + 1 < len(d) else d[i]) - d[i])
-        return max([t2] + [x + d[i + 1] - d_at(i + 1 - r) + PEAK_MARGIN for i, x in enumerate(one[:FLOOR_H])])
+        return max([t2] + [x + d[i + 1] - d_at(i + 1 - r) for i, x in enumerate(two[:FLOOR_H])])
     xs = (ctx.get("fc") or {}).get(("off", "one", "two", "three")[min(3, k)])
     if xs:
         return max(t2, max(xs[:FLOOR_H]) + (PEAK_MARGIN if k == 1 else 0.0))

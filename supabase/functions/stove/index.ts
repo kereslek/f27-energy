@@ -221,14 +221,20 @@ export function lowOnOne(rows: { t: number; stage: number | null; t2: number | n
   return w.length >= 5 && now - w[0].t >= (LOW_PUSH_H - 0.1) * H &&
     w.every((r) => r.stage === 1 && r.t2 != null && !!r.band && r.t2 < r.band[0] && !r.win);
 }
-/** A tulaj napi időzítője (Smart Life: Switch 3 OFF) lejárt-e a két időpont között. */
+/** A tulaj napi időzítője (Smart Life: „Switch 3: OFF”), budapesti idő szerint. */
+export const TIMERS_3: [number, number][] = [[4, 0], [8, 0], [12, 0], [16, 0], [20, 0], [22, 0], [23, 59]];
+/** Lejárt-e az időzítő a két időpont között. */
 export function timerBetween(from: number, to: number): boolean {
   for (const d of [bpDate(from), bpDate(to)])
-    for (const [h, m] of [[4, 0], [8, 0], [12, 0], [16, 0], [20, 0], [22, 0], [23, 59]]) {
+    for (const [h, m] of TIMERS_3) {
       const t = bpAt(d, h, m);
       if (t > from - 60000 && t <= to) return true;
     }
   return false;
+}
+/** Mikor kapcsolja le legközelebb az időzítő a 3. fokozatot. */
+export function nextTimer(now: number): number {
+  return Math.min(...[bpDate(now), bpDate(now + 24 * H)].flatMap((d) => TIMERS_3.map(([h, m]) => bpAt(d, h, m))).filter((t) => t > now));
 }
 /** Szobaablakok a naplóból: since = mióta van nyitva (a legrégebbi), closed = az utolsó becsukás. */
 export function winState(rows: { pink: string; t: number; open: boolean | null }[], now: number) {
@@ -480,11 +486,12 @@ export function peakAt(c: Ctx, k: number): number {
   const t2 = c.t2 as number, stage = c.stage || 0;
   // 2026.12.26: ha van előrejelzés (forecast), abból: a legmelegebb a következő 6 órában a k fokozaton. A lenti régi
   // becslés csak tartalék (emelkedő szobánál átlagosan 0,6 °C-kal túl meleget jósolt). 1-esen +0,2 °C ráhagyás.
-  if (k === 2 && c.fc && PLAN.from <= c.now && c.now < PLAN.two) {
-    // a 2-es fokozat csak PLAN.two-ig megy: a modell lineáris, ezért 1-es + a rövid többlet hatása
-    const { one, two } = c.fc, d = [0, ...two.map((x, i) => x - one[i])], r = (PLAN.two - c.now) / H;
+  if (k === 3 && c.fc) {
+    // 2026.12.29 (a tulaj): a 3-ast a következő időzítő (TIMERS_3) úgyis lekapcsolja, onnan 2-esen megy tovább.
+    // A modell lineáris: 2-es + a 3. fokozat addigi többletének hatása
+    const { two, three } = c.fc, d = [0, ...three.map((x, i) => x - two[i])], r = (nextTimer(c.now) - c.now) / H;
     const dAt = (x: number) => { if (x <= 0) return 0; const i = Math.floor(x); return d[i] + (x - i) * ((d[i + 1] ?? d[i]) - d[i]); };
-    return Math.max(t2, ...one.slice(0, FLOOR_H).map((x, i) => x + d[i + 1] - dAt(i + 1 - r) + PEAK_MARGIN));
+    return Math.max(t2, ...two.slice(0, FLOOR_H).map((x, i) => x + d[i + 1] - dAt(i + 1 - r)));
   }
   const fx = c.fc ? [c.fc.off, c.fc.one, c.fc.two, c.fc.three][Math.min(3, k)] : null;
   if (fx?.length) return Math.max(t2, Math.max(...fx.slice(0, FLOOR_H)) + (k === 1 ? PEAK_MARGIN : 0));

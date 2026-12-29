@@ -465,3 +465,19 @@ def test_nappal_vegig_be_a_melegebbet_keronel():
     assert [decide(ctx(**dict(b, pref=p)))[0] for p in (0.5, 1.0)] == ["off", "none"]
     off = dict(b, stage=0, pref=1.0, last_action={"kind": "off", "at": n - timedelta(hours=1.2)})
     assert decide(ctx(**off))[0] == "on1" and decide(ctx(**dict(off, now=n.replace(hour=23), last_action=None)))[0] == "none"
+
+
+def test_cap_counts_with_owner_timer():
+    """2026.12.29: a 3-ast a tulaj időzítője úgyis lekapcsolja, a várható csúcs ezzel számol (a Deno-teszttel azonos)."""
+    from f27.stove_ctl import next_timer
+    b = lambda h, m, d=12: datetime(2026, 12, d, h, m, tzinfo=BUDAPEST).astimezone(timezone.utc)
+    assert next_timer(b(18, 37)) == b(20, 0) and next_timer(b(22, 0)) == b(23, 59) and next_timer(b(23, 59)) == b(4, 0, 13)
+    fc = {"off": [21.59, 21.66, 21.67, 21.63, 21.56, 21.47], "one": [21.59, 21.73, 21.85, 21.95, 22.01, 22.06],
+          "two": [21.59, 21.8, 22.03, 22.26, 22.46, 22.65], "three": [21.59, 21.88, 22.22, 22.57, 22.92, 23.24]}
+    def at(h, m):
+        n = b(h, m)
+        return ctx(now=n, stage=3, s3_on=True, t2=21.4, t3=26.7, fc=fc,
+                   override={"kind": "on", "at": n - timedelta(hours=1), "guest_key": GK})
+    assert 22.65 < peak_at(at(18, 37), 3) < 22.95
+    assert decide(at(18, 37))[0] == "none"
+    assert decide(at(0, 10))[0] == "off3"

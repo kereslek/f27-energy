@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { dayOn, airings, lowOnOne, ownMax, staffTime, warmAt, airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { dayOn, airings, lowOnOne, ownMax, staffTime, warmAt, airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, nextTimer, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -584,4 +584,18 @@ Deno.test("a tulaj próbája 12.28-29: 2-es 01:00-ig, melegebb sáv, 23,5 plafon
   const n = { guest_key: "x:2026-12-29:2027-01-05", checkout: B("2027-01-05", 10), next_arrival: null, arrival: B("2026-12-29", 15), pref: 0, stage: 1, t2: 22.8 };
   assertEquals(a(c(B("2026-12-29", 10, 7), n)), "off");
   assertEquals(a(c(B("2026-12-29", 11, 7), n)), "off");
+});
+Deno.test("23 °C-os plafon: a 3-ast a tulaj időzítője úgyis lekapcsolja, a csúcs ezzel számol (2026.12.29. esete)", () => {
+  const B2 = (h: number, m: number) => bpAt("2026-12-12", h, m);
+  assertEquals(nextTimer(B2(18, 37)), B2(20, 0));
+  assertEquals(nextTimer(B2(22, 0)), B2(23, 59));
+  assertEquals(nextTimer(B2(23, 59)), bpAt("2026-12-13", 4, 0));
+  const fc = { off: [21.59, 21.66, 21.67, 21.63, 21.56, 21.47], one: [21.59, 21.73, 21.85, 21.95, 22.01, 22.06],
+    two: [21.59, 21.8, 22.03, 22.26, 22.46, 22.65], three: [21.59, 21.88, 22.22, 22.57, 22.92, 23.24], now: [] };
+  const at = (h: number, m: number) => ctx({ now: B2(h, m), stage: 3, s3_on: true, t2: 21.4, t3: 26.7, fc,
+    override: { kind: "on", at: B2(h, m) - H, guest_key: GK } });
+  assert(peakAt(at(18, 37), 3) < 22.95 && peakAt(at(18, 37), 3) > 22.65);
+  assertEquals(a(at(18, 37)), "none");      // 20:00-kor úgyis 2-es lesz
+  assert(peakAt(at(0, 10), 3) > 23.0);      // 4:00-ig nincs időzítő: marad a plafon
+  assertEquals(a(at(0, 10)), "off3");
 });
