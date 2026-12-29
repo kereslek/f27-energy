@@ -624,20 +624,13 @@ select.lay[hidden]{display:none}
 #povov.pip{inset:auto;right:12px;bottom:12px;width:clamp(240px,22vw,320px);height:auto;aspect-ratio:16/9;z-index:9;border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:var(--sh2),0 10px 24px rgba(0,0,0,.35)}
 body.wide #povov.pip{right:calc(var(--pw) + 28px)}
 #povov.peek{inset:auto;left:8px;right:8px;bottom:calc(132px + env(safe-area-inset-bottom,0px));height:112px;z-index:7;border:1px solid var(--line);border-radius:18px;background:#f7f1e4;box-shadow:var(--sh2);overflow:hidden}
-#povov.peek #povbox{inset:6px auto 6px 6px;width:46%;height:auto;border-radius:12px;overflow:hidden;background:#0d0d0f}
-#povov.pip #povbox iframe,#povov.peek #povbox iframe{pointer-events:none}
 #povdrag{display:none;position:absolute;inset:0;z-index:1;touch-action:none;cursor:grab;background:transparent}
 #povov.pip #povdrag,#povov.peek #povdrag{display:block}
 #povov.pip #povdrag:active{cursor:grabbing}
-#povpeektx{display:none}
-#povov.peek #povpeektx{display:flex;flex-direction:column;justify-content:center;gap:4px;position:absolute;left:calc(46% + 18px);right:44px;top:0;bottom:0;color:#1d1b16;font:600 14px/1.25 var(--sans);pointer-events:none}
-#povov.peek #povpeektx span{font-weight:700;font-size:12px;opacity:.75}
 #b-povx{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));width:44px;height:44px;padding:0;border-radius:50%;border:2px solid #fffdf9;background:rgba(29,27,22,.78);color:#fffdf9;font:700 18px/1 var(--sans);cursor:pointer;z-index:2;display:flex;align-items:center;justify-content:center}
-#b-povexp{display:none;position:absolute;right:46px;top:6px;width:32px;height:32px;padding:0;border-radius:50%;border:2px solid #fffdf9;background:rgba(29,27,22,.78);color:#fffdf9;font:700 15px/1 var(--sans);cursor:pointer;z-index:3;align-items:center;justify-content:center}
 #b-povx:hover,#b-povx:focus-visible{background:#b33a1f;outline:none}#b-povexp:hover,#b-povexp:focus-visible{background:#2344d8;outline:none}
 #povov.pip #b-povx,#povov.peek #b-povx{left:auto;right:6px;top:6px;width:32px;height:32px;font-size:14px;z-index:3}
 #povov.peek #b-povx{width:40px;height:40px;background:#f3efe5;color:#1d1b16;border:0}
-#povov.pip #b-povexp{display:flex}
 .povbub{position:absolute;z-index:4;display:flex;align-items:center;gap:6px;font:700 12.5px/1 var(--sans);color:#1d1b16;background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 12px 7px 9px;box-shadow:var(--sh1);cursor:pointer;white-space:nowrap;animation:povbob 1.8s ease-in-out infinite}
 .povbub[hidden]{display:none}
 .povbub::after{content:"";position:absolute;left:var(--tx,50%);bottom:-9px;width:12px;height:12px;background:#fff;border:1px solid var(--line);border-top:0;border-left:0;transform:translateX(-50%) rotate(45deg)}
@@ -1124,7 +1117,7 @@ body.wide #app:has(#devsheet:not([hidden])) #routine{visibility:hidden}
 .btn.x:focus-visible,#info .ix:focus-visible,#b-rmx:focus-visible,#lampb .x:focus-visible,.f27a-ov .f27a-x:focus-visible,.bl-ov .bl-x:focus-visible,#newver .x:focus-visible,#b-povx:focus-visible{outline:3px solid #2344d8!important;outline-offset:3px!important}
 #lampb{width:max-content;min-width:236px;max-width:min(320px,calc(100% - 16px));box-sizing:border-box}#lampb .lbh{padding-right:48px}#lampb .lbh>span:last-child{min-width:0;flex:1}#lampb .lbh small{white-space:normal}.f27a-ov .f27a-hi h2{padding-right:52px}.bl-ov .bl-hd{padding-right:66px}@media (max-width:400px){.bl-ov .bl-hd{gap:8px}.bl-ov .bl-zap{width:34px;height:34px}.bl-ov .bl-big{font-size:18px!important}}#info .ix{position:sticky!important;float:right;right:auto;top:0;z-index:8;margin:-6px -6px -32px 8px!important}
 .rtbox h3{position:sticky;top:-22px;z-index:8;margin:-22px -22px 4px!important;padding:18px 18px 10px 22px;background:#fffdf9;border-radius:28px 28px 0 0}
-@media (max-width:899px){.btn.x,#info .ix,#b-rmx,#lampb .x,.f27a-ov .f27a-x,.bl-ov .bl-x,#newver .x,#b-povx{width:44px!important;height:44px!important;background-size:14px 14px,14px 14px,auto!important}#info .ix{margin:-6px -4px -38px 8px!important}#robomode .rmh{padding-right:58px}#povov.peek #povpeektx{right:60px}}
+@media (max-width:899px){.btn.x,#info .ix,#b-rmx,#lampb .x,.f27a-ov .f27a-x,.bl-ov .bl-x,#newver .x,#b-povx{width:44px!important;height:44px!important;background-size:14px 14px,14px 14px,auto!important}#info .ix{margin:-6px -4px -38px 8px!important}#robomode .rmh{padding-right:58px}}
 #info .ddh{padding-right:52px!important}
 @media (max-width:899px){#newver{top:auto!important;bottom:calc(92px + env(safe-area-inset-bottom,0px));height:auto;width:max-content;font-size:13px;gap:8px;padding:6px 6px 6px 16px!important;max-width:calc(100% - 24px);box-sizing:border-box;white-space:nowrap}}
 @media (max-width:374px){#newver{font-size:12.5px;gap:6px;padding-left:12px!important}#newver .btn{padding:0 10px}}
@@ -1235,6 +1228,42 @@ button#c-in{cursor:pointer}button#c-in:focus-visible{outline:3px solid var(--cob
 .hclist{list-style:none;margin:6px 0 0;padding:0}.hclist li+li{border-top:1px solid rgba(70,52,20,.1)}.hclist button{display:grid;grid-template-columns:8px 88px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;min-height:44px;padding:0;border:0;background:none;text-align:left;font:500 13.5px/1.25 var(--sans);color:#3d382e;cursor:pointer}
 .hclist i{width:8px;height:8px;border-radius:50%;background:#e07a06}.hclist i.goal{background:var(--cob)}.hclist i.gap{background:#b5ab97}.hclist .u{font-weight:600;color:#1d1b16;white-space:nowrap}.hclist .q{white-space:nowrap}.hclist button:hover{background:rgba(70,52,20,.05)}.hclist button:focus-visible,.hcall:focus-visible,.hctab button:focus-visible{outline:3px solid var(--cob)}
 .hcall{min-height:44px;padding:0;border:0;background:none;font:600 13.5px var(--sans);color:var(--cob);cursor:pointer}.hcnote{margin:4px 0 0;font:500 12.5px/1.4 var(--sans);color:var(--mut)}
+/* ---- robotablak: kis mozgókép, amíg egy porszívó dolgozik; nagyítva a 3D Porszívó-szem ---- */
+#povvid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#17130e}
+#povov:not(.pip):not(.peek) #povvid{filter:blur(14px) brightness(.62);transform:scale(1.08)}
+#povov:not(.pip):not(.peek){overflow:hidden}
+#povload{display:none}
+#povov:not(.pip):not(.peek):not(.ready) #povload{display:grid;position:absolute;inset:0;place-items:center;color:#fffdf9;font:600 17px var(--sans)}
+#povbox iframe{opacity:0;transition:opacity .45s}#povov.ready #povbox iframe{opacity:1}
+#povcap,#povmini,#b-povexp{display:none}
+#povov.pip #povcap{display:block;position:absolute;left:0;right:0;bottom:0;padding:30px 14px 11px;background:linear-gradient(transparent,rgba(20,15,9,.82));color:#fffdf9;pointer-events:none}
+#povcap b{display:flex;align-items:center;gap:7px;font:600 15px/1.2 var(--sans)}
+#povcap b::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:#35c98f;animation:povp 1.6s ease-out infinite}
+#povcap span{display:block;margin-top:3px;font:500 12.5px/1.3 var(--sans);opacity:.92}
+#povov.pip #povcap em{display:none}
+body.wide #povov.pip,#povov.pip{width:clamp(236px,20vw,296px)}
+#povov.pip{transition:box-shadow .2s;cursor:pointer}
+#povov.pip:hover{box-shadow:0 0 0 2px #fffdf9,0 18px 40px -12px rgba(40,26,6,.6)}
+#povov.pip #povmini:not([hidden]){display:block;position:absolute;left:10px;top:10px;width:58px;height:62px;padding:5px;box-sizing:border-box;border-radius:12px;background:rgba(20,15,9,.62);pointer-events:none}
+#povmini svg{width:100%;height:100%;display:block}#povmini rect{fill:rgba(255,253,249,.16);stroke:rgba(255,253,249,.55)}#povmini rect.on{fill:rgba(255,201,92,.55)}
+#povmini polyline{fill:none;stroke:#35c98f;stroke-linejoin:round;stroke-linecap:round;opacity:.85}#povmini circle{fill:#35c98f;stroke:#fffdf9}
+#povov.pip #b-povexp{display:grid;place-items:center;position:absolute;right:54px;top:8px;z-index:3;width:38px;height:38px;padding:0;border:0;border-radius:50%;background:#fffdf9;color:#1d1b16;box-shadow:0 0 0 3px #1d1b16;cursor:pointer}
+#b-povexp svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#b-povexp:focus-visible,#povdrag:focus-visible,#povsw button:focus-visible{outline:3px solid #2344d8;outline-offset:-3px}
+#povov.pip #b-povx,#povov.peek #b-povx{left:auto;right:8px;top:8px;z-index:3}
+#povsw:not([hidden]){display:flex;position:absolute;right:10px;bottom:10px;z-index:3;padding:3px;border-radius:99px;background:rgba(20,15,9,.7)}
+#povsw button{all:unset;box-sizing:border-box;cursor:pointer;min-height:30px;padding:0 11px;border-radius:99px;color:#fffdf9;font:600 12.5px/30px var(--sans)}#povsw button[aria-pressed=true]{background:#fffdf9;color:#1d1b16}
+#povov:not(.pip):not(.peek) #povsw{display:none}
+@media (max-width:899px){
+  #povov.peek{height:116px;max-width:560px;margin:0 auto;border-radius:24px}
+  #povov.peek #povvid{inset:7px auto 7px 7px;width:44%;height:calc(100% - 14px);border-radius:18px}
+  #povov.peek #povcap{display:flex;flex-direction:column;justify-content:center;position:absolute;left:calc(44% + 20px);right:12px;top:0;bottom:0;color:#1d1b16;pointer-events:none}
+  #povov.peek #povcap b{padding-right:46px}#povov.peek #povcap b::before{background:#14885f}
+  #povov.peek #povcap span{color:var(--mut);opacity:1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px;padding-right:0}
+  #povov.peek #povcap em{align-self:flex-start;margin-top:7px;padding:5px 12px;border-radius:99px;background:#1d1b16;color:#fffdf9;font:600 12.5px/1.3 var(--sans)}
+  #povov.peek #povsw{left:14px;right:auto;bottom:14px}#povov.peek #povsw button{min-height:34px;line-height:34px}
+}
+@media (prefers-reduced-motion:reduce){#povcap b::before{animation:none}#povbox iframe{transition:none}}
 </style>
 </head>
 <body>
@@ -1460,10 +1489,14 @@ button#c-in{cursor:pointer}button#c-in:focus-visible{outline:3px solid var(--cob
 <script src="../js/robotlive.js"></script>
 <script src="o2b-app.js"></script>
 <div id="povov" hidden role="dialog" aria-modal="true" aria-label="Porszívó-szem">
+  <video id="povvid" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" tabindex="-1"></video>
+  <div id="povload" aria-live="polite">Betöltöm a robot szemét…</div>
   <div id="povbox"></div>
-  <div id="povdrag" tabindex="0" role="button" aria-label="Porszívó-szem: kinyitás teljes nézetben (húzd arrébb, vagy koppints)"></div>
-  <div id="povpeektx" aria-hidden="true"></div>
-  <button id="b-povexp" type="button" aria-label="Kinyitás: Porszívó-szem teljes nézetben" title="Kinyitás">⤢</button>
+  <div id="povmini" hidden aria-hidden="true"></div>
+  <div id="povcap"></div>
+  <div id="povdrag" tabindex="0" role="button" aria-label="Nézd a robot szemével (koppints; asztalon húzással arrébb teheted)"></div>
+  <div id="povsw" hidden role="group" aria-label="Melyik robot"></div>
+  <button id="b-povexp" type="button" aria-label="Nagyítás: a robot szemével" title="Nagyítás"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.2 2.8 9.4 6.6M6.5 13.5h-4v-4M2.8 13.2l3.8-3.8"/></svg></button>
   <button id="b-povx" type="button" aria-label="Bezárás: Porszívó-szem (Esc)" title="Bezárás (Esc)">✕</button>
 </div>
 </body>

@@ -15,19 +15,7 @@ window.addEventListener('message', (e) => {
   const m = e.data; if (!m || m.type !== 'pov-data') return;
   data = m; if (m.p === 'R1' || m.p === 'R2') rob = m.p; chrome(); applyData();
 });
-// a szülő a kis (pip / peek) és a teljes mód között vált: kis módban kevesebb képpont és kép/mp, kompakt HUD
-window.addEventListener('message', (e) => {
-  if (e.origin !== location.origin || e.source !== parent) return;
-  const m = e.data; if (!m || m.type !== 'pov-mode') return;
-  setMode2(m.mode === 'pip' || m.mode === 'peek' ? m.mode : 'full');
-});
-let MODE2 = 'full', fpsMs = 0, qFull = 1, scRef = null;
-function setMode2(md) {
-  MODE2 = md; document.documentElement.classList.toggle('compact', md !== 'full');
-  fpsMs = md === 'pip' ? 100 : md === 'peek' ? 125 : 0;
-  if (scRef && qs.get('lite') !== '1' && qs.get('still') !== '1') { const q = md === 'full' ? qFull : 0.3; scRef.setQuality(q); if (window.__pov) window.__pov.q = q; }
-  try { window.__povMode = md; } catch (e) {}
-}
+let scRef = null;
 const ROOM_IN = { erkely: 'az Erkélyen', nappali: 'a Nappaliban', etkezo: 'az Étkezőben', halo: 'a Hálószobában', furdo_lent: 'a lenti Fürdőben', eloszoba: 'az Előszobában', kamra: 'a Kamrában', konyha: 'a Konyhában',
   eloter: 'az Előtérben', kagylo: 'a Kagyló szobában', gyerek: 'a Gyerekszobában', furdo_fent: 'a fenti Fürdőben', lepcso_fent: 'a Lépcsőn', lepcsohaz: 'a Lépcsőn' };
 let livePathOk = false, noteTxt = '';
@@ -65,7 +53,6 @@ function applyData() {
     else noteTxt = '';
     nt.textContent = noteTxt; nt.hidden = !noteTxt;
   }
-  $('pipt').textContent = rob + (livePathOk ? ' · élő útvonal' : ' · szimulált');
 }
 
 function chrome() {
@@ -141,7 +128,6 @@ function liveLine(s) {
 }
 function hudUpdate(s, T) {
   const t = s.t % s.loop;
-  if (MODE2 !== 'full') { if (UPI) { const p = s.rob.p, R = UPI.rooms.find(r => p.x >= r.x0 && p.x <= r.x1 && p.z >= r.z0 && p.z <= r.z1); if (R) $('v1').textContent = R.n; } return; }
   if (UPI) { const p = s.rob.p, R = UPI.rooms.find(r => p.x >= r.x0 && p.x <= r.x1 && p.z >= r.z0 && p.z <= r.z1); if (R && $('v1').textContent !== R.n) $('v1').textContent = R.n; }
   const real = data && num(data.area_m2), run = !data || data.cleaning;
   const area = real ? data.area_m2 : s.area;
@@ -192,28 +178,27 @@ async function main() {
   addEventListener('pagehide', window.__povDispose);
   let q = 1;
   const small = Math.min(innerWidth, innerHeight) < 600 || (matchMedia && matchMedia('(pointer:coarse)').matches && innerWidth < 900);
-  if (small) { q = 0.6; sc.setQuality(q); } qFull = q;
+  if (small) { q = 0.6; sc.setQuality(q); }
   const lite = qs.get('lite') === '1';   // teszt: könnyített 3D (negyed felbontás, tükröződés és AO nélkül, kb. 3 kép/mp)
-  if (lite) { q = 0.25; sc.setQuality(q); qFull = q; }
-  { const m0 = qs.get('m'); if (m0 === 'pip' || m0 === 'peek') setMode2(m0); }
+  if (lite) { q = 0.25; sc.setQuality(q); }
   if (qs.get('still') === '1') { // teszt: egy rögzített képkocka a megadott időpontban (?t=másodperc), q = 1
     const T0 = parseFloat(qs.get('t') || '0') || 0; q = parseFloat(qs.get('q') || '1') || 1; sc.setQuality(q);
     const s = sc.frame(T0, 1.0); sc.frame(T0, 0.016); const s2 = sc.frame(T0, 0.016); hudUpdate(s2, T0); window.__pov = { T: T0, q, still: true }; window.__still = true; void s;
     window.__renderAt = (tt) => { sc.frame(tt, 1.0); sc.frame(tt, 0.016); hudUpdate(sc.frame(tt, 0.016), tt); }; return;
   }
-  let T = 0, last = performance.now(), fpsN = 0, fpsT = last, t0 = last, checked = small || lite, nextLite = 0, nextAt = 0;
+  let shown = 0, T = 0, last = performance.now(), fpsN = 0, fpsT = last, t0 = last, checked = small || lite, nextLite = 0;
   function loop(now) {
     if (gone) return;
     requestAnimationFrame(loop);
     if (gone) return;
     if (document.hidden) { last = now; return; }
-    if (fpsMs && now < nextAt) return; if (fpsMs) nextAt = now + fpsMs;
     if (lite && now < nextLite) return; if (lite) nextLite = now + 330;
-    const dt = Math.min(lite ? 0.4 : fpsMs ? 0.2 : 0.05, (now - last) / 1000); last = now; T += dt;
+    const dt = Math.min(lite ? 0.4 : 0.05, (now - last) / 1000); last = now; T += dt;
     const s = sc.frame(T, dt); hudUpdate(s, T);
+    if (shown < 2 && ++shown === 2) try { parent.postMessage({ type: 'pov-shown' }, location.origin); } catch (e) {}      // az első kép kész: a szülő előhozza
     if (!checked) {
       fpsN++;
-      if (now - t0 > 3000) { if (fpsMs) { t0 = now; fpsN = 0; } else { checked = true; if (fpsN * 1000 / (now - t0) < 24) { q = 0.6; qFull = q; sc.setQuality(q); } } }
+      if (now - t0 > 3000) { checked = true; if (fpsN * 1000 / (now - t0) < 24) { q = 0.6; sc.setQuality(q); } }
     }
     window.__pov = { T, q, fps: fpsN };
   }

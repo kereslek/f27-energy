@@ -100,3 +100,10 @@ Egy parancs tehát legfeljebb kb. 30 percet vár; a függő parancs és az időz
 Az élő mozgás (percenkénti hely a térképen) takarítás közben szünetel. Azonnali vezérléshez a gyártó appja kell.
 Később: a parancsok a GitHubon kívül (Supabase Edge Function) futnak majd, nem visszahozott figyelőciklussal.
 A fenti, 10 mp-es és 3 perces értékek a régi, folyamatos gyűjtőre vonatkoztak.
+
+## Friss állapot és a felugró robotablak (2026.12.29)
+
+- A robotok állapotát és helyét a Supabase `robots` függvénye olvassa percenként (`supabase/functions/robots`), nem a GitHub. Telepítés, leállítás, ellenőrzés: Actions > `robots-edge-deploy.yml` (telepit / leallit / allapot). A belépési tokenek továbbra is a `robot_auth` táblából jönnek; ha lejárnak, a „Robotok bejelentkezése (O2B)” futás frissíti.
+- Ha egy robot takarít, a dashboardon 1-2 percen belül kis ablak ugrik fel. Koppintásra a teljes 3D nézet nyílik, ✕, Esc vagy (telefonon) lehúzás elrejti, amíg a robot le nem áll és újra el nem indul.
+- A kép szimulált, a robotoknak nincs kamerájuk. A kis ablak mozgóképei előre elkészültek (`web/o2b/pov/clip/`, készítés: `tools/o2b_povclip.js`).
+

@@ -2422,17 +2422,17 @@
   st.vp = { f: null, ask: null };
   function vpFilter() { return st.vp.f || 'all'; }
   function robOn(p) { var r = st.latest[p]; return !!(r && r.online !== false && r.status && r.status.cleaning); }
-  // ---- Porszívó-szem: 3D nézet (szimulált kép) a pov/ oldalon, egyetlen iframe-ben; csak megnyitáskor jön létre.
-  // Módok: full (teljes képernyő), pip (kis élő ablak asztalon: húzható, ⤢ kinyitja), peek (kártya a fülsor fölött telefonon:
-  // koppintás vagy felhúzás = teljes, lehúzás vagy ✕ = elvetés). Ugyanaz az iframe méretezi át magát, nincs második WebGL-kontextus.
-  // A robot valódi útvonalát (robotlive.js, méterben), a nap állását, a felhőzetet és az égő lámpákat a pov-data üzenet viszi.
-  var POV = { p: null, mode: null, opener: null, f: null, DKEY: 'o2b.povNo', tm: 0, pos: null };
+  // ---- Porszívó-szem: kis felugró ablak, amíg egy robot dolgozik, és a teljes 3D nézet (szimulált kép) ------------------
+  // Módok: pip (asztal: húzható kis ablak), peek (telefon: kártya a fülsor fölött, felhúzás = teljes, lehúzás = elvetés), full.
+  // A kis ablakban csak egy előre renderelt, rövid mozgókép fut (pov/clip/), hogy semmi ne akadjon; a 3D jelenet (pov/, iframe)
+  // csak a teljes nézethez jön létre, és amíg betölt, ugyanaz a mozgókép látszik mögötte elmosva.
+  var POV = { p: null, mode: null, opener: null, f: null, DKEY: 'o2b.povNo', tm: 0, done: 0 };
   function povNoGet() { try { return JSON.parse(sessionStorage.getItem(POV.DKEY) || '{}') || {}; } catch (e) { return {}; } }
   function povNoSet(o) { try { sessionStorage.setItem(POV.DKEY, JSON.stringify(o)); } catch (e) {} }
   function robKnown(p) { var r = st.latest[p]; return !!(r && r.status); }
   function povRunning() { return ['R1', 'R2'].filter(function (p) { return devOf(p) && robOn(p); }); }
   function povPhone() { return !!(window.matchMedia && window.matchMedia('(max-width:899px)').matches); }
-  var POV_DELAY = 1500;                                    // ennyi ideig kell futnia a robotnak, mielőtt a kis ablak felugrik
+  var POV_DELAY = 900;                                    // ennyi ideig kell futnia a robotnak, mielőtt a kis ablak felugrik
   var POV_AUTO = !/[?&]pov=0/.test(location.search);       // ?pov=0: nem ugrik fel magától a kis ablak (tesztekhez és bemutatókhoz)
   var POV_LAMPS = ['C2', 'C3', 'C4'];                       // a modellezett konnektoros lámpák: étkező (dupla lámpa), TV led, lépcső fények
   function povRoomAt(fl, x, y) {
@@ -2465,61 +2465,105 @@
     if (!POV.p || !POV.f || !POV.f.contentWindow) return;
     try { POV.f.contentWindow.postMessage(povData(POV.p), location.origin); } catch (e) {}
   }
-  function povSendMode() { try { POV.f.contentWindow.postMessage({ type: 'pov-mode', mode: POV.mode }, location.origin); } catch (e) {} }
   setInterval(function () { if (POV.p && !document.hidden) povSend(); }, 4000);
   // ?povlite=1 a dashboard címében: a tesztek könnyített 3D-t kérnek (az éles nézetet nem érinti)
-  function povSrc(p, m) { return 'pov/index.html?r=' + p + (/[?&]povlite=1/.test(location.search) ? '&lite=1' : '') + (m && m !== 'full' ? '&m=' + m : ''); }
-  var POV_XLAB = { full: 'Bezárás: Porszívó-szem (Esc)', pip: 'Bezárás: kis élő ablak (Esc)', peek: 'Bezárás: Porszívó-szem javaslat (Esc)' };
+  function povSrc(p) { return 'pov/index.html?r=' + p + (/[?&]povlite=1/.test(location.search) ? '&lite=1' : ''); }
+  var POV_XLAB = { full: 'Bezárás: Porszívó-szem (Esc)', pip: 'Bezárás: kis robotablak (Esc)', peek: 'Bezárás: kis robotablak (Esc)' };
+  function povNight() { var a = SUN ? SUN.pos(Date.now(), LAT, LON).alt : 10; return a < -2; }
+  function povClip(p) {                                    // a megfelelő mozgókép (robot és napszak); mozgáscsökkentésnél csak az állókép
+    var v = $('povvid'), k = 'pov/clip/' + p + (povNight() ? '-night' : '-day'); if (!v) return;
+    if (v.getAttribute('data-k') !== k) { v.setAttribute('data-k', k); v.poster = k + '.jpg'; v.src = k + '.mp4'; }
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+    v.muted = true; var q = v.play(); if (q && q.catch) q.catch(function () {});
+  }
+  function povClipOff() { var v = $('povvid'); if (v) { v.pause(); v.removeAttribute('src'); v.removeAttribute('data-k'); v.load(); } }
+  // a kis alaprajz a kis ablakban: a robot valódi helye és nyoma (ha van friss)
+  function povMini(p) {
+    var lv = povLive(p), F = lv.floor && S.FLOORS[lv.floor]; if (!F || !lv.pos) return '';
+    var K = S.K, rs = F.rooms.filter(function (r) { return !r.open; }), x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    rs.forEach(function (r) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.d); });
+    var f = function (n) { return Math.round(n * 100) / 100; }, X = lv.pos[0] * K, Y = lv.pos[1] * K, u = Math.max(x1 - x0, y1 - y0);
+    return '<svg viewBox="' + [x0 - .3, y0 - .3, x1 - x0 + .6, y1 - y0 + .6].map(f).join(' ') + '">' +
+      rs.map(function (r) { return '<rect x="' + f(r.x) + '" y="' + f(r.y) + '" width="' + f(r.w) + '" height="' + f(r.d) + '" class="' + (r.id === lv.roomId ? 'on' : '') + '" stroke-width="' + f(u / 60) + '"/>'; }).join('') +
+      '<polyline points="' + lv.livePath.slice(-160).map(function (c) { return f(c[0] * K) + ',' + f(c[1] * K); }).join(' ') + '" stroke-width="' + f(u / 45) + '"/><circle cx="' + f(X) + '" cy="' + f(Y) + '" r="' + f(u / 15) + '" stroke-width="' + f(u / 45) + '"/></svg>';
+  }
+  function povText() {                                     // a kis ablak szövege, alaprajza és a két robot közti váltó
+    var p = POV.p, box = $('povcap'); if (!p || !box) return;
+    var s = (st.latest[p] || {}).status || {}, lv = povLive(p), run = povRunning(), b = [], on = robOn(p);
+    if (on && lv.room) b.push(lv.room);
+    if (s.area_m2 != null) b.push(fmt(+s.area_m2, 0) + ' m²'); if (s.minutes != null) b.push(Math.round(s.minutes) + ' perc');
+    if (typeof s.battery === 'number') b.push('akku ' + s.battery + '%');
+    var h = '<b>' + p + ' ' + (on ? s.state === 'returning' ? 'hazafelé tart' : 'takarít' : robErrOf(p) ? 'megállt, nézd meg' : 'végzett') + '</b><span>' + esc((POV.mode === 'peek' || run.length > 1 ? b.slice(0, 2) : b).join(' · ')) + '</span><em>Nézd a szemével</em>';
+    if (box._h !== h) { box._h = h; box.innerHTML = h; }
+    var m = $('povmini'), mh = POV.mode === 'pip' ? povMini(p) : ''; if (m._h !== mh) { m._h = mh; m.innerHTML = mh; m.hidden = !mh; }
+    var w = $('povsw'), wh = run.length > 1 ? run.map(function (q) { return '<button type="button" data-povsw="' + q + '" aria-pressed="' + (q === p) + '" aria-label="' + esc(robName(q)) + '">' + (q === 'R1' ? 'Lent' : 'Fent') + '</button>'; }).join('') : '';
+    if (w._h !== wh) { w._h = wh; w.innerHTML = wh; w.hidden = !wh; }
+  }
+  var POV_PK = 'o2b.povPos';
+  function povPlace() {                                    // asztalon oda kerül, ahová legutóbb húzták (mindig a képernyőn belül)
+    var ov = $('povov'), c = null; if (POV.mode !== 'pip') { ov.style.left = ov.style.top = ov.style.right = ov.style.bottom = ''; return; }
+    try { c = JSON.parse(localStorage.getItem(POV_PK) || 'null'); } catch (e) {}
+    if (!c || !isFinite(c[0]) || !isFinite(c[1])) return;
+    ov.style.right = ov.style.bottom = 'auto';
+    ov.style.left = Math.round(8 + (innerWidth - ov.offsetWidth - 16) * clamp(c[0], 0, 1)) + 'px'; ov.style.top = Math.round(8 + (innerHeight - ov.offsetHeight - 16) * clamp(c[1], 0, 1)) + 'px';
+  }
   function povUi() {
     var ov = $('povov'), m = POV.mode;
     if (!ov) return;
-    ov.className = m && m !== 'full' ? m : ''; ov.hidden = !m;
+    ov.className = (m && m !== 'full' ? m : '') + (POV.ready ? ' ready' : ''); ov.hidden = !m;
     ov.setAttribute('aria-modal', m === 'full' ? 'true' : 'false');
-    ov.setAttribute('aria-label', m === 'full' ? 'Porszívó-szem' : m === 'peek' ? 'Porszívó-szem javaslat: ' + (POV.p || '') + ' takarít most' : 'Porszívó-szem: kis élő ablak');
+    ov.setAttribute('aria-label', m === 'full' ? 'Porszívó-szem' : 'Robotporszívó: ' + (POV.p || '') + ' takarít most');
     var x = $('b-povx'); if (x) { x.setAttribute('aria-label', POV_XLAB[m || 'full']); x.title = 'Bezárás (Esc)'; }
     document.body.classList.toggle('povon', m === 'full');
-    var tx = $('povpeektx'); if (tx) tx.innerHTML = '<b>' + esc(POV.p || '') + ' takarít most</b><span>Nézd a szemével · koppints</span>';
-    if (m !== 'pip' && ov.style) { ov.style.left = ov.style.top = ov.style.right = ov.style.bottom = ''; }
+    povPlace(); if (m && m !== 'full') povText();
   }
-  function povMake(p, m) {
-    var box = $('povbox'), f = document.createElement('iframe');
+  function povMake(p) {
+    var box = $('povbox'), f = document.createElement('iframe'); POV.ready = false;
     f.title = 'Porszívó-szem: ' + robName(p) + ' (szimulált 3D kép)'; f.setAttribute('allow', 'fullscreen'); f.setAttribute('referrerpolicy', 'no-referrer');
-    f.src = povSrc(p, m); f.addEventListener('load', function () { povSend(); povSendMode(); });
+    f.src = povSrc(p); f.addEventListener('load', povSend);
     box.appendChild(f); POV.f = f;
   }
+  function povCalm() { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion:reduce)').matches); }
   function povOpen(p, opener) {
     if (!p) return;
-    var no = povNoGet(); no[p] = 1; povNoSet(no);
-    if (POV.p) {                                   // kis ablakból teljes nézet: ugyanaz az iframe, csak más méret
-      if (p !== POV.p) { POV.p = p; try { POV.f.contentWindow.__povDispose && POV.f.contentWindow.__povDispose(); } catch (e) {} POV.f.src = povSrc(p, POV.mode === 'full' ? 'full' : 'full'); }
-      var was = POV.mode; POV.mode = 'full'; if (opener) POV.opener = opener; povUi(); povSendMode(); povSend();
-      var x0 = $('b-povx'); if (x0 && was !== 'full') x0.focus();
-      povSync(); return;
-    }
-    POV.p = p; POV.mode = 'full'; POV.opener = opener || document.activeElement;
-    povMake(p, 'full'); povUi();
+    var no = povNoGet(), ov = $('povov'), was = POV.mode, r = was && was !== 'full' ? ov.getBoundingClientRect() : null; no[p] = 1; povNoSet(no);
+    if (was === 'full' && p === POV.p) return;
+    if (was === 'full') povDrop();
+    clearTimeout(POV.done); POV.done = 0; POV.p = p; POV.mode = 'full'; POV.ready = false; POV.opener = opener || (was ? POV.opener : null) || document.activeElement;
+    povClip(p); povUi();
+    var go = function () { if (POV.p === p && POV.mode === 'full' && !POV.f) povMake(p); };
+    if (r && ov.animate && !povCalm()) {                   // a kis ablakból nő ki; a 3D csak a mozgás után kezd épülni, hogy ne akadjon
+      ov.animate([{ clipPath: 'inset(' + [r.top, innerWidth - r.right, innerHeight - r.bottom, r.left].map(function (v) { return Math.max(0, Math.round(v)) + 'px'; }).join(' ') + ' round 18px)' }, { clipPath: 'inset(0px 0px 0px 0px round 0px)' }],
+        { duration: 340, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      setTimeout(go, 370);
+    } else go();
     var x = $('b-povx'); if (x) x.focus();
     povSync();
   }
   function povOpenSmall(p) {
     if (POV.p || !p) return;
-    POV.p = p; POV.mode = povPhone() ? 'peek' : 'pip'; POV.opener = null;
-    povMake(p, POV.mode); povUi(); povSync();
+    POV.p = p; POV.mode = povPhone() ? 'peek' : 'pip'; POV.opener = null; POV.ready = false;
+    povClip(p); povUi(); povSync();
+    var ov = $('povov'); if (ov.animate && !povCalm()) ov.animate([{ opacity: 0, transform: 'translateY(18px) scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+  function povDrop() {
+    var f = POV.f; POV.f = null; POV.ready = false;
+    if (f) { try { f.contentWindow && f.contentWindow.__povDispose && f.contentWindow.__povDispose(); } catch (e) {} try { f.src = 'about:blank'; } catch (e) {} f.remove(); }
+    $('povbox').innerHTML = '';
   }
   // auto: a robot leállt, ezért zárjuk; egyébként az elvetést megjegyezzük (amíg a robot le nem áll és újra el nem indul)
   function povClose(auto) {
     if (!POV.p) return;
-    var f = POV.f, op = POV.opener, was = POV.mode, p = POV.p; POV.p = null; POV.f = null; POV.opener = null; POV.mode = null;
+    var op = POV.opener, was = POV.mode, p = POV.p; clearTimeout(POV.done); POV.done = 0; povDrop(); POV.p = null; POV.opener = null; POV.mode = null;
     if (!auto) { var no = povNoGet(); no[p] = 1; povNoSet(no); }
-    if (f) { try { f.contentWindow && f.contentWindow.__povDispose && f.contentWindow.__povDispose(); } catch (e) {} try { f.src = 'about:blank'; } catch (e) {} f.remove(); }
-    $('povbox').innerHTML = ''; povUi();
+    povClipOff(); povUi();
     if (was === 'full' && op && op.focus && document.contains(op)) try { op.focus(); } catch (e) {}
     povSync();
   }
   // B: a robot jelölője fölött lebegő „Nézd a szemével” buborék (mindig, amíg a robot takarít és látszik a jelölője)
   var povBubRaf = 0;
   function povBubbles() {
-    var host = $('app'), want = POV.mode === 'full' ? [] : povRunning();
+    var host = $('app'), want = POV.mode ? [] : povRunning();       // ha a kis ablak nyitva van, az mondja ugyanezt
     ['R1', 'R2'].forEach(function (p) {
       var b = $('povbub-' + p), on = want.indexOf(p) >= 0;
       if (on && !b) {
@@ -2594,27 +2638,31 @@
     ['R1', 'R2'].forEach(function (p) { if (no[p] && robKnown(p) && !robOn(p)) { delete no[p]; ch = true; } });
     if (ch) povNoSet(no);
     var run = povRunning(), ask = run.filter(function (p) { return !no[p]; });
-    if (POV.p && POV.mode !== 'full' && robKnown(POV.p) && !robOn(POV.p)) povClose(true);
-    else if (POV.p && POV.mode !== 'full' && ((POV.mode === 'peek') !== povPhone())) { POV.mode = povPhone() ? 'peek' : 'pip'; povUi(); povSendMode(); }
+    if (POV.p && POV.mode !== 'full') {
+      var fin = robKnown(POV.p) && !robOn(POV.p);
+      if (fin && !POV.done) POV.done = setTimeout(function () { POV.done = 0; if (POV.p && POV.mode !== 'full' && !robOn(POV.p)) povClose(true); }, 7000);      // még 7 mp-ig mutatja, hogy végzett
+      else if (!fin && POV.done) { clearTimeout(POV.done); POV.done = 0; }
+      if ((POV.mode === 'peek') !== povPhone()) { POV.mode = povPhone() ? 'peek' : 'pip'; povUi(); } else povText();
+    }
     if (!POV.p && ask.length && POV_AUTO) {
       if (!POV.tm) POV.tm = setTimeout(function () {
-        var go = function () { POV.tm = 0; var n2 = povNoGet(), a2 = povRunning().filter(function (q) { return !n2[q]; }); if (!POV.p && a2.length) povOpenSmall(a2[0]); };
-        if (window.requestIdleCallback) window.requestIdleCallback(go, { timeout: 3000 }); else go();      // a 3D jelenet felépítése pár másodpercre leköti az oldalt: üresjárati időben indul
+        POV.tm = 0; var n2 = povNoGet(), a2 = povRunning().filter(function (q) { return !n2[q]; }); if (!POV.p && a2.length) povOpenSmall(a2[0]);
       }, POV_DELAY);
     } else if (POV.tm && !ask.length) { clearTimeout(POV.tm); POV.tm = 0; }
     var c = $('c-pov');
     if (c) {
-      if (!run.length) c.hidden = true;
+      if (!run.length || (POV.p && POV.mode !== 'full')) c.hidden = true;
       else { c.hidden = false; var p0 = run[0]; c.setAttribute('data-p', p0); c.querySelector('.cv').textContent = run.map(function (p) { return p + ' takarít'; }).join(' · '); }
     }
     povBubbles();
     povSend();
   }
   document.addEventListener('click', function (e) {
-    var t = e.target.closest && e.target.closest('[data-pov],[data-povgo],#b-povx,#b-povexp,#c-pov'); if (!t) return;
+    var t = e.target.closest && e.target.closest('[data-pov],[data-povgo],[data-povsw],#b-povx,#b-povexp,#c-pov'); if (!t) return;
     e.stopPropagation();
     if (t.id === 'b-povx') { povClose(); return; }
     if (t.id === 'b-povexp') { povOpen(POV.p, null); return; }
+    if (t.hasAttribute('data-povsw')) { POV.p = t.getAttribute('data-povsw'); povClip(POV.p); povUi(); return; }
     var p = t.getAttribute('data-pov') || t.getAttribute('data-povgo') || t.getAttribute('data-p');
     povOpen(p, t);
   }, true);
@@ -2638,6 +2686,7 @@
       if (cancel) return;
       if (m === 'peek') { if (dy > 40) povClose(); else povOpen(POV.p, null); }
       else if (!mv) povOpen(POV.p, null);
+      else { var o = $('povov'), q = o.getBoundingClientRect(); try { localStorage.setItem(POV_PK, JSON.stringify([(q.left - 8) / Math.max(1, innerWidth - q.width - 16), (q.top - 8) / Math.max(1, innerHeight - q.height - 16)])); } catch (e) {} }
     }
     function up(e) { end(e, false); } function can(e) { end(e, true); }
     document.addEventListener('pointerdown', function (e) {
@@ -2651,15 +2700,25 @@
   window.addEventListener('message', function (e) {
     if (e.origin !== location.origin || !POV.f || e.source !== POV.f.contentWindow) return;
     var m = e.data; if (!m) return;
-    if (m.type === 'pov-close') povClose(); else if (m.type === 'pov-ready') { povSend(); povSendMode(); }
+    if (m.type === 'pov-close') povClose(); else if (m.type === 'pov-ready') povSend(); else if (m.type === 'pov-shown' || m.type === 'pov-error') { POV.ready = true; povUi(); setTimeout(function () { var v = $('povvid'); if (POV.ready && v) v.pause(); }, 700); }
   });
-  window.addEventListener('resize', function () { if (POV.p && POV.mode !== 'full') povSync(); });
+  window.addEventListener('resize', function () { if (POV.p && POV.mode !== 'full') { povSync(); povPlace(); } });
   // Esc: a teljes nézetet először (gépelés közben is); a kis ablak és a kártya a többi ablak után, utolsóként zárul
   window.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
     if (POV.p && POV.mode === 'full') { e.preventDefault(); e.stopImmediatePropagation(); povClose(); }
   }, true);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && POV.p && POV.mode !== 'full') povClose(); });
+  setInterval(function () { if (POV.p && POV.mode !== 'full' && !document.hidden) povText(); }, 2000);
+  // a robotok állapota 20 mp-enként (két sor), amíg az oldal látszik: így egy percen belül feltűnik, ha valamelyik elindul vagy végez
+  function robPoll() {
+    if (!sb || !st.user || !st.live || document.hidden) return;
+    sb.from('device_latest').select('pink,ts,online,status').in('pink', ['R1', 'R2']).then(function (r) {
+      var ch = false; (r.data || []).forEach(function (x) { var o = st.latest[x.pink]; if (/^R[12]$/.test(x.pink) && x.status && (!o || o.ts !== x.ts)) { st.latest[x.pink] = x; ch = true; } });
+      if (ch) render();
+    }, function () {});
+  }
+  setInterval(robPoll, 20000); document.addEventListener('visibilitychange', robPoll);
   window.__o2bpov = { st: POV, data: povData, sync: povSync, open: povOpen, close: povClose, small: povOpenSmall };
 
   // ---- új verzió: a telepítés version.txt-t ír; ha a nyitva hagyott oldal régebbi, szólunk (✕ / Esc zárja)

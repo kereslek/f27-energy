@@ -1099,7 +1099,7 @@ export function frame(t, dt) {
     // a fókusz a macskán, ha látszik, különben 1,5 m
     const fd = rect && dist < 3 ? camera.position.distanceTo(cat.position) : 1.5;
     bokeh.enabled = c.bokeh; bokeh.uniforms.focus.value = fd;
-    bloom.strength = c.bloom; Object.assign(grade.uniforms, {}); grade.uniforms.t.value = t % 10; grade.uniforms.ca.value = c.ca; grade.uniforms.barrel.value = c.barrel; grade.uniforms.vig.value = c.vig; grade.uniforms.grain.value = c.grain;
+    bloom.strength = c.bloom; Object.assign(grade.uniforms, {}); grade.uniforms.t.value = t % 10; grade.uniforms.ca.value = c.ca; grade.uniforms.barrel.value = c.barrel; grade.uniforms.vig.value = c.vig; grade.uniforms.grain.value = c.grain * (LIGHT.mode === 'N3' ? 0.45 : 1) * GRAIN;
     grade.uniforms.mb.value = c.mb * (r.stop ? 0 : r.v / SPEED); grade.uniforms.dirtA.value = c.dirt; grade.uniforms.contrast.value = c.contrast; grade.uniforms.nv.value = LIGHT.nv;
     rStr.value = QUAL.refl ? c.refl : 0; gtao.enabled = QUAL.ao; after.uniforms.damp.value = c.after; after.enabled = c.after > 0;
     tmpV.copy(camera.position).addScaledVector(SUNDIR, 14).project(camera); const onS = tmpV.z < 1 && Math.abs(tmpV.x) < 1.6 && Math.abs(tmpV.y) < 1.6;
@@ -1117,7 +1117,10 @@ export function frame(t, dt) {
 // azt nem tudjuk, ezért kikapcsoltnak vesszük (őszinte alapérték).
 const LIGHT = { mode: 'N1', label: 'Nappal', nv: 0, ray: 1, flare: 1, sunK: 0, sunBase: 6, sunTarget: null, floor: null, lamps: [] };
 const SUNDIR = new THREE.Vector3(0, 1, 0);
-const NVL = new THREE.PointLight('#e6ffe6', 0, 7, 2); camera.add(NVL);
+// a robot saját kis fényszórója: este is látni, merre jár (nappal és éjjellátóban nem ég)
+const GRAIN = new URLSearchParams(location.search).has('nograin') ? 0.12 : 1;
+const NVL = new THREE.SpotLight('#ffeed6', 0, 7, 0.95, 0.9, 0.9);
+NVL.position.set(0, 0.05, 0.1); NVL.target.position.set(0, 0.12, -2); camera.add(NVL, NVL.target);
 const ENVB = new Map();
 const LABELS = { N1: 'Nappal', N2: 'Alkonyat', N3: 'Este', N5: 'Éjjellátó' };
 function skyFor(k) {
@@ -1160,7 +1163,8 @@ export function applyLighting(inp = {}) {
   const skyM = mode === 'N1' ? (cloud > 0.7 ? 'over' : 'day') : mode === 'N2' ? 'dusk' : 'night';
   sky.material.map = skyFor(skyM); sky.material.color.setScalar({ day: 2.4, over: 2.1, dusk: 2.0, night: 1.6 }[skyM]);
   renderer.toneMappingExposure = { N1: 0.56 * (1 + 0.3 * cloud), N2: 0.78, N3: 1.0, N5: 1.1 }[mode];
-  LIGHT.nv = mode === 'N5' ? 1 : 0; NVL.intensity = 0;
+  LIGHT.nv = mode === 'N5' ? 1 : 0;
+  NVL.intensity = (BUILT === 'up' ? 3 : 1.2) * (mode === 'N3' ? 1 : mode === 'N2' ? 0.5 : 0);
   LIGHT.mode = mode; LIGHT.label = LABELS[mode]; LIGHT.lamps = Object.keys(on).filter(k => on[k]);
   renderer.shadowMap.needsUpdate = true;
   return { mode, label: LIGHT.label, sunK, alt, az, cloud, nv: LIGHT.nv, lampsOn: LIGHT.lamps.slice(), sunDir: toSun.toArray().map(v => +v.toFixed(3)) };

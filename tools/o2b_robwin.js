@@ -1,0 +1,18 @@
+// O2B robotablak: feltűnik, vált a két robot közt, nagyít, Esc, elvetés, "végzett", mozgatás. Előtte: (cd web && python3 -m http.server 8765)
+// node tools/o2b_robwin.js desk|i13|se
+const {chromium,devices}=require('playwright');(async()=>{const n=process.argv[2]||'desk',b=await chromium.launch(),p=await(await b.newContext(n==='desk'?{viewport:{width:1440,height:900}}:{...devices[n==='se'?'iPhone SE':'iPhone 13'],deviceScaleFactor:1})).newPage();
+let ok=0,bad=0;const say=(c,m)=>{c?ok++:bad++;if(!c)console.log(n,'HIBA',m)};p.on('pageerror',e=>say(0,'oldalhiba '+e.message));
+const g=()=>p.evaluate(()=>{const o=document.getElementById('povov'),v=document.getElementById('povvid'),r=o.getBoundingClientRect();return{hid:o.hidden,cls:o.className,cap:document.getElementById('povcap').textContent,sw:document.querySelectorAll('#povsw button').length,fr:document.querySelectorAll('#povbox iframe').length,k:v.getAttribute('data-k'),t:v.currentTime,err:v.error&&v.error.code,x:Math.round(r.x),in:r.x>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}});
+const set=(q,o)=>p.evaluate(([q,o])=>{const st=window.__o2b.st,r=st.latest[q]||(st.latest[q]={pink:q});r.online=true;r.ts=new Date().toISOString();r.status=Object.assign({},r.status,o);window.__o2b.render()},[q,o]);
+await p.goto('http://localhost:8765/o2b/?walker=0&povlite=1');await p.waitForSelector('#povov:not([hidden])',{timeout:15000});await p.waitForTimeout(700);
+let a=await g();say(a.in,'kilóg');say(a.fr===0,'3D fut a kis ablakban');say(/R2 takarít/.test(a.cap),'szöveg '+a.cap);say(a.k&&a.k.includes('R2-')&&!a.err,'mozgókép '+a.k+' '+a.err);
+await set('R1',{state:'cleaning',cleaning:true,area_m2:7,minutes:9,battery:88});await p.waitForTimeout(200);a=await g();say(a.sw===2,'nincs váltó '+a.sw);
+await p.click('[data-povsw=R1]');await p.waitForTimeout(300);a=await g();say(/R1 takarít/.test(a.cap)&&a.k.includes('R1-'),'váltás '+a.cap);await p.screenshot({path:`${require('os').tmpdir()}/robwin-${n}.png`});
+if(n==='desk'){const r=await p.evaluate(()=>{const r=document.getElementById('povov').getBoundingClientRect();return[r.x+90,r.y+90]});await p.mouse.move(...r);await p.mouse.down();await p.mouse.move(r[0]-200,r[1]-150,{steps:5});await p.mouse.up();const c=await g();say(Math.abs(a.x-200-c.x)<4,'húzás '+a.x+' '+c.x);say(!/^$/.test(c.cls),'húzás nyitott');
+await p.click('#b-povexp')}else{const r=await p.evaluate(()=>{const r=document.getElementById('povdrag').getBoundingClientRect();return[r.x+r.width*.6,r.y+r.height*.8]});await p.mouse.click(...r)}
+await p.waitForTimeout(150);a=await g();say(!/pip|peek/.test(a.cls)&&!a.hid,'nem nagy '+a.cls);await p.waitForFunction(()=>document.getElementById('povov').classList.contains('ready'),{timeout:45000}).catch(()=>say(0,'a 3D nem jelent meg'));
+await p.keyboard.press('Escape');await p.waitForTimeout(300);a=await g();say(a.hid&&a.fr===0,'Esc');
+await p.evaluate(()=>window.__o2bpov.sync());await p.waitForTimeout(1500);a=await g();if(!a.hid)say(/R2/.test(a.cap),'az elvetett R1 jött vissza');if(!a.hid){await p.click('#b-povx');await p.waitForTimeout(1500)}a=await g();say(a.hid,'✕ után visszajött');
+await set('R1',{state:'docked',cleaning:false});await set('R2',{state:'docked',cleaning:false});await set('R1',{state:'cleaning',cleaning:true});await p.waitForTimeout(1500);a=await g();say(!a.hid&&/R1 takarít/.test(a.cap),'új induláskor nem jött fel '+a.cap);
+await set('R1',{state:'charging',cleaning:false});await p.waitForTimeout(300);a=await g();say(/végzett/.test(a.cap),'végzett '+a.cap);await p.waitForTimeout(7300);a=await g();say(a.hid,'nem tűnt el');
+console.log(n,ok,'OK',bad,'HIBA');await b.close()})()
