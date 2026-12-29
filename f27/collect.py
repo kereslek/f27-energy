@@ -42,6 +42,7 @@ from .openheat import run_openheat
 from .battery import run_battery
 from .bookings import collect_bookings
 from .digest import run_digest
+from .heat_watch import run_heat_watch
 from .weather import collect_weather
 
 BUDAPEST = SITE.tz
@@ -637,6 +638,14 @@ def main() -> int:
     if bt["error"]:
         print(f"::warning::{bt['note']}")
     text += "\n" + bt["note"]
+    if SITE.id == "o2b":                # e-mail, ha az otthoni Linux gép 8 órája nem jelentkezik
+        try:
+            hw = run_heat_watch(sb)
+        except Exception as e:
+            hw = {"error": True, "note": f"Gázfűtés-figyelő: HIBA ({type(e).__name__})."}
+        if hw["error"]:
+            print(f"::warning::{hw['note']}")
+        text += "\n" + hw["note"]
     # Az O2B ideiglenes elemcsere-levele 2026.11.21-től nem megy: az elemek az esti levél ELEMCSERE
     # dobozában vannak (f27.digest_o2b), a tulaj csak egy esti levelet kér (a hosszabbat).
     try:
