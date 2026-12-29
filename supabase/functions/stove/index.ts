@@ -127,7 +127,7 @@ export const beforeGuest = (stay: Stay, now: number) => stay.arrival != null && 
  *  press = a kapcsolás ideje kb. 5 percre; left = a kikapcsolás körül nyílt a bejárati ajtó (elmentek).
  *  Egy kézi kapcsolás: pre = még az új vendég érkezése előtt (beforeGuest); win = szellőztetés közben vagy utána 1 órán belül (airedMin >= AIRED_MIN); timer = a tulaj időzítője vette le előtte a 3-ast. */
 export type Gest = { at: number; kind: string; stage: number; from: number; t2: number | null; win?: boolean; timer?: boolean; pre?: boolean;
-  press?: number; left?: boolean; min?: number; skip?: string };
+  press?: number; left?: boolean; own?: boolean; min?: number; skip?: string };
 /** Kézi kapcsolás-e: az utoljára LÁTOTT álláshoz mérve (nem a saját utolsó beállításunkhoz: ha a vendég odakapcsol
     vissza, az is gesztus; 2026.12.28). A kiinduló fokozatot adja, vagy null-t. `seen` nélkül (régi állapot) a régi szabály. */
 export function manualFrom(stage: number, mine: number | null, seen: number | null, ov: number | null): number | null {
@@ -135,7 +135,7 @@ export function manualFrom(stage: number, mine: number | null, seen: number | nu
   if (seen != null) return stage !== seen ? seen : null;
   return stage !== mine && ov !== stage ? mine : null;
 }
-/** A gesztusokból a célsáv eltolása. Nem számít: a tulaj saját kapcsolása (mine: az „Én kapcsoltam” gomb időpontjai),
+/** A gesztusokból a célsáv eltolása. Nem számít: a tulaj saját kapcsolása (own: „Én voltam” a dashboard kérdésére; mine: a régi gomb időpontjai),
  *  a szellőztetés közbeni kapcsolás, az időzítő utáni visszakapcsolás, a már meleg (22,5 °C) szoba feltekerése,
  *  a saját feltekerés visszavétele 1-2-es fokozatra, és ugyanaz a jel felfelé 2, lefelé 3 órán belül. */
 export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: string[] } {
@@ -153,7 +153,7 @@ export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: str
       why.push(w);
       continue;
     }
-    if (mine.some((m) => Math.abs(m - g.at) <= MINE_H * H)) { why.push("tulaj"); continue; }
+    if (g.own || mine.some((m) => Math.abs(m - g.at) <= MINE_H * H)) { why.push("tulaj"); continue; }
     if (g.pre) { why.push("érkezés előtt"); continue; }
     if (g.kind === "on") {
       if (g.win) w = "ablak";
@@ -178,7 +178,7 @@ export function prefOf(gs: Gest[], mine: number[] = []): { off: number; why: str
 export function warmAt(gs: Gest[], mine: number[] = []): number | null {
   let at: number | null = null;
   for (const g of gs) {
-    if (g.kind === "air" || g.pre || mine.some((m) => Math.abs(m - g.at) <= MINE_H * H)) continue;
+    if (g.kind === "air" || g.pre || g.own || mine.some((m) => Math.abs(m - g.at) <= MINE_H * H)) continue;
     if (g.kind === "on") at = g.at;
     else if (g.stage === 0) at = null;
   }
@@ -966,8 +966,10 @@ export async function run(mode: string) {
         press: await pressedAt(sw, now) });
     }
     if (ov && ov.guest_key !== stay.guest_key) { delete state.override; ov = null; }
-    // „Én kapcsoltam” (a tulaj gombja a dashboardon): a 2 órán belüli kézi kapcsolás nem a vendég kérése
-    const mineAt = ((await getState("stove_mine").catch(() => null))?.at || []).map((x: string) => Date.parse(x)).filter(Number.isFinite);
+    // „Te voltál?” (040): amire a tulaj azt felelte, hogy ő kapcsolt, az nem a vendég kérése (pontosan arra az egyre)
+    const mv = await getState("stove_mine").catch(() => null);
+    for (const g of state.pref.g) if ((mv?.own || []).includes(g.at)) g.own = true;
+    const mineAt = (mv?.at || []).map((x: string) => Date.parse(x)).filter(Number.isFinite);
     // szellőztetés közbeni kapcsolás-e: minden körben újraszámolva, mert a nyitás hossza csak a becsukáskor derül ki
     if (wrows.length) for (const g of state.pref.g) if (now - g.at < 24 * H) g.win = airedMin(wr, g.at, now) >= AIRED_MIN;
     // szellőztetés mint gyenge „melegem van” jel; és elmentek-e a kikapcsoláskor (bejárati ajtó)
@@ -1085,7 +1087,7 @@ export async function run(mode: string) {
       if (pr.off !== prevOff && stay.guest_key) {
         const [l, h] = band(now, pr.off);
         await push(`${TAG} kályha: a vendég ${pr.off > prevOff ? "melegebbet" : "hűvösebbet"} szeretne`,
-          `A célsáv most ${f1(l)}-${f1(h)} °C (eltolás ${pr.off > 0 ? "+" : ""}${f1(pr.off)}). Ha te kapcsoltál: a dashboardon az „Én kapcsoltam” gomb visszavonja.`);
+          `A célsáv most ${f1(l)}-${f1(h)} °C (eltolás ${pr.off > 0 ? "+" : ""}${f1(pr.off)}). Ha te kapcsoltál: a dashboard 2 óráig megkérdezi, ott tartsd nyomva az „Én voltam” gombot.`);
       }
       // nyitott ablak: ha kétszer lekapcsoltuk és megint fűt, vagy 2 órája nyitva: egyszer szólunk
       if (state.win && !state.win.told && stage > 0 && action === "none" && state.win.offs >= WIN_MAX_OFFS) {

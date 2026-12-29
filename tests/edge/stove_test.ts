@@ -366,6 +366,7 @@ Deno.test("gesztusok: fél fok jelenként, felfelé legfeljebb másfél, lefelé
   assertEquals(prefOf([G(0, "on", 3, 1), G(4, "off", 1, 3)]).off, 0.5);                      // a saját feltekerés visszavétele
   assertEquals(prefOf([G(0, "on", 3, 1), G(4, "off", 0, 3, 21.5)]).off, 0);                  // teljes KI: meggondolta magát
   assertEquals(prefOf([G(0, "on", 3, 1, 20.8, { win: true }), G(5, "on", 3, 2, 20.8, { timer: true }), G(9, "on", 3, 1, 23.9)]).off, 0);
+  assertEquals(prefOf([{ ...G(0, "on", 1, 0), own: true }, G(1, "on", 2, 1)]).why, ["tulaj", "+"]);       // „Én voltam”: csak az az egy
   assertEquals(prefOf([G(0, "on", 1, 0)], [T0 + 1.5 * H]).off, 0);                           // „Én kapcsoltam”
   assertEquals(band(T0, 1), [22, 22.5]); assertEquals(band(B("2026-12-12", 23), -1), [20, 20.5]);
 });

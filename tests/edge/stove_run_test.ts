@@ -76,5 +76,8 @@ Deno.test("run: szellőztetés, harmadik jel, 2-es fokozatot kérdező push, kap
     // 5. kikapcsolás, majd bejárati ajtó: elmentek
     w = world({ stage: 0, t2: 21.5, ds: [{ pink: "5", ts: iso(-0.05), status: { doorcontact_state: true } }, { pink: "P", ts: iso(-0.2), status: { switch_1: false, switch_2: false, switch_3: false } }], state: st() }); e = await mod.run("szaraz");
     assertEquals([e.pref.off, e.pref.why.at(-1), e.air_error], [1, "elmentek", undefined]);
+    // 6. „Te voltál?”: a tulaj válasza után a harmadik jel nem számít
+    const own = st(); w = world({ stage: 1, t2: 21.9, state: own }); w.db.edge_state.push({ key: "stove_mine", value: { own: [NOW - 21 * H], guest: [NOW - 28 * H] } });
+    e = await mod.run("szaraz"); assertEquals([e.error, e.pref.off, e.pref.why.slice(0, 2)], [undefined, 0.5, ["+", "tulaj"]]);
   } finally { Date.now = real; globalThis.fetch = realFetch; globalThis.setTimeout = realTimer; }
 });

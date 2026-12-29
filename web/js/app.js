@@ -1649,18 +1649,18 @@
       }).then(function (res) { if (!res.error) self.setState({ histDoors: res.data }); }, function () {});
     }
 
-    // „Én kapcsoltam”: a tulaj saját kályha-kapcsolásából a szabályzó ne a vendég kívánságára következtessen
-    stoveMine() {
-      var self = this;
-      if (!this.sb || this.state.role !== 'owner' || this._mineBusy) return;
+    // „Te voltál?”: kézi kályha-kapcsolás után kérdez (040_stove_ask.sql); a választ nyomva kell tartani
+    stoveAnswer(own) {
+      var self = this, q = this.state.stTgt && this.state.stTgt.q;
+      if (!this.sb || this.state.role !== 'owner' || this._mineBusy || !q) return;
       this._mineBusy = true;
       var done = function (res) {
         self._mineBusy = false;
-        if (!res || res.error) { self.toast('Nem sikerült megjelölni, próbáld újra.', 'err'); return; }
+        if (!res || res.error) { self.toast('Nem sikerült elmenteni, próbáld újra.', 'err'); return; }
         self.setState({ stTgt: res.data });
-        self.toast('Megjelölve: a 2 órán belüli kapcsolás a tied, nem a vendégé. A célsáv fél órán belül igazodik.', 'ok');
+        self.toast(own ? 'Rendben, ebből nem tanulok. A célsáv fél órán belül igazodik.' : 'Rendben, a vendég kérésének veszem.', 'ok');
       };
-      this.sb.rpc('stove_target', { p_set: true }).then(done, function () { done(null); });
+      this.sb.rpc('stove_answer', { p_id: q.id, p_own: own }).then(done, function () { done(null); });
     }
 
     // Foglalások a Supabase-ből (csak tulaj és takarító; az adatgyűjtő óránként tölti az Airbnb naptárból).
@@ -2275,12 +2275,17 @@
       stove.hasStale = !!frs.stale;
       stove.staleText = frs.stale ? '⚠ ' + budTime(frs.last) + '-kori adat (' + frs.ago + '), azóta változhatott' : '';
       // célsáv és a vendég gesztusaiból számolt eltolás (029; a tulajnak és a közös vendéglinknek, 039)
-      var tg = st.live && (st.role === 'owner' || st.role === 'share') && st.stTgt, tgt = { has: !!tg, own: st.role === 'owner', gas: '', text: '', tip: '', mine: function () { self.stoveMine(); } };
+      var tg = st.live && (st.role === 'owner' || st.role === 'share') && st.stTgt, tgt = { has: !!tg, ask: false, askText: '', gas: '', text: '', tip: '' };
       if (tg) {
         var hB = +new Date(now).toLocaleString('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', hour12: false }) % 24;
         var tLo = Math.max(20, Math.min(22.5, (hB >= 22 || hB < 6 ? 20 : 21) + (+tg.off || 0)));
         tgt.text = 'Cél ' + fmtNum(tLo, 1) + '-' + fmtNum(tLo + 0.5, 1) + ' °C' + (+tg.off ? ' · vendég ' + (tg.off > 0 ? '+' : '-') + fmtNum(Math.abs(tg.off), 1) : '') + (tg.win ? ' · nyitott ablak' : '');
         tgt.tip = 'A nagy szoba célsávja: nappal 21-21,5, éjjel 20-20,5 °C. A vendég kapcsolásai fél fokonként tolják el, lefelé legfeljebb 1, felfelé 1,5 °C-kal.';
+        var aq = st.role === 'owner' && tg.q;
+        if (aq && now - aq.id < 2 * 3600000) {
+          tgt.ask = true;
+          tgt.askText = budTime(+aq.at) + ' körül valaki ' + (!+aq.stage ? 'kikapcsolta a kályhát' : aq.kind === 'on' ? (aq.stage === 3 ? '3-as' : aq.stage + '-es') + ' fokozatra tette a kályhát' : 'visszavette a kályhát ' + aq.stage + '-es fokozatra') + '. Te voltál?';
+        }
         // gázkonvektor: becslés a polc és a kis szoba különbségéből (030)
         var gz = tg.gas, gOld = !gz || !gz.at || now - Date.parse(gz.at) > 90 * 60000;
         tgt.gas = gOld ? 'Gázkonvektor: nincs friss becslés'
@@ -3570,6 +3575,32 @@
       if (km) app.setState({ devOpen: true, devFilter: 'all', devOpenId: km[1], sel: 'd' + km[1] });
     } catch (e) { /* hibás cím: marad az alapnézet */ }
     app.startClock();
+    // nyomva tartós válasz ([data-hold], 1,5 mp): rövid érintés, elcsúszás, görgetés, fülváltás nem számít
+    var hb = null, hT = 0, hAt = 0;
+    var hEnd = function (e) {
+      if (!hb) return;
+      clearTimeout(hT); hb.removeAttribute('data-go'); hb = null;
+      if (e && (e.type === 'pointerup' || e.type === 'keyup') && Date.now() - hAt < 1400) app.toast('Tartsd nyomva, amíg a gomb betelik.', 'info');
+    };
+    var hGo = function (b) {
+      if (hb) return;
+      hb = b; hAt = Date.now(); b.setAttribute('data-go', '');
+      hT = setTimeout(function () { var own = b.getAttribute('data-hold') === 'own', ok = b.isConnected; hEnd(); if (ok) app.stoveAnswer(own); }, 1500);
+    };
+    var hOf = function (e) { return e.target.closest && e.target.closest('[data-hold]'); };
+    document.addEventListener('pointerdown', function (e) { var b = hOf(e); if (b && e.isPrimary !== false && !(e.button > 0)) hGo(b); }, true);
+    document.addEventListener('pointermove', function (e) {
+      if (!hb || e.pointerType === undefined) return;
+      var r = hb.getBoundingClientRect();
+      if (e.clientX < r.left - 8 || e.clientX > r.right + 8 || e.clientY < r.top - 8 || e.clientY > r.bottom + 8) hEnd();
+    }, true);
+    ['pointerup', 'pointercancel', 'keyup'].forEach(function (n) { document.addEventListener(n, hEnd, true); });
+    window.addEventListener('blur', hEnd); document.addEventListener('visibilitychange', hEnd);
+    document.addEventListener('contextmenu', function (e) { if (hOf(e)) e.preventDefault(); });
+    document.addEventListener('keydown', function (e) {
+      var b = hOf(e);
+      if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) hGo(b); }
+    }, true);
     document.addEventListener('pointerdown', function (e) {
       if (app.state.wxOpen && !(e.target.closest && e.target.closest('.wxchip, .wxcard'))) app.setState({ wxOpen: false });
     });
