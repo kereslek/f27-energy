@@ -23,10 +23,11 @@ def main() -> int:
     rooms = paged(sb, "room_log", "*", ts=f"gte.{since}", order="ts.asc,pink.asc")
     runs = sb.select("heat_runs", "*", order="t0.asc")
     state = sb.select("heat_state", "*")
+    cmds = [{k: v for k, v in r.items() if k != "created_by"} for r in sb.select("heat_cmd", "*", order="id.desc", limit="60")]
     write_encrypted_json(OUT, {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "h1": h1, "thermo": th,
-                               "hourly": hh, "weather": wx, "state": state, "log": log, "rooms": rooms, "runs": runs}, pw)
+                               "hourly": hh, "weather": wx, "state": state, "log": log, "rooms": rooms, "runs": runs, "cmds": cmds}, pw)
     print(f"Termosztát-sorok: {len(h1)}, hőmérő-sorok: {len(th)}, órás sorok: {len(hh)}, időjárás-órák: {len(wx)}, "
-          f"napló: {len(log)}, szoba-napló: {len(rooms)}, fűtések: {len(runs)}")
+          f"napló: {len(log)}, szoba-napló: {len(rooms)}, fűtések: {len(runs)}, kérések: {len(cmds)}")
     return 0
 
 
