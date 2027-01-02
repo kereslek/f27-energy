@@ -102,6 +102,8 @@ Deno.test("measChg: az elem szintje nem számít mérésnek (beragadt hőmérő)
   assert(measChg(r(226, "low", 777) as any, r(227, "low").status, T) === Math.floor(T / 1000));
   assert(measChg(r(226, "low") as any, r(226, "low").status, T) === null);
   assert(measChg(undefined, r(226, "low").status, T) === null);
+  assert(measChg(r(226, "low", 777) as any, {}, T) === 777);                                    // csonka állapot: marad
+  assert(measChg({ pink: "T1", ts: iso(0), status: { _mch: 777 } } as any, r(226, "low").status, T) === 777);
   assert(measChg({ pink: "X", ts: iso(0), status: { switch: true } } as any, { switch: false }, T) === null);
   assert(measFromRows([r(226, "low", 0, -60), r(226, "middle", 0, -120), r(220, "middle", 0, -180)] as any) === Math.floor(Date.parse(iso(-120)) / 1000));
   assert(measFromRows([r(226, "low", 0, -60), r(226, "low", 0, -120)] as any) === Math.floor(Date.parse(iso(-120)) / 1000));

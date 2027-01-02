@@ -85,16 +85,17 @@ export function chgFromRows(rows: { ts: string; status: Record<string, unknown> 
 /** Hőmérőknél külön: mikor változott utoljára a mért hőfok vagy pára (_mch). Az elem szintje vagy az online jelző is
  * "változás", ezért a beragadt hőmérő (O2B T1: 12.17. óta 22,6) a _chg szerint élőnek látszott (2027.01.02). */
 const MEAS = ["va_temperature", "temp_current", "va_humidity", "humidity_value"];
-const measOf = (s: Record<string, unknown> | undefined) => JSON.stringify(MEAS.map((k) => s?.[k] ?? null));
+// a hiányzó mező nem változás: a Tuya néha üres vagy csonka állapotot ad
+const measDiff = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined) => MEAS.some((k) => a?.[k] != null && b?.[k] != null && a[k] !== b[k]);
 export function measChg(prev: Row | undefined, st: Record<string, unknown>, now: number): number | null {
-  if (!prev || !MEAS.some((k) => k in st)) return null;
-  if (measOf(prev.status) !== measOf(st)) return Math.floor(now / 1000);
+  if (!prev) return null;
+  if (measDiff(prev.status, st)) return Math.floor(now / 1000);
   return typeof prev.status?._mch === "number" ? prev.status._mch as number : null;
 }
 /** Ugyanez az előzményből; ha végig ugyanaz az érték, a legrégebbi sor ideje (legalább azóta áll). */
 export function measFromRows(rows: { ts: string; status: Record<string, unknown> }[]): number | null {
   for (let i = 0; i < rows.length; i++) {
-    if (i + 1 === rows.length || measOf(rows[i].status) !== measOf(rows[i + 1].status)) return Math.floor(Date.parse(rows[i].ts) / 1000);
+    if (i + 1 === rows.length || measDiff(rows[i].status, rows[i + 1].status)) return Math.floor(Date.parse(rows[i].ts) / 1000);
   }
   return null;
 }

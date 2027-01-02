@@ -92,10 +92,10 @@ MEAS = ("va_temperature", "temp_current", "va_humidity", "humidity_value")
 def measure_change_time(prev: dict | None, status: dict, now: datetime) -> int | None:
     """Hőmérőknél: mikor változott utoljára a mért hőfok vagy pára (_mch; a Supabase-es gyűjtő measChg-je).
     Az elem szintje is "változás", ezért a beragadt hőmérő a _chg szerint élőnek látszana."""
-    if not prev or not any(k in status for k in MEAS):
+    if not prev:
         return None
     p = prev.get("status") or {}
-    if any(p.get(k) != status.get(k) for k in MEAS):
+    if any(p.get(k) is not None and status.get(k) is not None and p[k] != status[k] for k in MEAS):   # a hiányzó mező nem változás
         return int(now.timestamp())
     return int(p["_mch"]) if isinstance(p.get("_mch"), (int, float)) else None
 
