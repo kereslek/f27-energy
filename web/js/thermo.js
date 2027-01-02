@@ -87,7 +87,7 @@
     for (h = 1; h <= 12; h++) { a = Math.min(a, q[h - 1][0], -min); b = Math.max(b, q[h - 1][1], min); lo.push(line[h] + a); hi.push(line[h] + b); }
     return { line: line, lo: lo, hi: hi, src: src };
   }
-  var CAP = 23;
+  var CAP = Date.now() < Date.UTC(2027, 0, 5, 9) ? 23.5 : 23;   // 01.05. 10:00-ig a mostani vendégnek 23,5 (stove/index.ts WARM_STAY)
   function analyze(D, p) {
     var s = series(D, p), now = D.now, cur = s.length ? s[s.length - 1][1] : null, st = D.stage || 0;
     var A = { p: p, s: s, cur: cur, now: now, stage: st, P: predict(D, p, st), plan: plan(D, st), alt: null, cap: null };
@@ -130,7 +130,7 @@
     if (p === '2' || p === '3') {
       A.plan.forEach(function (q) { out.push(q[1] === 2 ? 'A 3. fokozatot ' + when(A.now + q[0] * H, A.now) + '-kor kikapcsolja a tulaj időzítője.' : when(A.now + q[0] * H, A.now) + ' után a szabályzó várhatóan visszaveszi 1-esre.'); });
       if (A.plan.length) out.push('Az előrejelzés ezekkel a visszavételekkel számol.');
-      if (A.cap != null) out.push('<b>' + when(A.now + A.cap * H, A.now) + ' körül elérné a 23°-os plafont</b>: ott a szabályzó magától visszaveszi a kályhát.');
+      if (A.cap != null) out.push('<b>' + when(A.now + A.cap * H, A.now) + ' körül elérné a ' + String(CAP).replace('.', ',') + '°-os plafont</b>: ott a szabályzó magától visszaveszi a kályhát.');
     }
     if (p === '2') { var lo = Math.min.apply(null, P.line); if (lo < 20.05) out.push('20° közelébe hűlne: ha vendég van bent, a szabályzó előtte bekapcsolja az 1-es fokozatot.'); if (A.stage === 0) out.push('Az előrejelzés kikapcsolt kályhával számol; ha a szabályzó közben bekapcsol, melegebb lesz.'); }
     if (p === '3') { var e = P.line.findIndex(function (v, i) { return i && v < 27; }); if (A.cur >= 27 && e > 0) out.push('<b>' + when(A.now + e * H, A.now) + ' körül merül le</b> (27° alá).'); else if (A.cur < 27) out.push(A.stage ? 'Most tölt fel: a szoba 3-6 órával később érzi meg.' : 'Lemerült, tartalék hő alig van benne.'); }
@@ -158,7 +158,7 @@
     if (bd.length) { var seg = [[bd[0]]]; for (var i = 1; i < bd.length; i++) { if (bd[i][0] - bd[i - 1][0] > 2 * H) seg.push([]); seg[seg.length - 1].push(bd[i]); }
       seg.forEach(function (g) { var u = [], d = []; g.forEach(function (x, i) { if (i) { u.push([x[0], g[i - 1][2]]); d.push([x[0], g[i - 1][1]]); } u.push([x[0], x[2]]); d.push([x[0], x[1]]); }); o += '<path class="th-band" d="' + pth(u) + pth(d.reverse()).replace('M', 'L') + 'Z" fill="#3aa655" fill-opacity=".2"/>'; }); }
     if (A.p === '3') [[27, 'lemerült alatta'], [30, 'tele fölötte']].forEach(function (g) { if (g[0] > lo && g[0] < hi) o += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + n(Y(g[0])) + '" y2="' + n(Y(g[0])) + '" stroke="#3aa655" stroke-dasharray="2 4"/>', lab += '<text x="' + (L + 4) + '" y="' + n(Y(g[0]) - 4) + '" class="th-g">' + g[1] + '</text>'; });
-    if (A.p === '2' && hi > CAP) o += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + n(Y(CAP)) + '" y2="' + n(Y(CAP)) + '" stroke="#c4361f" stroke-dasharray="2 4"/>', lab += '<text x="' + (L + 4) + '" y="' + n(Y(CAP) - 4) + '" class="th-r">23° plafon</text>';
+    if (A.p === '2' && hi > CAP) o += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + n(Y(CAP)) + '" y2="' + n(Y(CAP)) + '" stroke="#c4361f" stroke-dasharray="2 4"/>', lab += '<text x="' + (L + 4) + '" y="' + n(Y(CAP) - 4) + '" class="th-r">' + String(CAP).replace('.', ',') + '° plafon</text>';
     var fut = function (l) { return l.map(function (x, h) { return [A.now + h * H, x]; }); };
     if (A.P) o += '<path d="' + pth(fut(A.P.hi)) + pth(fut(A.P.lo).reverse()).replace('M', 'L') + 'Z" fill="#257de0" fill-opacity=".17"/>';
     if (A.alt) o += '<path d="' + pth(fut(A.alt.line)) + '" fill="none" stroke="#6b7280" stroke-width="1.6" stroke-dasharray="1.5 4" stroke-linecap="round"/>';

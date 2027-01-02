@@ -384,7 +384,7 @@ HIST_WINDOW_MS = 24 * 3600 * 1000          # kezdő ablak; eszközönként alkal
 HIST_WINDOW_MIN, HIST_WINDOW_MAX = 30 * 60 * 1000, 7 * 24 * 3600 * 1000
 HIST_PAGE_BUDGET = 40                      # lapok egy körben; ami kimarad, a következő kör pótolja
 HIST_PAGES_PER_CALL = 10                   # egy ablak legfeljebb ennyi lap (1000 bejegyzés); több: felezés
-RAW_KEEP = timedelta(days=90)              # a nyers sorok (device_status, tuya_log) ennyi ideig maradnak
+RAW_KEEP = timedelta(days=400)              # a nyers sorok (device_status, tuya_log) ennyi ideig maradnak
 
 
 def _num(v):
@@ -436,7 +436,7 @@ def hourly_metrics(pink: str, role: str, rows: list[dict], meta: dict | None) ->
 
 def history_rows(client, sb, devs: list[dict], now: datetime, cache: dict, stats: dict) -> None:
     """A kismegszakítók és hőmérők Tuya-naplója a tuya_log táblába, abból órás (metrics_hourly) és
-    napi (energy_daily, source = 'log') összesítő, és a 90 napnál régebbi nyers sorok törlése.
+    napi (energy_daily, source = 'log') összesítő, és a 400 napnál (RAW_KEEP) régebbi nyers sorok törlése.
 
     Egy futás első körében fut, és addig ismétlődik, amíg a lemaradás (pl. az első 7 napos
     visszatöltés) el nem fogy. Időablakonként halad előre (6 óra, sűrű körnél kisebb), így a Tuya

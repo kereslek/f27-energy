@@ -486,4 +486,7 @@ def test_cap_counts_with_owner_timer():
 def test_warm_night_only_for_one_guest():
     b = lambda d, h, p: band(datetime(2027, 1, d, h, tzinfo=BUDAPEST), p)
     assert b(2, 23, 1.5) == b(5, 3, 1.5) == (22.0, 22.5) and b(3, 2, 0.5) == (20.5, 21.0)
-    assert b(3, 12, 1.5) == (22.5, 23.0) and b(5, 23, 1.5) == (21.5, 22.0)
+    assert b(3, 12, 1.5) == (23.0, 23.5) and b(5, 12, 1.5) == (22.5, 23.0) and b(5, 23, 1.5) == (21.5, 22.0)
+    from f27.stove_ctl import cap_c, own_max
+    at, late = datetime(2027, 1, 3, 12, tzinfo=BUDAPEST), datetime(2027, 1, 5, 12, tzinfo=BUDAPEST)
+    assert [cap_c(at, 1.5), cap_c(at, .5), cap_c(late, 1.5), own_max(1.5, at), own_max(1.5, late)] == [23.5, 23, 23, 23.5, 23]

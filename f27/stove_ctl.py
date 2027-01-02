@@ -117,9 +117,9 @@ WIN_OPEN_H, WIN_BACK_H = 0.25, 0.25   # 15 perc nyitva: KI; 15 perccel a becsuk�
 WIN_MAX_OFFS = 2                      # egy szellőztetés alatt legfeljebb kétszer kapcsoljuk le
 
 
-def own_max(pref: float = 0.0) -> float:
-    """A rendszer saját felső határa: 22,5 °C, melegebbet kérő vendégnél a nappali célsáv teteje + 0,3 (2026.12.28)."""
-    return min(CAP_C, max(OWN_MAX_C, 21.8 + pref))
+def own_max(pref: float = 0.0, t: datetime | None = None) -> float:
+    """A rendszer saját felső határa: 22,5 °C, melegebbet kérő vendégnél a nappali sáv teteje + 0,3, legfeljebb a plafon."""
+    return min(cap_c(t, pref), max(OWN_MAX_C, 21.8 + pref + (0.5 if warm_stay(t, pref) else 0.0)))
 
 
 def warm_fresh(ctx: dict) -> bool:
@@ -147,9 +147,18 @@ def warm_at(gs: list[dict], mine: list[float] = ()) -> float | None:
     return at
 
 
-# a 12.29-01.05-ös vendégnek szóló éjjeli emelés (a tulaj, 2027.01.02., magától lejár; a Deno WARM_NIGHT párja): legalább
-# +1-et kérő vendégnél éjjel csak fél fokkal van a sáv a nappali alatt (+1,5-nél 22-22,5 °C); a 23 °C-os plafon marad
-WARM_NIGHT = (datetime(2027, 1, 2, 7, 0, tzinfo=timezone.utc), datetime(2027, 1, 5, 9, 0, tzinfo=timezone.utc))
+# a 12.29-01.05-ös vendégnek szóló emelés (a tulaj, 2027.01.02., magától lejár; a Deno WARM_STAY párja): legalább +1-et kérő
+# vendégnél a sáv éjjel-nappal fél fokkal feljebb (+1,5-nél nappal 23-23,5, éjjel 22-22,5 °C), a plafon 23,5 °C
+WARM_STAY = (datetime(2027, 1, 2, 7, 0, tzinfo=timezone.utc), datetime(2027, 1, 5, 9, 0, tzinfo=timezone.utc))
+
+
+def warm_stay(t: datetime | None, pref: float = 0.0) -> bool:
+    return t is not None and pref >= 1 and WARM_STAY[0] <= t < WARM_STAY[1]
+
+
+def cap_c(t: datetime | None, pref: float = 0.0) -> float:
+    """A vendég kézi fűtésének plafonja az adott időpontban."""
+    return CAP_C + (0.5 if warm_stay(t, pref) else 0.0)
 
 
 def band(t: datetime, pref: float = 0.0) -> tuple[float, float]:
@@ -157,8 +166,8 @@ def band(t: datetime, pref: float = 0.0) -> tuple[float, float]:
     gesztusaiból számolt eltolással (prefOf a Deno-változatban; csak ott gyűlnek a gesztusok)."""
     h = t.astimezone(BUDAPEST).hour
     night = h >= 22 or h < 6
-    up = night and pref >= 1 and WARM_NIGHT[0] <= t < WARM_NIGHT[1]
-    lo = max(20.0, min(22.5, (20.0 if night else 21.0) + (0.5 if up else 0.0) + pref))
+    up = warm_stay(t, pref)
+    lo = max(20.0, min(23.0 if up else 22.5, (20.0 if night else 21.0) + (0.5 if up else 0.0) + pref))
     return lo, lo + 0.5
 
 
@@ -522,13 +531,13 @@ def _rules(ctx: dict) -> tuple[str, str]:
     guest_on = by_hand or warm_fresh(ctx) or day_on(ctx)     # friss „fázom” jel: a saját határunk helyett a 23 °C-os plafon él
     hard_ok = (ctx.get("actions_24h") or 0) < HARD_MAX_24H
     if on:
-        own = own_max(pf)
-        lim, tag = (CAP_C, CAP_TAG) if guest_on else (own, f"{HI_TAG} ({own:.1f} °C)")
+        own, cap = own_max(pf, now), cap_c(now, pf)
+        lim, tag = (cap, CAP_TAG + (" (most 23,5)" if cap > CAP_C else "")) if guest_on else (own, f"{HI_TAG} ({own:.1f} °C)")
         pk = peak_at(ctx, stage)
         re_on = by_hand and bool(last.get("cap")) and ov["at"] > last["at"] \
             and (now - ov["at"]).total_seconds() / 3600 < CAP_REARM_H
         young = not guest_on and last.get("kind") == "on" and since_last < 1
-        hard = t2 >= CAP_HARD_C if guest_on else t2 >= lim + 0.3
+        hard = t2 >= CAP_HARD_C + cap - CAP_C if guest_on else t2 >= lim + 0.3
         if (guest_on or hard_ok or hard) and (hard or (not re_on and not young and (t2 >= lim or pk >= lim))):
             k = stage - 1
             while k >= 1 and peak_at(ctx, k) >= lim:
@@ -639,7 +648,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
 
     # nappal végig BE a melegebbet kérő vendégnél; a plafon miatti KI után a teljes pihenőt megvárjuk
     if not on and day_on(ctx) and not airing and since_last >= 0.98 and not (last.get("cap") and resting) \
-            and peak_at(ctx, 1) < CAP_C - 0.2:
+            and peak_at(ctx, 1) < cap_c(now, pf) - 0.2:
         return "on1", f"a vendég melegebbet kér ({pf:+.1f} °C), nappal az 1-es végig megy: most {t2:.1f} °C, BE"
 
     # 5. termosztát az előrejelzésből (2026.12.26): nem a mostani hőfok számít, hanem hogy hova érkezik. A kályha 3-5
@@ -671,7 +680,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
                 return "off", f"{f'{over} óra múlva' if over else 'most'} a célsáv fölött lenne ({fc['one'][over - 1] if over else t2:.1f} °C{cel}): KI, a tárolt hő kitart"
             return "none", f"BE marad: most {t2:.1f}, nélküle {at(4)} °C lenne (sáv {bd(4)[0]}-{bd(4)[1]}{cel})"
         # friss jel, és a szoba még a célsáv alatt: a 3 órás pihenőt nem várjuk ki (1 órát igen), ha a plafon alatt marad
-        if warm_fresh(ctx) and not airing and since_last >= 0.98 and t2 < band(now, pf)[0] and peak_at(ctx, 1) < CAP_C - 0.2:
+        if warm_fresh(ctx) and not airing and since_last >= 0.98 and t2 < band(now, pf)[0] and peak_at(ctx, 1) < cap_c(now, pf) - 0.2:
             return "on1", f"a vendég {(now - ctx['warm_at']).total_seconds() / 3600:.1f} órája jelezte, hogy fázik, és a szoba {t2:.1f} °C, a célsáv alatt{cel}: BE"
         if resting:
             return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:g} óráig marad"

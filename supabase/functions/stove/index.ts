@@ -56,7 +56,7 @@ export const CAP_HARD_C = 23.5;                 // ide-oda védelem alatt is: en
 export const OWN_MAX_C = 22.5;
 /** A rendszer saját felső határa: 22,5 °C, melegebbet kérő vendégnél a nappali célsáv teteje + 0,3 (2026.12.28: +1-nél a
  *  sáv teteje és a határ egybeesett, ezért túl korán vettünk vissza), de legfeljebb a 23 °C-os plafon. */
-export const ownMax = (pref = 0) => Math.min(CAP_C, Math.max(OWN_MAX_C, 21.8 + pref));
+export const ownMax = (pref = 0, ms = 0) => Math.min(capC(ms, pref), Math.max(OWN_MAX_C, 21.8 + pref + (warmStay(ms, pref) ? 0.5 : 0)));
 export const LOW_C = 20.0;
 /** A tulaj kérései (kézi módok) nem fogyasztják a termosztát napi 8 kapcsolását, a 12-es korlátba beleszámítanak (2026.12.26). */
 export const OWNER_MODES = ["be2", "le1", "le2", "ures"];
@@ -106,14 +106,17 @@ const bpHM = (ms: number) => { const p = bp(ms); return `${pad(p.h)}:${pad(p.mi)
 const f1 = (x: number) => x.toFixed(1);
 
 // ---- tiszta segédek (tesztelhetők) ----------------------------------------------------------------------
-/** A 12.29-01.05-ös vendégnek szóló éjjeli emelés (a tulaj, 2027.01.02., magától lejár): éjjel is legalább +1-et kérő
- *  vendégnél csak fél fokkal van a sáv a nappali alatt (+1,5-nél 22-22,5 °C). A 23 °C-os plafon nem változik. */
-export const WARM_NIGHT = { from: Date.parse("2027-01-02T07:00:00Z"), to: Date.parse("2027-01-05T09:00:00Z") };
+/** A 12.29-01.05-ös vendégnek szóló emelés (a tulaj, 2027.01.02., magától lejár): legalább +1-et kérő vendégnél a sáv
+ *  éjjel-nappal fél fokkal feljebb (+1,5-nél nappal 23-23,5, éjjel 22-22,5 °C), és a plafon 23 helyett 23,5 °C. */
+export const WARM_STAY = { from: Date.parse("2027-01-02T07:00:00Z"), to: Date.parse("2027-01-05T09:00:00Z") };
+export function warmStay(ms: number, pref = 0) { return pref >= 1 && WARM_STAY.from <= ms && ms < WARM_STAY.to; }
+/** A vendég kézi fűtésének plafonja az adott időpontban. */
+export function capC(ms: number, pref = 0) { return CAP_C + (warmStay(ms, pref) ? 0.5 : 0); }
 /** Célsáv az adott időpontra (a tulaj, 2026.12.26): nappal 21-21,5, éjjel (22-06) 20-20,5 °C, a vendég eltolásával
  *  (-1 és +1,5 °C között; a legmelegebb sáv nappal 22,5-23, éjjel 21,5-22 °C). */
 export function band(ms: number, pref = 0): [number, number] {
-  const h = bp(ms).h, night = h >= 22 || h < 6, up = night && pref >= 1 && WARM_NIGHT.from <= ms && ms < WARM_NIGHT.to;
-  const lo = clamp((night ? 20.0 : 21.0) + (up ? 0.5 : 0) + pref, 20.0, 22.5);
+  const h = bp(ms).h, night = h >= 22 || h < 6, up = warmStay(ms, pref);
+  const lo = clamp((night ? 20.0 : 21.0) + (up ? 0.5 : 0) + pref, 20.0, up ? 23.0 : 22.5);
   return [lo, lo + 0.5];
 }
 /** Az érkezés napján 14:30 előtt még a takarító vagy a későn induló előző vendég kapcsol: abból az új vendégre nem tanulunk. */
@@ -565,12 +568,12 @@ function rules(c: Ctx): [string, string] {
   const hardOk = (c.actions_24h || 0) < HARD_MAX_24H;
   if (on) {
     // felül: a vendég kézi fűtése 23 °C-ig mehet, a miénk 22,5-ig; fokozatonként csak annyit veszünk le, amennyi kell
-    const own = ownMax(pf), lim = guestOn ? CAP_C : own;
-    const tag = guestOn ? CAP_TAG : `${HI_TAG} (${f1(own)} °C)`;
+    const cap = capC(now, pf), own = ownMax(pf, now), lim = guestOn ? cap : own;
+    const tag = guestOn ? CAP_TAG + (cap > CAP_C ? " (most 23,5)" : "") : `${HI_TAG} (${f1(own)} °C)`;
     const pk = peakAt(c, stage);
     const reOn = byHand && !!last?.cap && ov!.at > last!.at && (now - ov!.at) / H < CAP_REARM_H;
     const young = !guestOn && last?.kind === "on" && sinceLast < 1;
-    const hard = guestOn ? t2 >= CAP_HARD_C : t2 >= lim + 0.3;
+    const hard = guestOn ? t2 >= CAP_HARD_C + cap - CAP_C : t2 >= lim + 0.3;
     if ((guestOn || hardOk || hard) && (hard || (!reOn && !young && (t2 >= lim || pk >= lim)))) {
       let k = stage - 1;
       while (k >= 1 && peakAt(c, k) >= lim) k--;
@@ -671,7 +674,7 @@ function rules(c: Ctx): [string, string] {
   }
 
   // nappal végig BE a melegebbet kérő vendégnél; a plafon miatti KI után a teljes pihenőt megvárjuk, hogy ne ingázzon
-  if (!on && dayOn(c) && !airing && sinceLast >= 0.98 && !(last?.cap && resting) && peakAt(c, 1) < CAP_C - 0.2)
+  if (!on && dayOn(c) && !airing && sinceLast >= 0.98 && !(last?.cap && resting) && peakAt(c, 1) < capC(now, pf) - 0.2)
     return ["on1", `a vendég melegebbet kér (+${f1(pf)} °C), nappal az 1-es végig megy: most ${f1(t2)} °C, BE`];
 
   // 5. termosztát az előrejelzésből (2026.12.26): nem a mostani hőfok számít, hanem hogy hova érkezik. A kályha 3-5
@@ -696,7 +699,7 @@ function rules(c: Ctx): [string, string] {
       return ["none", `BE marad: most ${f1(t2)}, nélküle ${at(4)} °C lenne (sáv ${bd(4)[0]}-${bd(4)[1]}${cel})`];
     }
     // friss jel, és a szoba még a célsáv alatt: a 3 órás pihenőt nem várjuk ki (1 órát igen), ha a plafon alatt marad
-    if (warmFresh(c) && !airing && sinceLast >= 0.98 && t2 < band(now, pf)[0] && peakAt(c, 1) < CAP_C - 0.2)
+    if (warmFresh(c) && !airing && sinceLast >= 0.98 && t2 < band(now, pf)[0] && peakAt(c, 1) < capC(now, pf) - 0.2)
       return ["on1", `a vendég ${f1((now - (c.warm_at as number)) / H)} órája jelezte, hogy fázik, és a szoba ${f1(t2)} °C, a célsáv ${band(now, pf).join("-")}${cel}: BE`];
     if (resting) return ["none", `KI ${f1(sinceLast)} órája, legalább ${MIN_OFF_H} óráig marad`];
     if (airing) return ["none", "nyitott ablak: most nem kapcsolok BE"];
@@ -1067,7 +1070,7 @@ export async function run(mode: string) {
       Object.assign(entry, { done: true, stage_after: stage2 });
       const kind = mode === "le2" ? "down" : ({ on1: "on", on2: "on", down: "down" } as Record<string, string>)[action] || "off";
       const cap = reason.startsWith(CAP_TAG);
-      const hardWord = cap ? "23 °C-os plafon" : reason.startsWith(WIN_TAG) ? WIN_TAG : reason.startsWith(HI_TAG) ? HI_TAG : reason.startsWith(LO_TAG) ? "20 °C-os alsó határ" : "";
+      const hardWord = cap ? (reason.includes("most 23,5") ? "23,5 °C-os plafon" : "23 °C-os plafon") : reason.startsWith(WIN_TAG) ? WIN_TAG : reason.startsWith(HI_TAG) ? HI_TAG : reason.startsWith(LO_TAG) ? "20 °C-os alsó határ" : "";
       state.last_action = { kind, at: new Date(now).toISOString(), pause: action === "pause", cap, win: reason.startsWith(WIN_TAG) };
       if (reason.startsWith(WIN_TAG) && state.win) state.win.offs++;
       state.set = { stage: stage2, at: new Date(now).toISOString() };

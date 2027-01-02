@@ -1,7 +1,7 @@
 // A Supabase-es kályha-szabályzó (supabase/functions/stove) döntései: a tests/test_stove_ctl.py eseteivel
 // azonosan, hogy a Python és a Deno változat ugyanúgy döntsön.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { dayOn, airings, lowOnOne, ownMax, staffTime, warmAt, airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, nextTimer, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
+import { capC, dayOn, airings, lowOnOne, ownMax, staffTime, warmAt, airedMin, autoCount, beforeGuest, gasPower, manualFrom, prefOf, timerBetween, nextTimer, WIN_TAG, winState, band, bpAt, CAP_TAG, Ctx, decide, forecast, minIn, ghostGuest, HI_TAG, LO_TAG, peakAt, gasSignal, keepStarted, leadH, mergeStays, Pt, series, stayInfo, tempOf, trend }
   from "../../supabase/functions/stove/index.ts";
 
 const H = 3600000;
@@ -570,11 +570,18 @@ Deno.test("rövidebb várakozások (2026.12.28): két jel között 2 óra, a saj
   assertEquals([cold(1.4), cold(1.6)], ["none", "on1"]);
 });
 
-Deno.test("éjjeli emelés csak a 12.29-01.05-ös vendégnek: 22-22,5 °C, magától lejár", () => {
+Deno.test("emelés csak a 12.29-01.05-ös vendégnek: éjjel 22-22,5, nappal 23-23,5, plafon 23,5 °C, magától lejár", () => {
   const night = (d: string, h: number, p: number) => band(B(d, h), p);
   assertEquals(night("2027-01-02", 23, 1.5), [22, 22.5]); assertEquals(night("2027-01-05", 3, 1.5), [22, 22.5]);
   assertEquals(night("2027-01-03", 2, 1), [21.5, 22]); assertEquals(night("2027-01-03", 2, 0.5), [20.5, 21]);
-  assertEquals(night("2027-01-03", 12, 1.5), [22.5, 23]);                                        // a nappali sáv nem változik
+  assertEquals([night("2027-01-03", 12, 1.5), night("2027-01-03", 12, 0.5), night("2027-01-05", 12, 1.5)], [[23, 23.5], [21.5, 22], [22.5, 23]]);
+  const at = B("2027-01-03", 12), late = B("2027-01-05", 12);
+  assertEquals([ownMax(1.5, at), ownMax(1.5, late), capC(at, 1.5), capC(at, 0.5), capC(late, 1.5)], [23.5, 23, 23.5, 23, 23]);
+  // 01.02. 08:37: 22,4 °C, 1-esen 23,1-es csúcs: a 23-as plafonnal KI, a 23,5-össel marad; 23,6-os csúcsnál ugyanúgy KI
+  const w = [22.5, 22.6, 22.7, 22.8, 22.9, 22.9], k = (now: number, up = 0) => ctx({ now, checkout: null, guest_key: "x:2026-12-29:2027-01-05", stage: 1, t2: 22.4, pref: 1.5,
+    override: { kind: "on", at: now - 2 * H, guest_key: "x:2026-12-29:2027-01-05", stage: 1 }, check_gap_h: 0.5,
+    fc: { off: w, one: w.map((x) => x + up), two: w, three: w, now: w } });
+  assertEquals([a(k(late)), a(k(at)), a(k(at, 0.5))], ["off", "none", "off"]);
   assertEquals(night("2027-01-05", 23, 1.5), [21.5, 22]); assertEquals(night("2027-01-01", 23, 1.5), [21.5, 22]);
   // a 01.01-i este: 21,8-ra hűlne, a régi sáv (21,5) KI-t hagyott, az új előre bekapcsol
   const f = [22.6, 22.4, 22.2, 22, 21.9, 21.8], c = (d: string) => ctx({ now: B(d, 23), checkout: B("2027-01-05", 10), guest_key: "x:2026-12-29:2027-01-05",
