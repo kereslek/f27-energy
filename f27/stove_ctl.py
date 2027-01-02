@@ -186,6 +186,12 @@ def win_state(rows: list[tuple[str, datetime, bool | None]], now: datetime) -> t
     return since, closed
 
 
+# levezetés az utolsó estén és a kijelentkezés utáni KI (a tulaj, 2027.01.02.; a Deno EVE_* és LEFT_* párja)
+EVE_FROM_H, EVE_C7, EVE_C10, EVE_BACK, EVE_ON_H = 12, 21.0, 20.5, 0.2, 2
+LEFT_H, LEFT_ON_H = 24, 1
+LEFT_TAG = "kijelentkezés után"
+
+
 def lead_h(t_out: float | None) -> float:
     """Hány órával a kijelentkezés előtt menjen KI a kályha (wind-down). Enyhe időben korábban, hidegben
     később, mert a lakás gyorsabban hűl. Első közelítés (2026.12.11): 6 + 0,25 * kint, 5 és 9 óra között."""
@@ -325,6 +331,9 @@ def stay_info(rows: list[dict], now: datetime) -> dict:
             out["arrival"] = at(cur["start_date"], CHECKIN_H)
     if nxt:
         out["next_arrival"] = at(nxt["start_date"], CHECKIN_H)
+    gone = [t for t in (at(r["end_date"], CHECKOUT_H) for r in rows) if timedelta(0) <= now - t < timedelta(hours=LEFT_H)]
+    if not cur and gone:
+        out["left"] = max(gone)
     return out
 
 
@@ -506,6 +515,18 @@ def _rules(ctx: dict) -> tuple[str, str]:
     t2, tr, t3 = ctx.get("t2"), ctx.get("tr2"), ctx.get("t3")
     stage = ctx.get("stage") or 0
     on = stage > 0
+    # kijelentkezés után a kályha KI: a napi korlátok, a régi naptár és a kézi kapcsolás 4 órás türelme sem tartja vissza
+    lf, arr_n = ctx.get("left"), ctx.get("next_arrival")
+    after = lf is not None and not ctx.get("guest_key") and (
+        arr_n is None or (arr_n - now).total_seconds() / 3600 > PREHEAT_H + ctx.get("check_gap_h", 4.0) / 2)
+    if after and on:
+        o = ctx.get("override")
+        age = (now - o["at"]).total_seconds() / 3600 if o and o.get("kind") == "on" and o["at"] >= lf else None
+        if age is None:
+            return "off", f"{LEFT_TAG}: a kályha KI"
+        if age >= LEFT_ON_H - 0.05:
+            return "off", f"{LEFT_TAG} valaki {age:.1f} órája újra bekapcsolta: a kályha KI"
+        return "none", f"{LEFT_TAG} valaki bekapcsolta {age:.1f} órája: legfeljebb {LEFT_ON_H} óráig mehet"
     # nyitott szobaablaknál nem fűtünk, akkor sem, ha a vendég kapcsolta be (a tulaj, 2026.12.26)
     if on and (ctx.get("win_open_h") or 0) >= WIN_OPEN_H and (ctx.get("win_offs") or 0) < WIN_MAX_OFFS \
             and (ctx.get("actions_24h") or 0) < HARD_MAX_24H:
@@ -593,7 +614,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
         return "none", f"24 órán belül már {n_auto} kapcsolás volt, kímélem a kapcsolót"
 
     # 2. üres lakás
-    if ctx.get("fresh") and not ctx.get("guest_key") and not ctx.get("presence_recent"):
+    if (ctx.get("fresh") or after) and not ctx.get("guest_key") and (not ctx.get("presence_recent") or after):
         na = ctx.get("next_arrival")
         if na is None or (na - now).total_seconds() / 3600 > PREHEAT_H + ctx.get("check_gap_h", 4.0) / 2:
             if on:
@@ -617,6 +638,19 @@ def _rules(ctx: dict) -> tuple[str, str]:
             if not on and t2 < 19.5:
                 return "on1", f"levezetés közben {t2:.1f} °C, túl hideg: BE"
             return "none", f"levezetés: kijelentkezésig KI marad ({co.astimezone(BUDAPEST):%H:%M})"
+        left, fce = (co - now).total_seconds() / 3600, ctx.get("fc")
+        i10, i7 = math.ceil(left), max(1, math.ceil(left - 3))
+        if left <= EVE_FROM_H and lh > 3.0 and fce and len(fce["off"]) >= i10:
+            up = 0.5 if pf >= 1 else 0.0
+            a7, a10 = fce["off"][i7 - 1], fce["off"][i10 - 1]
+            miss = max(EVE_C7 + up - a7, EVE_C10 + up - a10)
+            say = f"levezetés: kályha nélkül 7:00-kor kb. {a7:.1f}, kijelentkezéskor kb. {a10:.1f} °C lesz"
+            if on and miss <= 0 and since_last >= (EVE_ON_H if last.get("kind") == "on" else 1):
+                return "off", f"{say}, ez elég: KI"
+            if not on and miss <= EVE_BACK:
+                return "none", f"{say}: KI marad"
+            if not on and not airing and since_last >= 1:
+                return "on1", f"{say}, ez kevés: BE"
 
     # 4. érkezés előtti előfűtés: csak ha hideg a lakás; cél a fogadáskor 20,5-21,5 °C a nagy szobában
     arr = ctx.get("arrival") or (None if ctx.get("guest_key") else ctx.get("next_arrival"))
@@ -931,7 +965,7 @@ def main() -> int:
                "win_closed_h": (now - w_closed).total_seconds() / 3600 if w_closed else None,
                "win_offs": (est.get("win") or {}).get("offs") or 0, "fresh": fresh,
                "guest_key": stay["guest_key"], "checkout": stay["checkout"], "next_arrival": stay["next_arrival"],
-               "arrival": stay.get("arrival"),
+               "arrival": stay.get("arrival"), "left": stay.get("left"),
                "t_out_now": temps[0] if temps else None, "check_gap_h": CHECK_GAP_H,
                "t_out_min": min(temps[:12]) if temps else None,
                "last_action": {"kind": last["kind"], "at": datetime.fromisoformat(last["at"]),

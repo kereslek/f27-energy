@@ -79,5 +79,24 @@ Deno.test("run: szellőztetés, harmadik jel, 2-es fokozatot kérdező push, kap
     // 6. „Te voltál?”: a tulaj válasza után a harmadik jel nem számít
     const own = st(); w = world({ stage: 1, t2: 21.9, state: own }); w.db.edge_state.push({ key: "stove_mine", value: { own: [NOW - 21 * H], guest: [NOW - 28 * H] } });
     e = await mod.run("szaraz"); assertEquals([e.error, e.pref.off, e.pref.why.slice(0, 2)], [undefined, 0.5, ["+", "tulaj"]]);
+    // 7. kijelentkezés 10:00-kor: az 5 perces figyelő indítja a kört; hőmérő nélkül, régi naptárral, friss kézi BE mellett is KI
+    const CO = mod.bpAt("2026-12-29", 10), hit = async () => (await (await mod.handler(new Request("https://x", { method: "POST", headers: { "x-cron-key": "ck" }, body: JSON.stringify({ mode: "ablak" }) }))).json());
+    const end = (t: number, o: any = {}) => {
+      Date.now = () => t;
+      const w = world({ stage: 2, t2: 22, state: st({ set: { stage: 1, at: iso(-5) }, last_stage: 2, co: new Date(CO).toISOString(), override: { kind: "on", at: new Date(t - 0.4 * H).toISOString(), guest_key: gk, stage: 2 }, ...o }) });
+      w.db.edge_state = w.db.edge_state.map((x) => x.key === "tuya_token" ? { ...x, value: { token: "t", exp: t + 5 * H } } : x);
+      w.db.edge_state.push({ key: "stove_mode", value: { mode: "dontes" } });
+      w.db.device_latest.push({ pink: "P", ts: new Date(t - 60000).toISOString(), online: true, status: { switch_1: true, switch_2: true, switch_3: false } });
+      return w;
+    };
+    w = end(CO - 5 * 60000); assertEquals((await hit()).skipped, true); assertEquals(w.cmds, []);          // 9:55: még nem
+    w = end(CO + 800); let r = await hit();
+    assertEquals([r.ok, r.action, r.done], [true, "off", true]); assertEquals(w.cmds.map((c) => [c.code, c.value]), [["switch_2", false], ["switch_1", false]]);
+    assert(w.pushes.some((p) => p.includes("kijelentkezés után")), w.pushes.join("|"));
+    // túlmaradó: 11:07-kor látjuk, hogy újra bekapcsolta: egy óráig mehet, utána KI
+    w = end(CO + 1.1 * H, { last_stage: 0, set: { stage: 0, at: new Date(CO).toISOString() }, override: null }); e = await mod.run("dontes");
+    assertEquals([e.error, e.action, e.done, e.override_detected?.kind], [undefined, "none", false, "on"], e.reason); assertEquals(w.cmds, []);
+    w = end(CO + 2.1 * H, { last_stage: 2, set: { stage: 0, at: new Date(CO).toISOString() }, override: { kind: "on", at: new Date(CO + 1.1 * H).toISOString(), guest_key: null, stage: 2 } }); e = await mod.run("dontes");
+    assertEquals([e.error, e.action, e.done, e.stage_after], [undefined, "off", true, 0], e.reason);
   } finally { Date.now = real; globalThis.fetch = realFetch; globalThis.setTimeout = realTimer; }
 });

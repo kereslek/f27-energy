@@ -603,3 +603,30 @@ Deno.test("23 °C-os plafon: a 3-ast a tulaj időzítője úgyis lekapcsolja, a 
   assert(peakAt(at(0, 10), 3) > 23.0);      // 4:00-ig nincs időzítő: marad a plafon
   assertEquals(a(at(0, 10)), "off3");
 });
+
+Deno.test("levezetés az utolsó estén: 22 órától KI, ha az előrejelzés szerint elég meleg marad", () => {
+  const co = B("2026-12-13", 10), eve = B("2026-12-12", 23), fc = (x: number, d = 0.1) => { const o = Array.from({ length: 12 }, (_, i) => x - d * i); return { off: o, one: o.map((v, i) => v + 0.1 * i), two: o, three: o, now: o }; };
+  const k = (kw: Partial<Ctx>) => decide(ctx({ now: eve, checkout: co, t2: 22, check_gap_h: 0.5, ...kw }));
+  let r = k({ fc: fc(22), warm_at: null }); assertEquals(r[0], "off"); assert(r[1].startsWith("levezetés"));      // 7:00-kor 21,3, 10:00-kor 21,0
+  assertEquals(k({ fc: fc(21.6) })[1].startsWith("levezetés"), false);                                              // 20,9: még a termosztát dönt
+  r = k({ fc: fc(22), pref: 1 }); assertEquals(r[1].startsWith("levezetés"), false);                                // melegebbet kér: 21,5 kell
+  assertEquals(k({ fc: fc(22.3), pref: 1 })[0], "off");
+  assertEquals(k({ stage: 0, fc: fc(21.55), last_action: { kind: "off", at: eve - H } })[0], "none");              // 0,2 fokon belül KI marad
+  assertEquals(k({ stage: 0, fc: fc(21.3), last_action: { kind: "off", at: eve - 2 * H } })[0], "on1");
+  assertEquals(k({ fc: fc(22), last_action: { kind: "on", at: eve - H } })[0], "none");                             // a saját BE után legalább 2 óra
+  assertEquals(k({ fc: fc(22), override: { kind: "on", at: eve - H, guest_key: GK } })[0], "none");                 // a vendég kapcsolása 4 óráig él
+  assertEquals(k({ fc: fc(22), next_arrival: co + 5 * H })[1].startsWith("levezetés"), false);                      // vendégcsere: rövid levezetés
+  assertEquals(k({ now: B("2026-12-12", 21), fc: fc(22) })[1].startsWith("levezetés"), false);                      // 22 óra előtt nem
+});
+Deno.test("kijelentkezés után a kályha KI, aki bent marad, egy óráig fűthet", () => {
+  const co = B("2026-12-13", 10), rows = [{ source: "booking", start_date: "2026-12-11", end_date: "2026-12-13" }] as any[];
+  assertEquals(stayInfo(rows, co - 1).left, undefined); assertEquals(stayInfo(rows, co).left, co); assertEquals(stayInfo(rows, co + 24 * H).left, undefined);
+  const nxt = [...rows, { source: "airbnb", start_date: "2026-12-13", end_date: "2026-12-15" }] as any[];
+  assertEquals(stayInfo(nxt, co).left, undefined);                                                                   // aznapi új vendég: előfűtés
+  const k = (kw: Partial<Ctx>) => a(ctx({ now: co, checkout: null, guest_key: null, left: co, next_arrival: null, stage: 1, ...kw }));
+  for (const kw of [{}, { t2: null }, { fresh: false }, { actions_24h: 12, auto_24h: 8 }, { stage: 3, s3_on: true }, { presence_recent: true }]) assertEquals(k(kw), "off");
+  const ov = { kind: "on", at: co + H, guest_key: null };
+  assertEquals([k({ now: co + 1.5 * H, override: ov }), k({ now: co + 2 * H, override: ov }), k({ now: co + 2 * H, override: ov, t2: null, fresh: false })], ["none", "off", "off"]);
+  assertEquals(k({ stage: 0, fresh: false, t2: 20.5, now: co + 3 * H }), "none");                                   // régi naptárnál sem fűt vissza
+  assertEquals(k({ now: co + 12 * H, next_arrival: co + 20 * H, t2: 19 }), "none");                                 // másnapi vendég előfűtése marad
+});

@@ -490,3 +490,25 @@ def test_warm_night_only_for_one_guest():
     from f27.stove_ctl import cap_c, own_max
     at, late = datetime(2027, 1, 3, 12, tzinfo=BUDAPEST), datetime(2027, 1, 5, 12, tzinfo=BUDAPEST)
     assert [cap_c(at, 1.5), cap_c(at, .5), cap_c(late, 1.5), own_max(1.5, at), own_max(1.5, late)] == [23.5, 23, 23, 23.5, 23]
+
+
+def test_checkout_evening_and_after():
+    """Levezetés az utolsó estén és a 10:00 utáni KI (a tulaj, 2027.01.02.), a Deno-teszt párja."""
+    co = datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)
+    eve = co - timedelta(hours=11)
+
+    def fc(x):
+        o = [x - 0.1 * i for i in range(12)]
+        return {"off": o, "one": [v + 0.1 * i for i, v in enumerate(o)], "two": o, "three": o, "now": o}
+    k = lambda **kw: decide(ctx(**{"now": eve, "checkout": co, "t2": 22.0, "check_gap_h": 0.5, **kw}))  # noqa: E731
+    assert k(fc=fc(22))[0] == "off" and k(fc=fc(22))[1].startswith("levezetés")
+    assert not k(fc=fc(22), pref=1.0)[1].startswith("levezetés")
+    assert k(fc=fc(22.3), pref=1.0)[0] == "off"
+    assert k(stage=0, fc=fc(21.3), last_action={"kind": "off", "at": eve - timedelta(hours=2)})[0] == "on1"
+    rows = [{"source": "booking", "start_date": "2026-12-11", "end_date": "2026-12-13"}]
+    assert stay_info(rows, co)["left"] == co and "left" not in stay_info(rows, co - timedelta(seconds=1))
+    g = lambda **kw: decide(ctx(**{"now": co, "checkout": None, "guest_key": None, "left": co, "stage": 1, **kw}))[0]  # noqa: E731
+    assert [g(), g(t2=None), g(fresh=False), g(actions_24h=12)] == ["off"] * 4
+    ov = {"kind": "on", "at": co + timedelta(hours=1), "guest_key": None}
+    assert g(now=co + timedelta(hours=1.5), override=ov) == "none"
+    assert g(now=co + timedelta(hours=2), override=ov) == "off"

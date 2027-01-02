@@ -261,6 +261,12 @@ export function airedMin(rows: { pink: string; t: number; open: boolean | null }
   }
   return ms / 60000;
 }
+// Levezetés az utolsó estén (a tulaj, 2027.01.02.): 22 órától KI, amint az előrejelzés szerint kályha nélkül is elég meleg
+// marad reggel 7-kor és a 10 órás kijelentkezéskor; melegebbet kérő vendégnél (legalább +1) mindkettő fél fokkal több
+export const EVE_FROM_H = 12, EVE_C7 = 21.0, EVE_C10 = 20.5, EVE_BACK = 0.2, EVE_ON_H = 2;
+// kijelentkezés után (10:00-tól 24 óráig): ha aki bent maradt, újra bekapcsolja, legfeljebb ennyi óráig megy
+export const LEFT_H = 24, LEFT_ON_H = 1;
+export const LEFT_TAG = "kijelentkezés után";
 export function leadH(tOut: number | null | undefined): number {
   const t = tOut == null ? 3.0 : tOut;
   return Math.max(5.0, Math.min(9.0, 6.0 + 0.25 * t));
@@ -316,7 +322,7 @@ export function ghostGuest(stay: { guest_key: string | null }, presT: number | n
   if (now - arr < GHOST_H * H) return false;
   return presT == null || presT < arr - 2 * H;
 }
-export type Stay = { guest_key: string | null; checkout: number | null; next_arrival: number | null; arrival?: number };
+export type Stay = { guest_key: string | null; checkout: number | null; next_arrival: number | null; arrival?: number; left?: number };
 export function stayInfo(rows: Bk[], now: number): Stay {
   let cur: Bk | null = null, nxt: Bk | null = null;
   for (const r of [...rows].sort((a, b) => (a.start_date < b.start_date ? -1 : a.start_date > b.start_date ? 1 : 0))) {
@@ -331,6 +337,9 @@ export function stayInfo(rows: Bk[], now: number): Stay {
     if (bpAt(cur.start_date, CHECKIN_H) > now) out.arrival = bpAt(cur.start_date, CHECKIN_H);
   }
   if (nxt) out.next_arrival = bpAt(nxt.start_date, CHECKIN_H);
+  // 24 órán belüli kijelentkezés, ha azóta nincs új vendég: 10:00 után a kályha nem mehet (a tulaj, 2027.01.02.)
+  const gone = rows.map((r) => bpAt(r.end_date, CHECKOUT_H)).filter((t) => t <= now && now - t < LEFT_H * H);
+  if (!cur && gone.length) out.left = Math.max(...gone);
   return out;
 }
 function median(xs: number[]): number | null {
@@ -471,6 +480,7 @@ export type Ctx = {
   t_out_now?: number | null; t_out_mean12?: number | null; sun12?: number | null;
   pref?: number; warm_at?: number | null;                                // a célsáv eltolása a vendég gesztusaiból
   win_open_h?: number | null; win_closed_h?: number | null; win_offs?: number;
+  left?: number | null;                         // a 24 órán belüli kijelentkezés ideje, ha azóta nincs új vendég
   fc?: Fc | null;                               // előrejelzés (forecast); ha nincs, a trend dönt
 };
 
@@ -544,6 +554,14 @@ export const dayOn = (c: Ctx) => { const h = bp(c.now).h; return !!c.guest_key &
 function rules(c: Ctx): [string, string] {
   const now = c.now, t2 = c.t2, tr = c.tr2, t3 = c.t3;
   const stage = c.stage || 0, on = stage > 0, gapH = c.check_gap_h ?? 4.0;
+  // kijelentkezés után a kályha KI: a napi korlátok, a régi naptár és a kézi kapcsolás 4 órás türelme sem tartja vissza
+  const after = c.left != null && !c.guest_key && (c.next_arrival == null || (c.next_arrival - now) / H > PREHEAT_H + gapH / 2);
+  if (after && on) {
+    const o = c.override, age = o && o.kind === "on" && o.at >= (c.left as number) ? (now - o.at) / H : null;
+    if (age == null) return ["off", `${LEFT_TAG} (${bpHM(c.left as number)}): a kályha KI`];
+    if (age >= LEFT_ON_H - 0.05) return ["off", `${LEFT_TAG} (${bpHM(c.left as number)}) valaki ${f1(age)} órája újra bekapcsolta: a kályha KI`];
+    return ["none", `${LEFT_TAG} valaki bekapcsolta ${f1(age)} órája: legfeljebb ${LEFT_ON_H} óráig mehet`];
+  }
   // nyitott szobaablaknál nem fűtünk, akkor sem, ha a vendég kapcsolta be (a tulaj, 2026.12.26)
   if (on && (c.win_open_h ?? 0) >= WIN_OPEN_H && (c.win_offs ?? 0) < WIN_MAX_OFFS && (c.actions_24h || 0) < HARD_MAX_24H)
     return ["off", `${WIN_TAG} ${Math.round((c.win_open_h as number) * 60)} perce: a kályha KI, becsukás után újra döntök`];
@@ -625,7 +643,7 @@ function rules(c: Ctx): [string, string] {
   if (capped) return ["none", `24 órán belül már ${nAuto} kapcsolás volt, kímélem a kapcsolót`];
 
   // 2. üres lakás
-  if (c.fresh && !c.guest_key && !c.presence_recent) {
+  if ((c.fresh || after) && !c.guest_key && (!c.presence_recent || after)) {
     const na = c.next_arrival;
     if (na == null || (na - now) / H > PREHEAT_H + gapH / 2) {
       if (on) return ["off", `üres lakás, ${PREHEAT_H} órán belül nincs érkezés`];
@@ -644,6 +662,15 @@ function rules(c: Ctx): [string, string] {
       if (on && sinceLast >= 1 && t2 >= LOW_C + 0.3) return ["off", `levezetés: kijelentkezés ${bpHM(co)}, ${f1(lh)} órával előtte KI (kint min. ${c.t_out_min})`];
       if (!on && t2 < 19.5) return ["on1", `levezetés közben ${f1(t2)} °C, túl hideg: BE`];
       return ["none", `levezetés: kijelentkezésig KI marad (${bpHM(co)})`];
+    }
+    const left = (co - now) / H, i10 = Math.ceil(left), i7 = Math.max(1, Math.ceil(left - 3));
+    if (left <= EVE_FROM_H && lh > 3.0 && c.fc && c.fc.off.length >= i10) {
+      const up = pf >= 1 ? 0.5 : 0, a7 = c.fc.off[i7 - 1], a10 = c.fc.off[i10 - 1];
+      const miss = Math.max(EVE_C7 + up - a7, EVE_C10 + up - a10);           // ennyi fok hiányzik (negatív: ráhagyás)
+      const say = `levezetés: kályha nélkül 7:00-kor kb. ${f1(a7)}, ${bpHM(co)}-kor kb. ${f1(a10)} °C lesz`;
+      if (on && miss <= 0 && sinceLast >= (last?.kind === "on" ? EVE_ON_H : 1)) return ["off", `${say}, ez elég: KI`];
+      if (!on && miss <= EVE_BACK) return ["none", `${say}: KI marad`];
+      if (!on && !airing && sinceLast >= 1) return ["on1", `${say}, ez kevés (cél ${f1(EVE_C7 + up)} és ${f1(EVE_C10 + up)}): BE`];
     }
   }
 
@@ -912,6 +939,7 @@ export async function run(mode: string) {
     for (const k of Object.keys(ign)) if (k.slice(k.lastIndexOf(":") + 1) < cut) delete ign[k];
     rows = rows.filter((r) => !ign[`${r.source}:${r.start_date}:${r.end_date}`]);
     const stay = stayInfo(rows, now);
+    if (stay.checkout != null) state.co = iso(stay.checkout);      // ebből tudja az 5 perces figyelő, mikor van 10:00
     const sync: any[] = await rest("GET", "calendar_sync?select=source,synced_at").catch(() => []);
     const got: Record<string, number> = {};
     for (const r of sync || []) { const t = parseTs(r.synced_at); if (t != null) got[r.source] = t; }
@@ -1018,7 +1046,7 @@ export async function run(mode: string) {
     const ctx: Ctx = {
       now, t2, tr2: trend(pts, now), t3: tval("3"), t12: tval("12"), stage, s3_on: sw.switch_3 === true,
       windows_open: ws.since != null, fresh, guest_key: stay.guest_key,
-      checkout: stay.checkout, next_arrival: stay.next_arrival, arrival: stay.arrival ?? null,
+      checkout: stay.checkout, next_arrival: stay.next_arrival, arrival: stay.arrival ?? null, left: stay.left ?? null,
       t_out_min: temps.length ? Math.min(...temps.slice(0, 12)) : null,
       last_action: last ? { kind: last.kind, at: Date.parse(last.at), pause: !!last.pause, cap: !!last.cap, win: !!last.win } : null,
       pref: pr.off, warm_at: warmAt(state.pref.g, mineAt), win_open_h: ws.since == null ? null : (now - ws.since) / H,
@@ -1163,6 +1191,14 @@ async function windowDue(now: number): Promise<boolean> {
   return ((await getState("stove"))?.win?.offs ?? 0) < WIN_MAX_OFFS;
 }
 
+/** A kijelentkezés utáni első negyedórában megy-e még a kályha: ilyenkor nem várjuk meg a félórás kört (csak az adatbázist olvassa). */
+async function checkoutDue(now: number): Promise<boolean> {
+  const co = Date.parse((await getState("stove"))?.co || "");
+  if (!(now >= co && now - co < 0.26 * H)) return false;
+  const s = (await rest("GET", "device_latest?select=pink,status&pink=eq.P"))?.find((r: any) => r.pink === "P")?.status || {};
+  return [s.switch_1, s.switch_2, s.switch_3].some((v) => v === true);
+}
+
 const handler = async (req: Request) => {
   const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
   if (req.method !== "POST" || !CRON_KEY || req.headers.get("x-cron-key") !== CRON_KEY) return json({ ok: false }, 401);
@@ -1173,9 +1209,9 @@ const handler = async (req: Request) => {
     // a hívás kérhet egyszeri módot (szaraz, vagy a tulaj kérésére be2); a "ki" mód mindent tilt
     let mode = cfg.mode || "szaraz";
     if (mode === "ki") return json({ ok: true, mode, skipped: true });
-    // 5 percenkénti ablakfigyelő: csak akkor fut le egy teljes kör, ha szobaablak 15 perce nyitva van és a kályha megy
+    // 5 percenkénti figyelő, a kijelentkezés (10:00) pillanatában is: csak akkor fut le egy teljes kör, ha szobaablak 15 perce nyitva van és a kályha megy
     if (body.mode === "ablak") {
-      if (mode !== "dontes" || !(await windowDue(Date.now()))) return json({ ok: true, mode, skipped: true });
+      if (mode !== "dontes" || !(await windowDue(Date.now()) || await checkoutDue(Date.now()))) return json({ ok: true, mode, skipped: true });
     }
     if (body.mode === "szaraz") mode = "szaraz";
     if (body.mode === "be2" && body.confirm === "IGEN") mode = "be2";
