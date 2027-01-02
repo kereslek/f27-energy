@@ -26,6 +26,14 @@ COVER = {
     "weather": "select min(ts) as first, max(ts) as last, count(*) as n from public.weather_hourly where not is_forecast",
     "cron": "select jobname, schedule from cron.job order by 1",
     "cron_rows": "select count(*) as n, pg_total_relation_size('cron.job_run_details') as bytes, min(start_time) as first from cron.job_run_details",
+    # mennyi sor lenne, ha csak az állapotváltozások maradnának meg örökre (kapcsoló, fokozat, mozgás, robot, elem)
+    "changes": """with r as (select pink, ts, pg_column_size(status) as b, (select jsonb_object_agg(k, v) from jsonb_each(status) e(k, v)
+        where k ~ '^(switch|state$|pir|battery|va_battery|error_key|doorcontact)') as st from public.device_status),
+      l as (select *, lag(st) over (partition by pink order by ts) as p from r)
+      select pink, count(*) as rows, count(*) filter (where st is not null and st is distinct from p) as changes, min(ts) as first,
+      sum(b) as bytes from l group by 1 order by 1""",
+    "fks": """select conrelid::regclass::text as tbl, confrelid::regclass::text as ref, confdeltype as del from pg_constraint
+      where contype = 'f' and connamespace = 'public'::regnamespace order by 1""",
     "db": "select pg_database_size(current_database()) as bytes",
 }
 
