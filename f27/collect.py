@@ -382,7 +382,9 @@ HIST_CODES = {"breaker": ("add_ele", "cur_power", "switch"),
 HIST_BACKFILL = timedelta(days=7)          # első alkalommal ennyit (a Tuya ingyenes naplója kb. ennyit őriz)
 HIST_WINDOW_MS = 24 * 3600 * 1000          # kezdő ablak; eszközönként alkalmazkodik (sűrűnél fele, ritkánál dupla)
 HIST_WINDOW_MIN, HIST_WINDOW_MAX = 30 * 60 * 1000, 7 * 24 * 3600 * 1000
-HIST_PAGE_BUDGET = 60                      # lapok egy körben; ami kimarad, a következő kör pótolja
+HIST_PAGE_BUDGET = 100                     # lapok egy körben; ami kimarad, a következő kör pótolja
+HIST_DEVICE_CAP = 20                       # első menetben egy eszköz legfeljebb ennyi lap: a sűrű X8 nem viheti el a többiét
+HIST_WINDOW_METER_MS = 3 * 3600 * 1000     # a kismegszakítók kezdő ablaka (az X8 naponta több ezer sort naplóz)
 HIST_PAGES_PER_CALL = 10                   # egy ablak legfeljebb ennyi lap (1000 bejegyzés); több: felezés
 RAW_KEEP = timedelta(days=400)              # a nyers sorok (device_status, tuya_log) ennyi ideig maradnak
 
@@ -471,26 +473,36 @@ def history_rows(client, sb, devs: list[dict], now: datetime, cache: dict, stats
         if d["pink"] not in upto:
             last = sb.select("tuya_log", "ts", pink=f"eq.{d['pink']}", order="ts.desc", limit="1")
             upto[d["pink"]] = max(int(parse_ts(last[0]["ts"]).timestamp() * 1000) if last else 0, floor_ms - 1)
-    # 2027.01.02.: a legrégebben olvasott eszköz jön először. Fix sorrendnél a sűrűn jelentő kályha (X5) elvitte a keretet,
-    # és a bojler, a főzés és a klíma köre (X7, X8, X9) hetekig kimaradt; a Tuya csak kb. 7 napig őrzi a naplót.
+    # 2027.01.02.: a legrégebben olvasott eszköz jön először. A főzés (X8) naplója nagyon sűrű: fix sorrendnél és
+    # egész napos ablaknál elvitte a keretet, és az X7, X8, X9 hetekig kimaradt (a Tuya csak kb. 7 napig őrzi a naplót).
+    # Ezért két menet: előbb mindenki legfeljebb HIST_DEVICE_CAP lapot kap, a maradék a lemaradóké.
     targets.sort(key=lambda d: upto[d["pink"]])
-    for d in targets:
+    failed: set[str] = set()
+    for d, cap in [(d, HIST_DEVICE_CAP) for d in targets] + [(d, HIST_PAGE_BUDGET) for d in targets]:
+        if d["pink"] in failed or upto[d["pink"]] >= now_ms:
+            continue
         if budget < HIST_PAGES_PER_CALL:
             hc["pending"] = True
             break
         pink, role, meta = d["pink"], d["role"], d.get("meta") or {}
         codes = HIST_CODES[role]
         wins = hc.setdefault("win", {})
-        start, win, new = upto[pink] + 1, wins.get(pink, HIST_WINDOW_MS), []
+        start, win, new = upto[pink] + 1, wins.get(pink, HIST_WINDOW_METER_MS if role in METER_ROLES else HIST_WINDOW_MS), []
+        used = 0
         while start < now_ms:
             if budget < HIST_PAGES_PER_CALL:             # a keret elfogyott: a következő kör folytatja
                 hc["pending"] = True
                 break
+            if used >= cap:                              # a maradék a második menetben
+                break
             end = min(start + win, now_ms)
             res = fetch_logs(client, d["tuya_device_id"], start, end, HIST_PAGES_PER_CALL, pause=LOG_PAUSE)
             budget -= res["pages"]
+            used += res["pages"]
             if res["error"]:
                 stats["hist_errors"] += 1
+                failed.add(pink)
+                stats["notes"].append(f"Előzmény-hiba, {pink}: {res['error'].split()[0][:12]}")
                 if res["error"].startswith("40000309"):  # túl sűrű: most elég, a következő kör folytatja
                     budget = 0
                 break

@@ -911,10 +911,19 @@ class TestHistory(unittest.TestCase):
         for p in ("1", "2", "3", "4", "12", "13", "X8", "X9"):
             t = (T0 - timedelta(hours=1)).isoformat()
             self.sb.db["tuya_log"][(p, t, "x")] = {"pink": p, "ts": t, "code": "x", "value": 1}
-        self.tuya.state["logs"]["devid014secret"] = [self.ev("add_ele", 700, T0 - timedelta(days=4.5))]
+        self.tuya.state["logs"]["devid014secret"] = [self.ev("add_ele", 700, T0 - timedelta(days=4.95))]
         C.HIST_PAGE_BUDGET = C.HIST_PAGES_PER_CALL              # egyetlen hívásra elég
         self.run_at(T0)
         self.assertIn("X7", {r["pink"] for r in self.sb.db["energy_daily"].values() if r.get("source") == "log"})
+
+    def test_chatty_meter_does_not_starve_others(self):
+        """A lemaradt, nagyon sűrű X8 mellett is ugyanabban a körben sorra kerül a bojler és a hőmérő."""
+        self.tuya.state["logs"]["devid015secret"] = [self.ev("cur_voltage", 2300, T0 - timedelta(seconds=40 * i)) for i in range(1, 12000)]
+        self.tuya.state["logs"]["devid014secret"] = [self.ev("add_ele", 700, T0 - timedelta(hours=5))]
+        self.tuya.state["logs"][self.T1] = [self.ev("va_temperature", 214, T0 - timedelta(hours=5))]
+        C.HIST_PAGE_BUDGET = 100
+        self.run_at(T0)
+        self.assertEqual({k[0] for k in self.sb.db["metrics_hourly"]}, {"X7", "1"})
 
     def test_prune_keeps_door_events(self):
         fresh = (T0 - timedelta(days=390)).isoformat()                                 # 400 napon belül: marad
