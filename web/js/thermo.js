@@ -140,7 +140,7 @@
 
   // ---- rajz ----------------------------------------------------------------------------------------------
   function chart(A, D, W, back) {
-    var phone = W < 480, HT = phone ? 236 : 270, L = 34, R = 10, T = 12, BT = 20, a = A.now - back * H, b = A.now + 12 * H;
+    var phone = W < 480, HT = phone ? 254 : 288, L = 34, R = 10, T = 30, BT = 20, a = A.now - back * H, b = A.now + 12 * H;
     var lanes = (S[A.p].stove ? 1 : 0) + (S[A.p].gas ? 1 : 0) + (S[A.p].w.length ? 1 : 0), LH = 15, lab = '', plotB = HT - BT;
     var X = function (t) { return L + (t - a) / (b - a) * (W - L - R); };
     var s = A.s.filter(function (x) { return x[0] >= a; }), vals = s.map(function (x) { return x[1]; });
@@ -164,14 +164,17 @@
     if (A.alt) o += '<path d="' + pth(fut(A.alt.line)) + '" fill="none" stroke="#6b7280" stroke-width="1.6" stroke-dasharray="1.5 4" stroke-linecap="round"/>';
     if (s.length) { var g = [[s[0]]]; for (i = 1; i < s.length; i++) { if (s[i][0] - s[i - 1][0] > 3 * H) g.push([]); g[g.length - 1].push(s[i]); } o += g.map(function (q) { return '<path d="' + pth(q) + '" fill="none" stroke="#257de0" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>'; }).join(''); }
     if (A.P) o += '<path class="th-fc" d="' + pth(fut(A.P.line)) + '" fill="none" stroke="#257de0" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round"/>';
-    o += '<line x1="' + n(X(A.now)) + '" x2="' + n(X(A.now)) + '" y1="' + T + '" y2="' + plotB + '" stroke="#1e2a44" stroke-width="1.5"/>';
+    o += '<line x1="' + n(X(A.now)) + '" x2="' + n(X(A.now)) + '" y1="' + (T - 8) + '" y2="' + plotB + '" stroke="#1e2a44" stroke-width="3"/>';
+    // "most" + óra a vonal tetején (a tulaj, 2027.01.02: minden időtengelyes ábrán)
+    var nx = Math.max(L + 40, Math.min(W - R - 40, X(A.now)));
+    o += '<g class="th-most"><rect x="' + n(nx - 40) + '" y="1" width="80" height="21" rx="7" fill="#1e2a44"/><text x="' + n(nx) + '" y="16" text-anchor="middle">most ' + bp(A.now).hm + '</text></g>';
     if (A.cur != null) o += '<circle cx="' + n(X(A.now)) + '" cy="' + n(Y(A.cur)) + '" r="5" fill="#257de0" stroke="#fff" stroke-width="2"/>';
     A.ev.forEach(function (e) { var y = at(A.s, e.t); if (e.t < a || y == null || e.k === 'win') return; o += '<circle cx="' + n(X(e.t)) + '" cy="' + n(Y(y)) + '" r="4" fill="' + ({ stove: '#f47230', gas: '#6a4ce2', cook: '#f47230' }[e.k]) + '" stroke="#fff" stroke-width="1.5"/>'; });
     o += lab;
     o += '<g class="th-cur" style="display:none"><line y1="' + T + '" y2="' + plotB + '" stroke="#1e2a44" stroke-dasharray="3 3"/><circle r="4.5" fill="#fff" stroke="#1e2a44" stroke-width="2"/></g>';
     var svg = '<svg class="th-svg" width="' + W + '" height="' + HT + '" viewBox="0 0 ' + W + ' ' + HT + '" role="img" aria-label="' + esc(S[A.p].n) + ': az elmúlt ' + back + ' óra és a következő 12 óra">' + o + '</svg>';
     // sávok a grafikon alatt, ugyanazon az időtengelyen
-    var row = function (name, inner) { return '<div class="th-lane"><span>' + name + '</span><svg width="' + W + '" height="' + LH + '" aria-hidden="true"><rect x="' + L + '" y="2" width="' + (W - L - R) + '" height="' + (LH - 4) + '" rx="3" fill="#eef1f6"/>' + inner + '<line x1="' + n(X(A.now)) + '" x2="' + n(X(A.now)) + '" y1="0" y2="' + LH + '" stroke="#1e2a44" stroke-width="1.5"/></svg></div>'; };
+    var row = function (name, inner) { return '<div class="th-lane"><span>' + name + '</span><svg width="' + W + '" height="' + LH + '" aria-hidden="true"><rect x="' + L + '" y="2" width="' + (W - L - R) + '" height="' + (LH - 4) + '" rx="3" fill="#eef1f6"/>' + inner + '<line x1="' + n(X(A.now)) + '" x2="' + n(X(A.now)) + '" y1="0" y2="' + LH + '" stroke="#1e2a44" stroke-width="3"/></svg></div>'; };
     var bar = function (x0, x1, c, op) { x0 = Math.max(a, x0); x1 = Math.min(b, x1); return x1 <= x0 ? '' : '<rect x="' + n(X(x0)) + '" y="2" width="' + Math.max(2, X(x1) - X(x0)).toFixed(1) + '" height="' + (LH - 4) + '" fill="' + c + '" fill-opacity="' + op + '"/>'; };
     var RW = D.rows || [], runs = function (f) { var x = ''; RW.forEach(function (r, i) { var c = f(r), t0 = Date.parse(r.t); if (c) x += bar(t0, Math.min(A.now, i + 1 < RW.length ? Math.min(Date.parse(RW[i + 1].t), t0 + 5 * H) : A.now), c[0], c[1]); }); return x; };
     var la = '';
@@ -189,7 +192,7 @@
     '.th-card button:focus-visible{outline:3px solid #257de0;outline-offset:2px}' +
     '.th-b{padding:10px 12px 14px}.th-k{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.th-k div{min-width:0}.th-k small{display:block;font-weight:700;font-size:12px;color:#5b6478}.th-k strong{font:400 18px/1.2 "Quest Display","Lilita One","Baloo 2",sans-serif}' +
     '.th-bar{display:flex;align-items:center;gap:8px;margin:10px 0 4px}.th-read{flex:1;min-width:0;font-size:13px;min-height:37px;display:flex;align-items:center}.th-rg{display:flex;gap:4px}.th-rg button{min-width:46px;padding:5px 6px}' +
-    '.th-svg{display:block;touch-action:pan-y;cursor:crosshair}.th-svg text{font:700 11px Nunito,sans-serif;fill:#5b6478}.th-svg .th-g,.th-svg .th-r{fill:#23703a;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}.th-svg .th-r{fill:#b02f1a}' +
+    '.th-svg{display:block;touch-action:pan-y;cursor:crosshair}.th-svg text{font:700 11px Nunito,sans-serif;fill:#5b6478}.th-svg .th-most text{font-size:13px;font-weight:900;fill:#fff}.th-svg .th-g,.th-svg .th-r{fill:#23703a;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}.th-svg .th-r{fill:#b02f1a}' +
     '.th-lane{margin-top:5px}.th-lane span{display:block;font-size:11.5px;color:#5b6478;padding-left:34px;line-height:1.3}.th-lane svg{display:block}' +
     '.th-lg{display:flex;flex-wrap:wrap;gap:3px 14px;margin:10px 0 0;font-size:12px;color:#45507a}.th-lg i{display:inline-block;width:20px;height:0;border-top:3px solid #257de0;vertical-align:middle;margin-right:5px}.th-lg .d{border-top-style:dashed}.th-lg .r{height:10px;border:0;background:#257de02b}.th-lg .g{height:10px;border:0;background:#3aa65533}.th-lg .o{border-top:3px dotted #6b7280}' +
     '.th-card h3{margin:16px 0 4px;font:400 15px/1.2 "Quest Display","Lilita One","Baloo 2",sans-serif}.th-st{margin:0;padding:9px 11px;border-radius:12px;background:#eaf5ff}.th-st p{margin:0 0 4px}.th-st p:last-child{margin:0}' +
@@ -199,7 +202,7 @@
 
   function open(o) {
     if (!document.getElementById('th-css')) { var st = document.createElement('style'); st.id = 'th-css'; st.textContent = CSS; document.head.appendChild(st); }
-    var pink = o.pink, back = root.innerWidth < 520 ? 12 : 24, A, D, C, from = document.activeElement, W0 = 0;
+    var pink = o.pink, back = root.innerWidth < 520 ? 12 : 24, A, D, C, from = document.activeElement, W0 = 0, readAt = 0;
     var ov = document.createElement('div'); ov.className = 'th-ov';
     ov.innerHTML = '<div class="th-card" role="dialog" aria-modal="true" aria-label="Hőmérő-grafikon"><div class="th-hd"></div><div class="th-b"></div></div>';
     var card = ov.firstChild, hd = card.firstChild, bd = card.lastChild;
@@ -226,7 +229,7 @@
       var v, txt, h = (t - A.now) / H;
       if (h <= 0) { v = at(A.s, t); if (v == null) return; txt = '<span><b>' + when(t, A.now) + ' · ' + f1(v) + '°</b> mért</span>'; }
       else { if (!A.P) return; v = lerp(A.P.line, h); txt = '<span><b>' + when(t, A.now) + ' · kb. ' + f1(v) + '°</b> várható, ' + f1(lerp(A.P.lo, h)) + ' és ' + f1(lerp(A.P.hi, h)) + '° között</span>'; }
-      var g = svg.querySelector('.th-cur'), x = C.X(t); g.style.display = ''; g.firstChild.setAttribute('x1', x); g.firstChild.setAttribute('x2', x); g.lastChild.setAttribute('cx', x); g.lastChild.setAttribute('cy', C.Y(v));
+      readAt = Date.now(); var g = svg.querySelector('.th-cur'), x = C.X(t); g.style.display = ''; g.firstChild.setAttribute('x1', x); g.firstChild.setAttribute('x2', x); g.lastChild.setAttribute('cx', x); g.lastChild.setAttribute('cy', C.Y(v));
       bd.querySelector('.th-read').innerHTML = txt;
     }
     function go(p) { pink = p; draw(); card.scrollTop = 0; var b = hd.querySelector('[data-p="' + p + '"]'); if (b) b.focus({ preventScroll: true }); }
@@ -236,7 +239,7 @@
       else if (e.key === 'Tab') { var f = card.querySelectorAll('button'), a = f[0], z = f[f.length - 1]; if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); } }
     }
     function size() { if (Math.abs(bd.clientWidth - 24 - W0) > 2) draw(); }
-    var timer = setInterval(function () { if (!document.hidden && !bd.querySelector('.th-cur:not([style*="none"])')) { var y = card.scrollTop, f = document.activeElement, q = f && card.contains(f) ? (f.dataset.p ? '[data-p="' + f.dataset.p + '"]' : f.dataset.h ? '[data-h="' + f.dataset.h + '"]' : f.dataset.dev != null ? '[data-dev]' : '.th-x') : null; draw(); card.scrollTop = y; if (q) { f = card.querySelector(q); if (f) f.focus({ preventScroll: true }); } } }, 60000);
+    var timer = setInterval(function () { if (!document.hidden && Date.now() - readAt > 45000) { var y = card.scrollTop, f = document.activeElement, q = f && card.contains(f) ? (f.dataset.p ? '[data-p="' + f.dataset.p + '"]' : f.dataset.h ? '[data-h="' + f.dataset.h + '"]' : f.dataset.dev != null ? '[data-dev]' : '.th-x') : null; draw(); card.scrollTop = y; if (q) { f = card.querySelector(q); if (f) f.focus({ preventScroll: true }); } } }, 60000);
     function close() { clearInterval(timer); ov.remove(); document.removeEventListener('keydown', key, true); root.removeEventListener('resize', size); if (from && from.isConnected && from.focus) from.focus({ preventScroll: true }); if (api === root.F27Thermo.cur) root.F27Thermo.cur = null; }
     ov.addEventListener('click', function (e) {
       if (e.target === ov) return close(); var b = e.target.closest('button'); if (!b) return;

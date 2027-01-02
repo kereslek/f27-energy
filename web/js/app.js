@@ -1778,7 +1778,7 @@
       });
       var hm = budKey(now).slice(11), nowX = ((hmMin(hm) / 1440) / N * 100).toFixed(3);
       return {
-        model: m, demo: demo, chip: c, days: days, bars: bars, nowX: nowX, hasNow: !!m, none: !m, why: why,
+        model: m, demo: demo, chip: c, days: days, bars: bars, nowX: nowX, nowT: hm, hasNow: !!m, none: !m, why: why,
         srcLabel: demo ? 'DEMÓ' : 'ÉLŐ', srcCls: 'dp-src ' + (demo ? 'demo' : 'live'),
         srcTip: demo ? 'Kitalált foglalások a mai naphoz igazítva. A valódi naptár belépés után látszik (tulaj, takarító).' : 'Az Airbnb naptárexportja (óránként frissül, Supabase).',
         refresh: function () { self.refreshAll(); }, refCls: 'btn ib sm refbtn' + (self.state.refBusy ? ' busy' : ''),

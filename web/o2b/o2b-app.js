@@ -898,21 +898,24 @@
     var t0 = new Date(); t0.setHours(0, 0, 0, 0);
     return (mh || []).filter(function (x) { return Date.parse(x.hour) >= t0.getTime(); }).map(f).filter(function (v) { return v != null; });
   }
+  // "most" + óra minden időtengelyes ábrán (a tulaj, 2027.01.02)
+  function hmNow() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function nowKey() { return '<div class="mstk"><i></i>most ' + ['hétfő', 'kedd', 'szerda', 'csütörtök', 'péntek', 'szombat', 'vasárnap'][(new Date().getDay() + 6) % 7] + ' ' + hmNow() + '</div>'; }
   function ddChart(d, mh) {
     if (!mh || !mh.length) return '<div class="ddc none">' + (mh ? 'Az elmúlt 24 órából még nincs órás adat.' : 'Betöltés…') + '</div>';
     var th = d.role === 'thermo', vals = mh.map(function (x) { return th ? (x.temp_avg != null ? +x.temp_avg : null) : (x.w_max != null ? +x.w_max : x.kwh != null ? +x.kwh * 1000 : null); });
     var ok = vals.filter(function (v) { return v != null; }); if (!ok.length) return '<div class="ddc none">Az elmúlt 24 órából még nincs órás adat.</div>';
-    var mx = Math.max.apply(null, ok), mn = th ? Math.min.apply(null, ok) - 0.3 : 0, W = 300, H = 70, n = mh.length, bw = W / n;
+    var mx = Math.max.apply(null, ok), mn = th ? Math.min.apply(null, ok) - 0.3 : 0, W = 300, H = 70, h0 = new Date(mh[0].hour), n = Math.max(1, Math.floor((Date.now() - h0.getTime()) / 3600e3) + 1), bw = W / n, ix = mh.map(function (x) { return Math.round((Date.parse(x.hour) - h0.getTime()) / 3600e3); }), nx = Math.min(100, (Date.now() - h0.getTime()) / 36e3 / n);
     var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + (th ? 'Hőmérséklet' : 'Teljesítmény') + ' az elmúlt 24 órában">';
     [0.25, 0.5, 0.75].forEach(function (g) { svg += '<line x1="0" x2="' + W + '" y1="' + (H * g).toFixed(1) + '" y2="' + (H * g).toFixed(1) + '" stroke="#e6dcc6" stroke-width="1" vector-effect="non-scaling-stroke"/>'; });
     if (th) {
       var tg = target(), ty = H - 4 - (tg - mn) / ((mx - mn) || 1) * (H - 10);
       if (ty > 0 && ty < H) svg += '<line x1="0" x2="' + W + '" y1="' + ty.toFixed(1) + '" y2="' + ty.toFixed(1) + '" stroke="#2fa56b" stroke-dasharray="4 4" stroke-width="1.5" vector-effect="non-scaling-stroke"/>';
-      var pts = vals.map(function (v, i) { return v == null ? null : [(i + 0.5) * bw, H - 4 - (v - mn) / ((mx - mn) || 1) * (H - 10)]; }).filter(Boolean);
+      var pts = vals.map(function (v, i) { return v == null ? null : [(i ? Math.min((ix[i] + 0.5) * bw, nx * W / 100) : 0.5 * bw), H - 4 - (v - mn) / ((mx - mn) || 1) * (H - 10)]; }).filter(Boolean);
       svg += '<path d="' + pts.map(function (q, i) { return (i ? 'L' : 'M') + q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join('') + '" fill="none" stroke="#ff7a45" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>';
-    } else vals.forEach(function (v, i) { if (!v) return; var h = Math.max(2, v / (mx || 1) * (H - 6)); svg += '<rect x="' + (i * bw + 1).toFixed(1) + '" y="' + (H - h).toFixed(1) + '" width="' + Math.max(1, bw - 2).toFixed(1) + '" height="' + h.toFixed(1) + '" rx="1.5" fill="' + (v > 500 ? '#e8860c' : '#f2b51c') + '"/>'; });
-    var h0 = new Date(mh[0].hour), hm2 = function (x) { return ('0' + x.getHours()).slice(-2) + ':00'; };
-    return '<div class="ddc"><div class="ddct"><span>' + (th ? 'Hőmérséklet, 24 óra' + ' <i class="tgk">cél ' + tgTxt() + ' °C</i>' : 'Teljesítmény óránként (csúcs), 24 óra') + '</span><span>' + (th ? fmt(mn + 0.3) + '…' + fmt(mx) + ' °C' : 'max ' + fmt(mx, 0) + ' W') + '</span></div>' + svg + '</svg><div class="ddax"><span>' + hm2(h0) + '</span><span>' + hm2(new Date(h0.getTime() + n / 2 * 3600e3)) + '</span><span>most</span></div></div>';
+    } else vals.forEach(function (v, i) { if (!v) return; var h = Math.max(2, v / (mx || 1) * (H - 6)); svg += '<rect x="' + (ix[i] * bw + 1).toFixed(1) + '" y="' + (H - h).toFixed(1) + '" width="' + Math.max(1, bw - 2).toFixed(1) + '" height="' + h.toFixed(1) + '" rx="1.5" fill="' + (v > 500 ? '#e8860c' : '#f2b51c') + '"/>'; });
+    var hm2 = function (x) { return ('0' + x.getHours()).slice(-2) + ':00'; };
+    return '<div class="ddc"><div class="ddct"><span>' + (th ? 'Hőmérséklet, 24 óra' + ' <i class="tgk">cél ' + tgTxt() + ' °C</i>' : 'Teljesítmény óránként (csúcs), 24 óra') + '</span><span>' + (th ? fmt(mn + 0.3) + '…' + fmt(mx) + ' °C' : 'max ' + fmt(mx, 0) + ' W') + '</span></div><div class="ddsv">' + svg + '</svg><i class="mstl" style="left:' + nx.toFixed(1) + '%"></i><span class="mstt">most ' + hmNow() + '</span></div><div class="ddax"><span>' + hm2(h0) + '</span><span>' + hm2(new Date(h0.getTime() + Math.round(n / 2) * 3600e3)) + '</span><span>' + hm2(new Date(h0.getTime() + n * 3600e3)) + '</span></div></div>';
   }
   function ddKpis(d, mh) {
     var r = st.latest[d.pink], s = (r && r.status) || {}, q;
@@ -933,7 +936,7 @@
     if (!rules.length) return '';
     var ev = [0, 1, 2, 3, 4, 5, 6].map(function (di) { return rules.filter(function (r) { return r.days & (1 << di); }).map(function (r) { return [ruleMinute(r), r.action === 'on']; }).sort(function (a, b) { return a[0] - b[0]; }); });
     var state = false; for (var w = 0; w < 2; w++) ev.forEach(function (e) { if (e.length) state = e[e.length - 1][1]; });   // a hét végi állapot hétfőre
-    var h = '<div class="ddwk" role="img" aria-label="Heti idővonal: mikor van bekapcsolva"><span></span>';
+    var nd = new Date(), h = '<div class="ddwk" role="img" aria-label="Heti idővonal: mikor van bekapcsolva"><span></span>';
     for (var x = 0; x < 24; x++) h += '<span class="hh">' + (x % 6 === 0 ? x : '') + '</span>';
     ['H', 'K', 'Sze', 'Cs', 'P', 'Szo', 'V'].forEach(function (dn, di) {
       h += '<span class="dn">' + dn + '</span>';
@@ -941,11 +944,12 @@
       for (var hr = 0; hr < 24; hr++) {
         var on = 0, m0 = hr * 60;
         for (var m = m0; m < m0 + 60; m += 10) { while (k < e.length && e[k][0] <= m) { state = e[k][1]; k++; } if (state) on++; }
-        h += '<span class="c' + (on >= 3 ? ' on' : '') + '"></span>';
+        var nw = di === (nd.getDay() + 6) % 7 && hr === nd.getHours();
+        h += '<span class="c' + (on >= 3 ? ' on' : '') + (nw ? ' mstc" style="--nx:' + Math.round(nd.getMinutes() / .6) + '%' : '') + '"></span>';
       }
       while (k < e.length) { state = e[k][1]; k++; }
     });
-    return h + '</div>';
+    return h + '</div>' + nowKey();
   }
   function ddLogHtml(d, log) {
     var SRC = { user: 'kézzel', rule: 'ütemezés', timer: 'egyszeri időzítő', scene: 'jelenet', night: 'éjszakai mód' };
@@ -1467,11 +1471,11 @@
     }
     [[0, '24'], [90, '6'], [180, '12'], [270, '18']].forEach(function (t) { var q = P(t[0], 56).split(' '); g += '<text x="' + q[0] + '" y="' + (+q[1] + 4) + '" text-anchor="middle" font-size="11.5" font-weight="600" fill="#5e584c">' + t[1] + '</text>'; });
     var tot = (bo + li) * A1_PRICE + gas, na = nh * 15, dem = '';
-    g += '<path d="M' + P(na, R0 - 4) + ' L' + P(na, R0 + 9) + '" stroke="#d4462a" stroke-width="2.5" stroke-linecap="round"/>';
+    g += '<path d="M' + P(na, R0 - 4) + ' L' + P(na, R0 + 9) + '" stroke="#c23a1f" stroke-width="4" stroke-linecap="round"/>';
     if (st.live && !ro) dem = last < 0 ? 'A mai villanymérés még nem érkezett meg.' : nh - last > 3 ? 'Villany eddig mérve: ' + (last + 1) + ' óráig.' : '';
     if (ro) dem = 'A villany belépve látszik (tulaj, családtag); ez a gáz becslése.';
     bx.innerHTML = '<svg class="rg" viewBox="10 10 220 220" role="img" aria-label="Ma eddig ' + fmt(tot, 0) + ' forint: bojler ' + fmt(bo * A1_PRICE, 0) + ', lámpák és egyéb ' + fmt(li * A1_PRICE, 0) + ', gáz becslés ' + fmt(gas, 0) + '">' + g +
-      '<text x="120" y="106" text-anchor="middle" font-size="12" font-weight="600" fill="#5e584c">ma eddig</text><text x="120" y="130" text-anchor="middle" class="num" style="font-family:var(--serif)" font-size="' + (tot >= 10000 ? 19 : 23) + '" font-weight="600" fill="#1d1b16">' + fmt0(tot) + ' Ft</text></svg>' +
+      '<text x="120" y="106" text-anchor="middle" font-size="12" font-weight="600" fill="#5e584c">ma eddig</text><text x="120" y="130" text-anchor="middle" class="num" style="font-family:var(--serif)" font-size="' + (tot >= 10000 ? 19 : 23) + '" font-weight="600" fill="#1d1b16">' + fmt0(tot) + ' Ft</text><text x="120" y="149" text-anchor="middle" font-size="12.5" font-weight="700" fill="#b8341b">most ' + hmNow() + '</text></svg>' +
       (dem ? '<div class="note">' + dem + '</div>' : '') +
       '<div class="leg">' + (ro ? '' : '<span title="' + fmt(bo, 1) + ' kWh"><i style="background:#2344d8"></i>Bojler <b>' + (st.live && last < 0 ? '--' : fmt0(bo * A1_PRICE)) + '</b></span><span title="Lámpák és más mért eszközök, ' + fmt(li, 1) + ' kWh"><i style="background:#ffb21e"></i>Fény <b>' + (st.live && last < 0 ? '--' : fmt0(li * A1_PRICE)) + '</b></span>') + '<span title="Becslés: 2,3 m³ naponta, a mérőfotók átlaga"><i style="background:#cbbd9b"></i>Gáz <b>~' + fmt0(gas) + '</b></span></div>';
   }
@@ -3154,7 +3158,7 @@
   function schedRender() {
     var box = $('schedbody'); if (!box || $('schedsheet').hidden) return;
     var pinks = CTL_PINKS.filter(function (p) { return st.ctl.rules.some(function (r) { return r.pink === p && r.enabled; }); });
-    var grid = '<div class="wk"><span></span>' + DAYS.map(function (d) { return '<span class="h">' + d + '</span>'; }).join('');
+    var nd = new Date(), grid = '<div class="wk"><span></span>' + DAYS.map(function (d) { return '<span class="h">' + d + '</span>'; }).join('');
     pinks.forEach(function (p) {
       grid += '<span class="dn">' + esc(shortName(p)) + '</span>';
       DAYS.forEach(function (dn, i) {
@@ -3162,10 +3166,10 @@
         var bars = '', onAt = null;
         ev.forEach(function (e) { if (e[1] === 'on' && onAt == null) onAt = e[0]; else if (e[1] === 'off' && onAt != null) { bars += '<i style="left:' + (onAt / 14.4) + '%;width:' + ((e[0] - onAt) / 14.4) + '%"></i>'; onAt = null; } });
         if (onAt != null) bars += '<i style="left:' + (onAt / 14.4) + '%;width:' + ((1440 - onAt) / 14.4) + '%"></i>';
-        grid += '<span class="cell" title="' + esc(shortName(p)) + ', ' + dn + '">' + bars + '</span>';
+        grid += '<span class="cell" title="' + esc(shortName(p)) + ', ' + dn + '">' + bars + (i === (nd.getDay() + 6) % 7 ? '<u style="left:' + ((nd.getHours() * 60 + nd.getMinutes()) / 14.4).toFixed(1) + '%"></u>' : '') + '</span>';
       });
     });
-    grid += '</div><div class="ax"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>';
+    grid += '</div><div class="ax"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>' + nowKey();
     box.innerHTML = (pinks.length ? grid : '<div class="none">Még nincs aktív szabály. Adj hozzá egyet lent, vagy egy lámpa kártyáján.</div>') +
       '<div class="sub">Minden szabály</div>' + rulesHtml(st.ctl.rules, true) + addFormHtml(null, true) +
       '<div class="ctln">A napnyugtához kötött szabály naponta magától igazodik (ma ' + hm(sunMin('sunset')) + '). A kapcsolások egymás után, 3 mp-es szünettel mennek.</div>';
@@ -3766,6 +3770,14 @@
   requestAnimationFrame(catStep);
   setInterval(load, 5 * 60000);
   setInterval(function () { drawSky(); drawCompass(); chips(); routine(); band(); }, 5 * 60000);
+  // a "most" jelölések órája ne álljon: félpercenként és visszatéréskor
+  function nowTick() {
+    if (document.hidden) return; var t = 'most ' + hmNow(), c = st.hc;
+    ringCard(); Array.prototype.forEach.call(document.querySelectorAll('.mstt,.mostt'), function (e) { e.textContent = t; });
+    Array.prototype.forEach.call(document.querySelectorAll('.mstk'), function (e) { e.outerHTML = nowKey(); });
+    if (c && !c.off && !c.sel && !c.busy && c.tab !== 'days' && !(document.activeElement && document.activeElement.closest('.hc'))) hcDraw();
+  }
+  setInterval(nowTick, 30000); document.addEventListener('visibilitychange', nowTick);
   setInterval(fetchDaily, 3 * 3600000);
   // az esti levél sorai ide visznek: ?dev=C1 -> az eszköz kártyája nyitva
   (function () { var q = null; try { q = new URLSearchParams(location.search).get('dev'); } catch (e) {}

@@ -60,6 +60,8 @@
     var line = function (key) { var p = '', prev = null; m.seg.forEach(function (s) { p += (prev && !prev.hole ? 'L' : 'M') + n1(x(s.t)) + ' ' + n1(y(prev && !prev.hole ? prev[key] : s[key])) + 'L' + n1(x(s.t)) + ' ' + n1(y(s[key])) + 'L' + n1(x(s.e)) + ' ' + n1(y(s[key])); prev = s; }); return p; };
     g += '<path class="lg" d="' + line('goal') + '"/><path class="lr" d="' + line('room') + '"/>';
     var z = m.seg[m.seg.length - 1]; if (!z.hole) g += '<circle class="end" cx="' + n1(x(z.e)) + '" cy="' + n1(y(z.room)) + '" r="4"/>';
+    // "most" + óra: a jobb szél a mostani pillanat (a tulaj, 2027.01.02: minden időtengelyes ábrán)
+    if (!st.off) g += '<g class="most"><path d="M' + X1 + ' ' + (Y0 - 9) + 'V' + Y1 + '"/><rect x="' + (X1 - 41) + '" y="-15" width="77" height="19" rx="6"/><text text-anchor="middle" x="' + (X1 - 2.5) + '" y="-1">most ' + hm(b) + '</text></g>';
     // a kijelölt időpont: a grafikon újrarajzolása nélkül frissíthető (húzás közben az elem nem cserélődhet ki)
     st.mark = function () {
       var sel = st.sel && st.sel >= a && st.sel <= b ? st.sel : null, sg = sel && at(m, sel);
@@ -69,7 +71,7 @@
     var mk = st.mark(); g += '<g class="sl">' + mk.g + '</g>';
     var tot = dur(m.sum) + ' fűtés, ' + m.starts + ' indulás';
     h += '<div class="hcread" role="status">' + mk.read + '</div>';
-    h += '<svg class="hcsvg" viewBox="0 0 ' + W + ' 164" tabindex="0" role="img" aria-label="' + name(st.off, now) + ': ' + tot + '. Nyilakkal léptethető, a részletek a lista alatt.">' + g + '</svg>';
+    h += '<svg class="hcsvg" viewBox="0 -16 ' + W + ' 180" tabindex="0" role="img" aria-label="' + name(st.off, now) + ': ' + tot + '. Nyilakkal léptethető, a részletek a lista alatt.">' + g + '</svg>';
     h += '<div class="hckey"><span><i class="kk1"></i>mért hőfok</span><span><i class="kk2"></i>kért hőfok</span><span><i class="kk3"></i>fűtött</span></div>';
     var L = m.ev, max = st.all ? L.length : 5;
     if (L.length) {

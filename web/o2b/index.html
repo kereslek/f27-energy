@@ -1267,6 +1267,14 @@ body.wide #povov.pip,#povov.pip{width:clamp(236px,20vw,296px)}
 /* a robotablak nem takarhat nyitott párbeszédet (hőfok, jelenet, adatlap, időzítő, belépés) */
 body:has(:is(#htd,#rtd,#devsheet,#schedsheet,#logincard):not([hidden])) #povov:is(.peek,.pip){display:none}
 .hmain span{line-height:1.2}.hnow small{display:block;margin-top:2px;font:500 13px/1.4 var(--sans)}
+/* "most" + óra minden időtengelyes ábrán (2027.01.02) */
+.ddsv{position:relative;padding-top:22px}
+.mstl{position:absolute;top:14px;bottom:0;width:3px;margin-left:-3px;background:#1d1b16;border-radius:2px}
+.mstt{position:absolute;right:0;top:0;padding:0 8px;border-radius:6px;background:#1d1b16;color:#fff;font:700 12.5px/19px var(--sans)}
+.hcsvg .most path{stroke:#1d1b16;stroke-width:3;fill:none}.hcsvg .most rect{fill:#1d1b16}.hcsvg .most text{font:700 12.5px var(--sans);fill:#fff}
+.mstc{position:relative}.mstc::after{content:"";position:absolute;left:var(--nx);top:-3px;bottom:-3px;width:3px;margin-left:-1.5px;background:#1d1b16;border-radius:2px;box-shadow:0 0 0 1px #fffdf9}
+.wk .cell u{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;background:#1d1b16;box-shadow:0 0 0 1px #fffdf9}
+.mstk{display:flex;align-items:center;gap:6px;margin:4px 0;font:700 12.5px var(--sans);color:#1d1b16}.mstk i{width:3px;height:14px;border-radius:2px;background:#1d1b16}
 </style>
 </head>
 <body>

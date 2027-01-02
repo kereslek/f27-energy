@@ -129,6 +129,11 @@
     '@media (prefers-reduced-motion:reduce){.bl-zap.on{animation:none}}';
   function css() { if (document.getElementById('bl-css')) return; var s = document.createElement('style'); s.id = 'bl-css'; s.textContent = CSS; document.head.appendChild(s); }
 
+  // "most" + óra: függőleges vonal a tetején címkével (a tulaj, 2027.01.02: minden időtengelyes ábrán)
+  function nowMark(a, H) {
+    var h = Math.min(24, a.cutH + Math.max(0, Date.now() - a.now) / 3600000), m = Math.floor(h * 60 + 1e-6), x = h * 20, c = Math.max(46, Math.min(434, x)), t = ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2);
+    return '<g class="bl-most"><line x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="-4" y2="' + (H + 6) + '" stroke="#1e2a44" stroke-width="3.5"/><rect x="' + (c - 46) + '" y="-24" width="92" height="22" rx="7" fill="#1e2a44"/><text x="' + c + '" y="-8" text-anchor="middle" font-family="Nunito,sans-serif" font-weight="900" font-size="15" fill="#fff">most ' + t + '</text></g>';
+  }
   function bars(a) {
     var maxM = Math.max(60, Math.max.apply(null, a.minutes)), H = 64, out = '';
     a.minutes.forEach(function (m, h) {
@@ -138,7 +143,7 @@
     });
     var grid = '<g stroke="#e6dcc6" stroke-width="1"><line x1="0" y1="6" x2="480" y2="6"/><line x1="0" y1="' + (H / 2 + 6) + '" x2="480" y2="' + (H / 2 + 6) + '"/><line x1="0" y1="' + (H + 6) + '" x2="480" y2="' + (H + 6) + '"/></g>';
     var lab = '<g font-family="Nunito,sans-serif" font-weight="900" font-size="10" fill="#5b6478"><text x="0" y="' + (H + 20) + '">0</text><text x="116" y="' + (H + 20) + '">6</text><text x="236" y="' + (H + 20) + '">12</text><text x="356" y="' + (H + 20) + '">18</text><text x="466" y="' + (H + 20) + '">24</text><text x="478" y="14" text-anchor="end">' + Math.round(maxM) + ' p</text></g>';
-    return '<svg viewBox="0 0 480 ' + (H + 24) + '" role="img" aria-label="Fűtési percek óránként ma">' + grid + out + lab + '</svg>';
+    return '<svg viewBox="0 -25 480 ' + (H + 49) + '" role="img" aria-label="Fűtési percek óránként ma">' + grid + out + lab + nowMark(a, H) + '</svg>';
   }
 
   function cardHtml(a, o) {
@@ -168,7 +173,8 @@
     css();
     var ov = document.createElement('div'); ov.className = 'bl-ov';
     ov.innerHTML = '<div class="bl-card" role="dialog" aria-modal="true" aria-label="' + esc(o.title || 'Bojler-napló') + '"><button class="bl-x" type="button" aria-label="Bezárás">✕</button>' + cardHtml(o.a, o) + '</div>';
-    function close() { ov.remove(); document.removeEventListener('keydown', key); }
+    var tick = setInterval(function () { var g = ov.querySelector('.bl-most'); if (g) g.outerHTML = nowMark(o.a, 64); }, 20000);
+    function close() { clearInterval(tick); ov.remove(); document.removeEventListener('keydown', key); }
     function key(e) { if (e.key === 'Escape') close(); }
     ov.querySelector('.bl-x').addEventListener('click', close);
     ov.addEventListener('click', function (e) { if (e.target === ov) close(); });

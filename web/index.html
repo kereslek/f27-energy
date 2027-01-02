@@ -329,7 +329,8 @@ body.panning,body.panning #stage,body.panning *{cursor:grabbing!important}
 .bk-bar.blk{background:#ffb8c8;color:#7a1f35}
 .bk-bar.cl{border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
 .bk-bar.cr{border-right:0;border-top-right-radius:0;border-bottom-right-radius:0}
-.bk-now{position:absolute;top:26px;bottom:0;width:2px;margin-left:-1px;background:#ff4fa3;opacity:.8;pointer-events:none}
+.bk-now{position:absolute;top:26px;bottom:0;width:3px;margin-left:-1.5px;background:#1e2a44;box-shadow:0 0 0 1px #fff;pointer-events:none}
+.bk-most{color:#1e2a44;font-size:11px}.bk-most i{width:3px;height:12px;border-radius:1px;background:#1e2a44}
 .bk-none{position:absolute;left:8px;right:8px;top:44px;bottom:4px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:10.5px;font-weight:900;color:#6b7280;background:rgba(255,253,247,.9);border-radius:8px}
 .bk-leg{display:flex;align-items:center;gap:8px;font-size:9.5px;font-weight:900;color:#45507a;white-space:nowrap;line-height:1.1;flex:0 0 auto;overflow:hidden}
 .bk-leg span{display:inline-flex;align-items:center;gap:3px}
@@ -1357,7 +1358,7 @@ Elrendezés visszaállítása
 <sc-if value="{{bk.hasNow}}"><span class="bk-now" style="left: {{bk.nowX}}%" title="most" aria-hidden="true"></span></sc-if>
 <sc-if value="{{bk.none}}"><div class="bk-none">Nincs adat: {{bk.why}}</div></sc-if>
 </div>
-<div class="bk-leg" title="{{bk.headTip}}"><span><i class="sw res"></i>Airbnb</span><span><i class="sw blk"></i>Booking</span><span><i class="sw gap"></i>üres: bojler LE, kályha KI</span><span class="r"><svg class="bk-ic s" viewBox="0 0 24 24"><path d="M12 2.5c3 4 6.5 6 6.5 11a6.5 6.5 0 0 1-13 0c0-3 2-5 3.5-6 0 3 1 4.5 3 4.5 0-4-1-6.5 0-9.5z" fill="#ff7a1a" stroke="#1e2a44" stroke-width="2" stroke-linejoin="round"></path></svg>felfűtés 12:00</span></div>
+<div class="bk-leg" title="{{bk.headTip}}"><span><i class="sw res"></i>Airbnb</span><span><i class="sw blk"></i>Booking</span><span><i class="sw gap"></i>üres: bojler LE, kályha KI</span><sc-if value="{{bk.hasNow}}"><span class="bk-most"><i></i>most {{bk.nowT}}</span></sc-if><span class="r"><svg class="bk-ic s" viewBox="0 0 24 24"><path d="M12 2.5c3 4 6.5 6 6.5 11a6.5 6.5 0 0 1-13 0c0-3 2-5 3.5-6 0 3 1 4.5 3 4.5 0-4-1-6.5 0-9.5z" fill="#ff7a1a" stroke="#1e2a44" stroke-width="2" stroke-linejoin="round"></path></svg>felfűtés 12:00</span></div>
 </section>
 
 <div class="panel" style="position: absolute; left: 492px; top: 744px; width: 456px; height: 140px; padding: 10px 16px; background: #fff7e6; display: flex; flex-direction: column; gap: 2px">
