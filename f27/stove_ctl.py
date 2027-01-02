@@ -147,29 +147,18 @@ def warm_at(gs: list[dict], mine: list[float] = ()) -> float | None:
     return at
 
 
-# egyetlen éjszakára szóló terv a tulaj kérésére (2026.12.28., magától lejár; a Deno PLAN-nel azonos): a 2-es fokozat
-# PLAN_TWO-ig megy, utána vissza 1-esre; az éjjeli célsáv PLAN_TO-ig egy lépcsővel (0,5 °C) magasabb, éjjel fél fokkal van a nappali alatt
-PLAN_FROM = datetime(2026, 12, 28, 20, 0, tzinfo=timezone.utc)
-PLAN_TWO = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
-PLAN_LEAD_H = 4.5                # a próba végén ennyivel a kijelentkezés előtt KI (a tulaj: 4-5 óra)
-PLAN_TO = datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc)
-
-
-def in_plan(t: datetime) -> bool:
-    return PLAN_FROM <= t < PLAN_TO
-
-
-def cap_c(t: datetime) -> float:
-    """A plafon: 23 °C; a terv idején (a tulaj próbája) fél fokkal feljebb."""
-    return CAP_C + (0.5 if in_plan(t) else 0.0)
+# a 12.29-01.05-ös vendégnek szóló éjjeli emelés (a tulaj, 2027.01.02., magától lejár; a Deno WARM_NIGHT párja): legalább
+# +1-et kérő vendégnél éjjel csak fél fokkal van a sáv a nappali alatt (+1,5-nél 22-22,5 °C); a 23 °C-os plafon marad
+WARM_NIGHT = (datetime(2027, 1, 2, 7, 0, tzinfo=timezone.utc), datetime(2027, 1, 5, 9, 0, tzinfo=timezone.utc))
 
 
 def band(t: datetime, pref: float = 0.0) -> tuple[float, float]:
     """Célsáv az adott időpontra (a tulaj, 2026.12.26): nappal 21-21,5, éjjel (22-06) 20-20,5 °C, a vendég
     gesztusaiból számolt eltolással (prefOf a Deno-változatban; csak ott gyűlnek a gesztusok)."""
     h = t.astimezone(BUDAPEST).hour
-    night, up = h >= 22 or h < 6, in_plan(t) and pref >= 1
-    lo = max(20.0, min(23.0 if up else 22.5, (20.0 if night else 21.0) + ((1.0 if night else 0.5) if up else 0.0) + pref))
+    night = h >= 22 or h < 6
+    up = night and pref >= 1 and WARM_NIGHT[0] <= t < WARM_NIGHT[1]
+    lo = max(20.0, min(22.5, (20.0 if night else 21.0) + (0.5 if up else 0.0) + pref))
     return lo, lo + 0.5
 
 
@@ -534,13 +523,12 @@ def _rules(ctx: dict) -> tuple[str, str]:
     hard_ok = (ctx.get("actions_24h") or 0) < HARD_MAX_24H
     if on:
         own = own_max(pf)
-        own = cap_c(now) if in_plan(now) and pf >= 1 else own
-        lim, tag = (cap_c(now), CAP_TAG + (" (most 23,5)" if in_plan(now) else "")) if guest_on else (own, f"{HI_TAG} ({own:.1f} °C)")
+        lim, tag = (CAP_C, CAP_TAG) if guest_on else (own, f"{HI_TAG} ({own:.1f} °C)")
         pk = peak_at(ctx, stage)
         re_on = by_hand and bool(last.get("cap")) and ov["at"] > last["at"] \
             and (now - ov["at"]).total_seconds() / 3600 < CAP_REARM_H
         young = not guest_on and last.get("kind") == "on" and since_last < 1
-        hard = t2 >= CAP_HARD_C + cap_c(now) - CAP_C if guest_on else t2 >= lim + 0.3
+        hard = t2 >= CAP_HARD_C if guest_on else t2 >= lim + 0.3
         if (guest_on or hard_ok or hard) and (hard or (not re_on and not young and (t2 >= lim or pk >= lim))):
             k = stage - 1
             while k >= 1 and peak_at(ctx, k) >= lim:
@@ -576,13 +564,6 @@ def _rules(ctx: dict) -> tuple[str, str]:
             if low < LOW_C and (actual or not fc):
                 how = "kevés," if guest_off or winding else f"{h:.1f} óra múlva kb. {low:.1f} °C lenne:"
                 return "on1", f"{LO_TAG}: most {t2:.1f} °C, {how} BE"
-
-    # a tulaj egy éjszakára szóló terve (PLAN_*); a vendég közbeni kapcsolása (ov) elsőbbséget kap
-    if stage >= 2 and ctx.get("guest_key") and (ov or {}).get("guest_key") != ctx["guest_key"] and PLAN_FROM <= now < PLAN_TO:
-        two = f"{PLAN_TWO.astimezone(BUDAPEST):%H:%M}"
-        if now < PLAN_TWO:
-            return "none", f"a tulaj kérése: 2-es fokozat {two}-ig (most {t2:.1f} °C)"
-        return "down", f"a tulaj kérése: a 2-es fokozat {two}-ig szólt, vissza 1-esre (most {t2:.1f} °C)"
 
     # 1. kézi beavatkozás tisztelete
     if ov and ov.get("guest_key") == ctx.get("guest_key"):
@@ -620,8 +601,6 @@ def _rules(ctx: dict) -> tuple[str, str]:
         if na is not None and (na - co).total_seconds() / 3600 <= 8:
             # vendégcsere ugyanaznap: rövid levezetés (3 óra), hogy az új vendég ne hideg lakásba érkezzen
             lh = min(lh, 3.0)
-        if in_plan(now) and pf >= 1:
-            lh = PLAN_LEAD_H
         # a következő ellenőrzésig hátralévő idő felét is beszámítjuk, hogy ne késsünk le a levezetésről
         if (co - now).total_seconds() / 3600 <= lh + ctx.get("check_gap_h", 4.0) / 2:
             if on and since_last >= 1 and t2 >= LOW_C + 0.3:
@@ -660,7 +639,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
 
     # nappal végig BE a melegebbet kérő vendégnél; a plafon miatti KI után a teljes pihenőt megvárjuk
     if not on and day_on(ctx) and not airing and since_last >= 0.98 and not (last.get("cap") and resting) \
-            and peak_at(ctx, 1) < cap_c(now) - 0.2:
+            and peak_at(ctx, 1) < CAP_C - 0.2:
         return "on1", f"a vendég melegebbet kér ({pf:+.1f} °C), nappal az 1-es végig megy: most {t2:.1f} °C, BE"
 
     # 5. termosztát az előrejelzésből (2026.12.26): nem a mostani hőfok számít, hanem hogy hova érkezik. A kályha 3-5
@@ -692,7 +671,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
                 return "off", f"{f'{over} óra múlva' if over else 'most'} a célsáv fölött lenne ({fc['one'][over - 1] if over else t2:.1f} °C{cel}): KI, a tárolt hő kitart"
             return "none", f"BE marad: most {t2:.1f}, nélküle {at(4)} °C lenne (sáv {bd(4)[0]}-{bd(4)[1]}{cel})"
         # friss jel, és a szoba még a célsáv alatt: a 3 órás pihenőt nem várjuk ki (1 órát igen), ha a plafon alatt marad
-        if warm_fresh(ctx) and not airing and since_last >= 0.98 and t2 < band(now, pf)[0] and peak_at(ctx, 1) < cap_c(now) - 0.2:
+        if warm_fresh(ctx) and not airing and since_last >= 0.98 and t2 < band(now, pf)[0] and peak_at(ctx, 1) < CAP_C - 0.2:
             return "on1", f"a vendég {(now - ctx['warm_at']).total_seconds() / 3600:.1f} órája jelezte, hogy fázik, és a szoba {t2:.1f} °C, a célsáv alatt{cel}: BE"
         if resting:
             return "none", f"KI {since_last:.1f} órája, legalább {MIN_OFF_H:g} óráig marad"

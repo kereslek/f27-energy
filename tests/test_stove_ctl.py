@@ -481,3 +481,9 @@ def test_cap_counts_with_owner_timer():
     assert 22.65 < peak_at(at(18, 37), 3) < 22.95
     assert decide(at(18, 37))[0] == "none"
     assert decide(at(0, 10))[0] == "off3"
+
+
+def test_warm_night_only_for_one_guest():
+    b = lambda d, h, p: band(datetime(2027, 1, d, h, tzinfo=BUDAPEST), p)
+    assert b(2, 23, 1.5) == b(5, 3, 1.5) == (22.0, 22.5) and b(3, 2, 0.5) == (20.5, 21.0)
+    assert b(3, 12, 1.5) == (22.5, 23.0) and b(5, 23, 1.5) == (21.5, 22.0)
