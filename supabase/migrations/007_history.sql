@@ -3,9 +3,9 @@
 -- Újrafuttatható: ami már létezik, azt nem rontja el, adatot nem töröl.
 --
 -- Szintek:
---   1. Nyers (90 napig): device_status (10 perces pillanatkép, ajtó/ablak események) és az új
+--   1. Nyers (400 napig): device_status (10 perces pillanatkép, ajtó/ablak események) és az új
 --      tuya_log (a Tuya eszköznapló bejegyzései: fogyasztás-növekmény, teljesítmény, hőmérséklet).
---      A 90 napnál régebbi nyers sorokat az adatgyűjtő törli (az ajtó/ablak eseményeket nem).
+--      A 400 napnál régebbi nyers sorokat az adatgyűjtő törli (az ajtó/ablak eseményeket nem).
 --   2. Órás összesítő (örökre): metrics_hourly, körönként és hőmérőnként.
 --   3. Napi összesítő (örökre): energy_daily (mostantól a Tuya-naplóból, source = 'log'),
 --      weather_daily nézet.
@@ -29,7 +29,7 @@ create table if not exists public.energy_app_history (
 );
 
 -- ---------------------------------------------------------------------------
--- 2. A Tuya eszköznapló nyers bejegyzései (az adatgyűjtő írja, 90 napig)
+-- 2. A Tuya eszköznapló nyers bejegyzései (az adatgyűjtő írja, 400 napig)
 -- ---------------------------------------------------------------------------
 create table if not exists public.tuya_log (
   pink  text not null references public.devices (pink) on delete cascade,

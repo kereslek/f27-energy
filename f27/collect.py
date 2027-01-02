@@ -382,7 +382,7 @@ HIST_CODES = {"breaker": ("add_ele", "cur_power", "switch"),
 HIST_BACKFILL = timedelta(days=7)          # első alkalommal ennyit (a Tuya ingyenes naplója kb. ennyit őriz)
 HIST_WINDOW_MS = 24 * 3600 * 1000          # kezdő ablak; eszközönként alkalmazkodik (sűrűnél fele, ritkánál dupla)
 HIST_WINDOW_MIN, HIST_WINDOW_MAX = 30 * 60 * 1000, 7 * 24 * 3600 * 1000
-HIST_PAGE_BUDGET = 40                      # lapok egy körben; ami kimarad, a következő kör pótolja
+HIST_PAGE_BUDGET = 60                      # lapok egy körben; ami kimarad, a következő kör pótolja
 HIST_PAGES_PER_CALL = 10                   # egy ablak legfeljebb ennyi lap (1000 bejegyzés); több: felezés
 RAW_KEEP = timedelta(days=400)              # a nyers sorok (device_status, tuya_log) ennyi ideig maradnak
 
@@ -468,13 +468,17 @@ def history_rows(client, sb, devs: list[dict], now: datetime, cache: dict, stats
     floor_ms = int(datetime.combine(first.date() + timedelta(days=1), datetime.min.time(), BUDAPEST).timestamp() * 1000)
     budget = HIST_PAGE_BUDGET
     for d in targets:
+        if d["pink"] not in upto:
+            last = sb.select("tuya_log", "ts", pink=f"eq.{d['pink']}", order="ts.desc", limit="1")
+            upto[d["pink"]] = max(int(parse_ts(last[0]["ts"]).timestamp() * 1000) if last else 0, floor_ms - 1)
+    # 2027.01.02.: a legrégebben olvasott eszköz jön először. Fix sorrendnél a sűrűn jelentő kályha (X5) elvitte a keretet,
+    # és a bojler, a főzés és a klíma köre (X7, X8, X9) hetekig kimaradt; a Tuya csak kb. 7 napig őrzi a naplót.
+    targets.sort(key=lambda d: upto[d["pink"]])
+    for d in targets:
         if budget < HIST_PAGES_PER_CALL:
             hc["pending"] = True
             break
         pink, role, meta = d["pink"], d["role"], d.get("meta") or {}
-        if pink not in upto:
-            last = sb.select("tuya_log", "ts", pink=f"eq.{pink}", order="ts.desc", limit="1")
-            upto[pink] = max(int(parse_ts(last[0]["ts"]).timestamp() * 1000) if last else 0, floor_ms - 1)
         codes = HIST_CODES[role]
         wins = hc.setdefault("win", {})
         start, win, new = upto[pink] + 1, wins.get(pink, HIST_WINDOW_MS), []

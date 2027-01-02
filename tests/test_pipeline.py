@@ -841,7 +841,7 @@ class TestContactLogs(unittest.TestCase):
 
 class TestHistory(unittest.TestCase):
     """Kismegszakítók és hőmérők a Tuya-naplóból: nyers sorok (tuya_log), órás összesítő
-    (metrics_hourly), napi energia (energy_daily, source = 'log'), 90 napos megőrzés."""
+    (metrics_hourly), napi energia (energy_daily, source = 'log'), 400 napos megőrzés."""
     X5, T1 = "devid013secret", "devid001secret"
 
     def setUp(self):
@@ -903,13 +903,29 @@ class TestHistory(unittest.TestCase):
         self.assertEqual(sum(1 for k in self.sb.db["tuya_log"] if k[0] == "X5"), 1500)   # felezve, rés nélkül
         self.assertEqual(s["hist_errors"], 0)
 
+    def test_starved_meter_comes_first(self):
+        """Kis keretnél a legrégebben olvasott kör jön először (a bojler nem marad ki a kályha miatt)."""
+        for p, days in (("X5", 0.1), ("X7", 5)):
+            t = (T0 - timedelta(days=days)).isoformat()
+            self.sb.db["tuya_log"][(p, t, "add_ele")] = {"pink": p, "ts": t, "code": "add_ele", "value": 1}
+        for p in ("1", "2", "3", "4", "12", "13", "X8", "X9"):
+            t = (T0 - timedelta(hours=1)).isoformat()
+            self.sb.db["tuya_log"][(p, t, "x")] = {"pink": p, "ts": t, "code": "x", "value": 1}
+        self.tuya.state["logs"]["devid014secret"] = [self.ev("add_ele", 700, T0 - timedelta(days=4.5))]
+        C.HIST_PAGE_BUDGET = C.HIST_PAGES_PER_CALL              # egyetlen hívásra elég
+        self.run_at(T0)
+        self.assertIn("X7", {r["pink"] for r in self.sb.db["energy_daily"].values() if r.get("source") == "log"})
+
     def test_prune_keeps_door_events(self):
-        old = (T0 - timedelta(days=100)).isoformat()
+        fresh = (T0 - timedelta(days=390)).isoformat()                                 # 400 napon belül: marad
+        self.sb.db["tuya_log"][("X5", fresh, "add_ele")] = {"pink": "X5", "ts": fresh, "code": "add_ele", "value": 1}
+        old = (T0 - timedelta(days=410)).isoformat()
         self.sb.db["tuya_log"][("X5", old, "add_ele")] = {"pink": "X5", "ts": old, "code": "add_ele", "value": 1}
         self.sb.db["device_status"] += [{"pink": "X5", "ts": old, "online": True, "status": {"switch": True}},
                                         {"pink": "5", "ts": old, "online": True, "status": {"doorcontact_state": True, "_src": "log"}}]
         s = self.run_at(T0)
         self.assertNotIn(("X5", old, "add_ele"), self.sb.db["tuya_log"])
+        self.assertIn(("X5", fresh, "add_ele"), self.sb.db["tuya_log"])
         olds = [r for r in self.sb.db["device_status"] if r["ts"] == old]
         self.assertEqual([r["pink"] for r in olds], ["5"])                            # az ajtóesemény marad
 

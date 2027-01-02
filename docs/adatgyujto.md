@@ -33,7 +33,7 @@ adatot mutat: Actions > Adatgyűjtés > Run workflow, ez újraindítja a láncot
   számláló:** a napi kWh ezek összege (a Smart Life app is így számol). Az első alkalommal az elmúlt
   7 napot tölti vissza budapesti éjféltől; eszközönként alkalmazkodó időablakkal halad (sűrű körnél
   felez, ritkánál dupláz), így nincs rés. Megőrzés: a nyers sorok (`tuya_log`, `device_status`
-  pillanatképek) 90 napig maradnak, az ajtó/ablak események és az órás/napi összesítő örökre.
+  pillanatképek) 400 napig maradnak (2027.01.02. óta, előtte 90), az ajtó/ablak események és az órás/napi összesítő örökre.
   Ha a migráció még nincs lefuttatva, ez a lépés kimarad, a Summary jelzi.
 - **App-előzmény (`energy_app_history`):** a Smart Life app Electricity füléről kiolvasott múltbeli
   napi/havi/éves értékek. Mérési adat: a betöltő SQL-t a tulaj futtatja az SQL Editorban, a publikus
