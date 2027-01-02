@@ -1,6 +1,6 @@
 // COLLECT_TEST=1 deno test --allow-env tests/edge/collect_test.ts  (a "collect" Supabase-függvény tiszta részei)
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { needsWrite, logRows, openHeatStep, mergeCfg, compose, updTime, chgOf, chgFromRows, lastReport } from "../../supabase/functions/collect/index.ts";
+import { needsWrite, logRows, openHeatStep, mergeCfg, compose, updTime, chgOf, chgFromRows, lastReport, measChg, measFromRows } from "../../supabase/functions/collect/index.ts";
 
 const T = Date.parse("2026-11-29T19:00:00Z");
 const iso = (m: number) => new Date(T + m * 60000).toISOString();
@@ -94,4 +94,15 @@ Deno.test("utolsó értékváltás: beragadt Tuya-idő mellett is friss (13-as h
   assert(chgFromRows([row(35), row(35)]) === 0);
   assert(lastReport({ ts: iso(0), status: { _upd: stuck, _chg: back } } as any) === back * 1000);
   assert(lastReport({ ts: iso(0), status: { _upd: stuck, _chg: 0 } } as any) === stuck * 1000);   // valóban néma eszköz: marad réginek
+});
+
+Deno.test("measChg: az elem szintje nem számít mérésnek (beragadt hőmérő)", () => {
+  const r = (t: number, bat: string, mch?: number, m = 0) => ({ pink: "T1", ts: iso(m), online: true, status: { va_temperature: t, va_humidity: 33, battery_state: bat, ...(mch ? { _mch: mch } : {}) } });
+  assert(measChg(r(226, "middle", 777) as any, r(226, "low").status, T) === 777);
+  assert(measChg(r(226, "low", 777) as any, r(227, "low").status, T) === Math.floor(T / 1000));
+  assert(measChg(r(226, "low") as any, r(226, "low").status, T) === null);
+  assert(measChg(undefined, r(226, "low").status, T) === null);
+  assert(measChg({ pink: "X", ts: iso(0), status: { switch: true } } as any, { switch: false }, T) === null);
+  assert(measFromRows([r(226, "low", 0, -60), r(226, "middle", 0, -120), r(220, "middle", 0, -180)] as any) === Math.floor(Date.parse(iso(-120)) / 1000));
+  assert(measFromRows([r(226, "low", 0, -60), r(226, "low", 0, -120)] as any) === Math.floor(Date.parse(iso(-120)) / 1000));
 });

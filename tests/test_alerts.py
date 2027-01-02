@@ -672,3 +672,12 @@ def test_last_report_uses_value_change_when_tuya_time_is_stuck():
     assert A.last_report(dev) == now - timedelta(days=3)      # valóban néma: marad réginek
     keep = {"status": dict(prev["status"], _chg=777)}
     assert value_change_time(keep, prev["status"], now) == 777
+
+
+def test_measure_change_time_ignores_battery():
+    from f27.collect import measure_change_time as m
+    now = datetime(2027, 1, 2, 19, 0, tzinfo=timezone.utc)
+    a = {"va_temperature": 226, "va_humidity": 33, "battery_state": "middle", "_mch": 777}
+    assert m({"status": a}, {"va_temperature": 226, "va_humidity": 33, "battery_state": "low"}, now) == 777
+    assert m({"status": a}, {"va_temperature": 227, "va_humidity": 33}, now) == int(now.timestamp())
+    assert m({"status": {"switch": True}}, {"switch": False}, now) is None

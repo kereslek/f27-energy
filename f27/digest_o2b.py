@@ -190,13 +190,18 @@ class Data:
         d = self.by.get(pink) or {}
         return d.get("label") or pink
 
+    def stuck(self, pink: str) -> bool:
+        """Hőmérő, amelynek mért értéke 24 órája nem mozdult: nem mér, hiába online (a térkép is így számol)."""
+        m = ((self.latest.get(pink) or {}).get("status") or {}).get("_mch")
+        return isinstance(m, (int, float)) and datetime.now(timezone.utc).timestamp() - m > 86400
+
     def online(self, pink: str) -> bool:
         r = self.latest.get(pink)
-        return bool(r) and r.get("online") is not False
+        return bool(r) and r.get("online") is not False and not self.stuck(pink)
 
     def temp_now(self, pink: str) -> float | None:
         r = self.latest.get(pink)
-        if not r or r.get("online") is False:
+        if not r or not self.online(pink):
             return None
         st = r.get("status") or {}
         for code in ("va_temperature", "temp_current"):

@@ -82,6 +82,22 @@ export function chgFromRows(rows: { ts: string; status: Record<string, unknown> 
   }
   return 0;
 }
+/** Hőmérőknél külön: mikor változott utoljára a mért hőfok vagy pára (_mch). Az elem szintje vagy az online jelző is
+ * "változás", ezért a beragadt hőmérő (O2B T1: 12.17. óta 22,6) a _chg szerint élőnek látszott (2027.01.02). */
+const MEAS = ["va_temperature", "temp_current", "va_humidity", "humidity_value"];
+const measOf = (s: Record<string, unknown> | undefined) => JSON.stringify(MEAS.map((k) => s?.[k] ?? null));
+export function measChg(prev: Row | undefined, st: Record<string, unknown>, now: number): number | null {
+  if (!prev || !MEAS.some((k) => k in st)) return null;
+  if (measOf(prev.status) !== measOf(st)) return Math.floor(now / 1000);
+  return typeof prev.status?._mch === "number" ? prev.status._mch as number : null;
+}
+/** Ugyanez az előzményből; ha végig ugyanaz az érték, a legrégebbi sor ideje (legalább azóta áll). */
+export function measFromRows(rows: { ts: string; status: Record<string, unknown> }[]): number | null {
+  for (let i = 0; i < rows.length; i++) {
+    if (i + 1 === rows.length || measOf(rows[i].status) !== measOf(rows[i + 1].status)) return Math.floor(Date.parse(rows[i].ts) / 1000);
+  }
+  return null;
+}
 export function updTime(t: any): number | null {
   for (const k of ["update_time", "active_time"]) {
     const v = t?.[k];
@@ -506,6 +522,14 @@ async function run() {
       } catch (_) { /* a következő kör újra próbálja */ }
     }
     if (chg != null) st._chg = chg;
+    let mch = measChg(latest[d.pink], st, now);
+    if (mch == null && latest[d.pink] && MEAS.some((k) => k in st)) {
+      try {
+        mch = measFromRows((await rest("GET", `device_status?select=ts,status&pink=eq.${encodeURIComponent(d.pink)}&order=ts.desc&limit=100`)) || []);
+        seeded = mch != null || seeded;
+      } catch (_) { /* a következő kör újra próbálja */ }
+    }
+    if (mch != null) st._mch = mch;
     if (seeded || needsWrite(latest[d.pink], st, row.online, now, d.meta)) rows.push(row);
   }
   // nyitás- és mozgásérzékelők: a pontos események a naplóból. Az eszközlista update_time-ja a Zigbee-

@@ -86,6 +86,20 @@ def value_change_time(prev: dict | None, status: dict, now: datetime) -> int | N
     return p.get("_upd") if p.get("_src") == "log" else None
 
 
+MEAS = ("va_temperature", "temp_current", "va_humidity", "humidity_value")
+
+
+def measure_change_time(prev: dict | None, status: dict, now: datetime) -> int | None:
+    """Hőmérőknél: mikor változott utoljára a mért hőfok vagy pára (_mch; a Supabase-es gyűjtő measChg-je).
+    Az elem szintje is "változás", ezért a beragadt hőmérő a _chg szerint élőnek látszana."""
+    if not prev or not any(k in status for k in MEAS):
+        return None
+    p = prev.get("status") or {}
+    if any(p.get(k) != status.get(k) for k in MEAS):
+        return int(now.timestamp())
+    return int(p["_mch"]) if isinstance(p.get("_mch"), (int, float)) else None
+
+
 def device_update_time(t: dict) -> int | None:
     """A Tuya eszközlista utolsó jelentés-ideje (epoch másodperc): update_time, vagy active_time.
     Milliszekundumban érkező értéket másodpercre vált."""
@@ -246,6 +260,9 @@ def collect(client: TuyaClient, sb: SupabaseRest, now: datetime | None = None, u
         chg = value_change_time(latest.get(pink), status, now)
         if chg is not None:
             status["_chg"] = chg
+        mch = measure_change_time(latest.get(pink), status, now)
+        if mch is not None:
+            status["_mch"] = mch
         if needs_write(latest.get(pink), status, online, now, meta):
             rows.append({"pink": pink, "online": online, "status": status, "ts": now.isoformat()})
         else:

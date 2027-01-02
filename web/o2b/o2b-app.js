@@ -3218,7 +3218,7 @@
       }
       st.latest = {}; (r[1].data || []).forEach(function (x) {
         // egy működő hőmérő tizedei naponta biztosan mozdulnak: ami 24 órája pontosan ugyanannyit mutat, az nem mér, hiába "online"
-        var c = /^T\d/.test(x.pink) && x.status && +x.status._chg; if (c && Date.now() / 1000 - c > 86400) { x.online = false; x.stuck = c * 1000; }
+        var c = /^T\d/.test(x.pink) && x.status && +(x.status._mch || x.status._chg); if (c && Date.now() / 1000 - c > 86400) { x.online = false; x.stuck = c * 1000; }
         st.latest[x.pink] = x;
       });
       st.heat = st.latest.H1 || null;                  // a termosztát nem kapcsolható eszköz: saját kártyája van
@@ -3310,6 +3310,12 @@
     return { c: i.cls, p: null, t: i.txt + (!i.old && s.power && st.heatSince ? ' · ' + ago(st.heatSince).replace(/^most$/, '1 p') : '') };
   }
   function heatStateHtml(i) { var x = heatState(i); return (x.p == null ? '<i class="dt"></i>' : '<i class="rg" style="--p:' + x.p.toFixed(3) + '"></i>') + '<span>' + x.t + '</span>'; }
+  // Két mérő van az étkezőben: a kazán a termosztátra figyel, a szobahőmérő máshol lóg, ezért mást mutathat (2027.01.02)
+  function heatNow(i) {
+    var a = Date.now() - Date.parse(st.heat.ts), r = i.old ? null : roomTemp('etkezo'), t = r && r.t;
+    return '<p class="hnow">' + (i.old || a > 6 * 60000 ? 'A termosztátnál (' + ago(Date.parse(st.heat.ts)) + '): ' : 'Most a termosztátnál: ') + '<b>' + fmt(i.s.room_c) + '°</b>' +
+      (t != null && Math.abs(t - i.s.room_c) >= .45 ? '<small>Az étkező másik hőmérőjén ' + fmt(t) + '°. A kazán a termosztátra figyel.</small>' : '') + '</p>';
+  }
   function heatLine(i) {
     var s = i.s, d = Math.round((s.room_c - heatGoal(s)) * 10) / 10, h = st.hp;
     if (h && h.big) return h.big + '. ' + h.small;
@@ -3329,7 +3335,7 @@
   function heatCard() {
     var i = heatInfo(); if (!i) return '';
     var cell = function (n, v) { return '<div><small>' + n + '</small><span>' + v + '</span></div>'; }, h, note = '', s = i.s;
-    h = '<div class="ovs hcard ' + i.cls + '"><div class="ovh"><b>Gázfűtés</b><small class="hst ' + heatState(i).c + '">' + heatStateHtml(i) + '</small></div><div class="hmain">' + cell('Kért hőfok', fmt(heatGoal(s)) + '°') + '<p class="hnow">' + (i.old ? 'Utoljára' : 'Most') + ' mért az étkezőben: <b>' + fmt(s.room_c) + '°</b></p></div><p class="hline" role="status">' + heatLine(i) + '</p>';
+    h = '<div class="ovs hcard ' + i.cls + '"><div class="ovh"><b>Gázfűtés</b><small class="hst ' + heatState(i).c + '">' + heatStateHtml(i) + '</small></div><div class="hmain">' + cell('Kért hőfok', fmt(heatGoal(s)) + '°') + heatNow(i) + '</div><p class="hline" role="status">' + heatLine(i) + '</p>';
     if (canCtl()) h += '<button type="button" class="btn hset" data-ht="open"' + (i.old || !s.power ? ' disabled' : '') + '>Hőfok állítása</button>';
     if (st.heatDays) {
       var d = new Date(), t = heatSum(isoDay(d)), w, c = heatSum(st.heatSvc); d.setDate(d.getDate() - 6); w = heatSum(isoDay(d));
@@ -3715,12 +3721,12 @@
         var b = (st.bat || []).filter(function (x) { return d0 && d0.pink === x.pink; })[0], bl = b && BAT && BAT.ORDER[b.level] <= 3, df = rt.t - target();
         var why = rid === 'erkely' ? 'kint' : rt.c === 'hot' ? fmt(df) + ' fokkal a kért fölött' : rt.c === 'cold' ? fmt(-df) + ' fokkal a kért alatt' : 'rendben';
         if (rid === 'etkezo' && hi && !hi.old && Math.abs(rt.t - hi.s.room_c) >= .3) why += ' · a termosztát ' + fmt(hi.s.room_c) + '°-ot mér';
-        q += '<button type="button" class="hrow" data-hpink="' + (d0 ? d0.pink : '') + '"><span>' + esc(ROOM_NAMES[rid] || rid) + '<small>' + why + (hum != null ? ' · pára ' + hum + ' %' : '') + '</small>' + (b && b.eta_lo != null || bl ? '<small>elem: ' + esc(BAT.full(b).replace(' (% nincs)', '')) + (bl ? ' ⚠' : '') + '</small>' : '') + '</span><span class="t ' + rt.c + '">' + fmt(rt.t) + '°</span></button>';
+        q += '<button type="button" class="hrow" data-hpink="' + (d0 ? d0.pink : '') + '"><span>' + esc(ROOM_NAMES[rid] || rid) + '<small>' + why + (hum != null ? ' · pára ' + hum + ' %' : '') + '</small>' + (b && b.eta_lo != null || bl ? '<small>elem: ' + esc(BAT.full(b).replace(' (% nincs)', '')) + (bl ? '\u00a0⚠' : '') + '</small>' : '') + '</span><span class="t ' + rt.c + '">' + fmt(rt.t) + '°</span></button>';
       });
       if (q) h += '<div class="hsec">' + g[0] + '</div>' + q;
     });
     if (dead.length) h += '<div class="hdead"><b>' + dead.length + ' hőmérő nem mér, valószínűleg elem kell</b><div>' + dead.map(function (x) {
-      var L = st.latest[x[1]] || {}, t = L.stuck || +((L.status || {})._chg) * 1000; return '<button type="button" data-hpink="' + x[1] + '">' + esc(ROOM_NAMES[x[0]] || x[0]) + (t ? '<small>' + ago(t) + ' óta</small>' : '') + '</button>';
+      var L = st.latest[x[1]] || {}, t = L.stuck || +((L.status || {})._mch || (L.status || {})._chg) * 1000; return '<button type="button" data-hpink="' + x[1] + '">' + esc(ROOM_NAMES[x[0]] || x[0]) + (t ? '<small>' + ago(t) + ' óta</small>' : '') + '</button>';
     }).join('') + '</div></div>';
     if (!hi) h += '<div class="ctln">A gázkazánt a Computherm termosztát kapcsolja (az étkezőben mér); ezt még nem látjuk, a hőmérők mutatják a hatását.</div>';
     $('tbody').innerHTML = heatCard() + '<div class="hrh">Szobák' + (hi && !hi.old && hi.s.power ? '<small>a kért ' + tgTxt() + '°-hoz képest</small>' : '<small>a cél ' + tgTxt() + '°</small>') + '</div>' + h;
