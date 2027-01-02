@@ -189,6 +189,8 @@ def win_state(rows: list[tuple[str, datetime, bool | None]], now: datetime) -> t
 # levezetés az utolsó estén és a kijelentkezés utáni KI (a tulaj, 2027.01.02.; a Deno EVE_* és LEFT_* párja)
 EVE_FROM_H, EVE_C7, EVE_C10, EVE_BACK, EVE_ON_H = 12, 21.0, 20.5, 0.2, 2
 LEFT_H, LEFT_ON_H = 24, 1
+WIND_LOW = 0.2
+LAST_ON_H = 3                    # a kijelentkezés előtti utolsó 3 órában már nem kapcsol BE (3-5 óra múlva hat)
 LEFT_TAG = "kijelentkezés után"
 
 
@@ -578,17 +580,18 @@ def _rules(ctx: dict) -> tuple[str, str]:
     elif inside and hard_ok and not airing and (since_last >= 1 or last.get("win")):
         co = ctx.get("checkout")
         left = (co - now).total_seconds() / 3600 if co and now < co else 99
-        # a levezetés idején (a vendég indul) csak a tényleges hőfok számít, előre nem fűtünk
+        # a levezetés idején is az előrejelzés dönt (a tulaj, 2027.01.02.), de csak 19,8 °C alatti jóslatra kapcsol
         winding = left <= lead_h(ctx.get("t_out_min")) + ctx.get("check_gap_h", 4.0) / 2
-        if left >= 1.5:
+        if left >= LAST_ON_H:
             h = min(3.0, left)
             guest_off = bool(ov) and ov.get("kind") == "off" and not ov.get("stage") and ov.get("guest_key") == ctx.get("guest_key")
-            actual, fc = guest_off or winding, ctx.get("fc")
+            fc = ctx.get("fc")
+            actual, lim = guest_off or (winding and not fc), LOW_C - WIND_LOW if winding else LOW_C + FLOOR_ON
             if not actual and fc:
                 # előre, az előrejelzésből: a kályha 3-6 óra alatt hat, ezért 6 órára nézünk előre
                 low = min_in(fc["off"], min(FLOOR_H, left))
-                if min(t2, low) < LOW_C + FLOOR_ON:
-                    i = next((k for k, x in enumerate(fc["off"]) if x < LOW_C + FLOOR_ON), 0)
+                if min(t2, low) < lim:
+                    i = next((k for k, x in enumerate(fc["off"]) if x < lim), 0)
                     return "on1", f"{LO_TAG}, előre: most {t2:.1f} °C, kályha nélkül {i + 1} óra múlva {fc['off'][i]:.1f}, {FLOOR_H} órán belül {low:.1f} °C lenne: BE"
             low = t2 if actual else t2 + _clamp(tr or 0.0, -0.4, 0.0) * h
             if low < LOW_C and (actual or not fc):
@@ -635,7 +638,7 @@ def _rules(ctx: dict) -> tuple[str, str]:
         if (co - now).total_seconds() / 3600 <= lh + ctx.get("check_gap_h", 4.0) / 2:
             if on and since_last >= 1 and t2 >= LOW_C + 0.3:
                 return "off", f"levezetés: kijelentkezés {co.astimezone(BUDAPEST):%H:%M}, {lh:.1f} órával előtte KI (kint min. {ctx.get('t_out_min')})"
-            if not on and t2 < 19.5:
+            if not on and t2 < 19.5 and (co - now).total_seconds() / 3600 >= LAST_ON_H:
                 return "on1", f"levezetés közben {t2:.1f} °C, túl hideg: BE"
             return "none", f"levezetés: kijelentkezésig KI marad ({co.astimezone(BUDAPEST):%H:%M})"
         left, fce = (co - now).total_seconds() / 3600, ctx.get("fc")

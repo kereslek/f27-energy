@@ -264,6 +264,8 @@ export function airedMin(rows: { pink: string; t: number; open: boolean | null }
 // Levezetés az utolsó estén (a tulaj, 2027.01.02.): 22 órától KI, amint az előrejelzés szerint kályha nélkül is elég meleg
 // marad reggel 7-kor és a 10 órás kijelentkezéskor; melegebbet kérő vendégnél (legalább +1) mindkettő fél fokkal több
 export const EVE_FROM_H = 12, EVE_C7 = 21.0, EVE_C10 = 20.5, EVE_BACK = 0.2, EVE_ON_H = 2;
+// a kijelentkezés előtti utolsó 3 órában már nem kapcsol BE: a kályha 3-5 óra múlva hat (a tulaj, 2027.01.02.)
+export const LAST_ON_H = 3, WIND_LOW = 0.2;
 // kijelentkezés után (10:00-tól 24 óráig): ha aki bent maradt, újra bekapcsolja, legfeljebb ennyi óráig megy
 export const LEFT_H = 24, LEFT_ON_H = 1;
 export const LEFT_TAG = "kijelentkezés után";
@@ -604,20 +606,20 @@ function rules(c: Ctx): [string, string] {
     if (reOn && pk >= lim)
       return ["none", `${CAP_TAG}: a vendég ${f1((now - ov!.at) / H)} órája újra bekapcsolta, egy órát várok (most ${f1(t2)}, várható csúcs ${f1(pk)} °C)`];
   } else if (inside && hardOk && !airing && (sinceLast >= 1 || !!last?.win)) {
-    // alul: amíg vendég van bent, 20 °C; előre, mert a kályha 3-5 óra késéssel hat. Kijelentkezés előtt 1,5 órán
-    // belül már nem éri meg; ha a vendég maga kapcsolta KI, csak a tényleges 20 °C alatt
+    // alul: amíg vendég van bent, 20 °C; előre, mert a kályha 3-5 óra késéssel hat. Kijelentkezés előtt 3 órán
+    // belül (LAST_ON_H) már nem éri meg; ha a vendég maga kapcsolta KI, csak a tényleges 20 °C alatt
     const left = c.checkout != null && now < c.checkout ? (c.checkout - now) / H : 99;
-    // a levezetés idején (a vendég indul) csak a tényleges hőfok számít, előre nem fűtünk
+    // a levezetés idején is az előrejelzés dönt (a tulaj, 2027.01.02.), de csak 19,8 °C alatti jóslatra kapcsol
     const winding = left <= leadH(c.t_out_min) + gapH / 2;
-    if (left >= 1.5) {
+    if (left >= LAST_ON_H) {
       const h = Math.min(3, left);
       const guestOff = !!ov && ov.kind === "off" && !ov.stage && ov.guest_key === c.guest_key;   // a visszavétel (3-ról 1-re) nem az
-      const actual = guestOff || winding;
+      const actual = guestOff || (winding && !c.fc), lim = winding ? LOW_C - WIND_LOW : LOW_C + FLOOR_ON;
       if (!actual && c.fc) {
         // előre, az előrejelzésből: a kályha 3-6 óra alatt hat, ezért 6 órára nézünk előre
         const low = minIn(c.fc.off, Math.min(FLOOR_H, left));
-        if (Math.min(t2, low) < LOW_C + FLOOR_ON) {
-          const i = c.fc.off.findIndex((x) => x < LOW_C + FLOOR_ON);
+        if (Math.min(t2, low) < lim) {
+          const i = c.fc.off.findIndex((x) => x < lim);
           return ["on1", `${LO_TAG}, előre: most ${f1(t2)} °C, kályha nélkül ${i + 1} óra múlva ${f1(c.fc.off[Math.max(0, i)])}, ${FLOOR_H} órán belül ${f1(low)} °C lenne: BE`];
         }
       }
@@ -660,7 +662,7 @@ function rules(c: Ctx): [string, string] {
     if (na != null && (na - co) / H <= 8) lh = Math.min(lh, 3.0);
     if ((co - now) / H <= lh + gapH / 2) {
       if (on && sinceLast >= 1 && t2 >= LOW_C + 0.3) return ["off", `levezetés: kijelentkezés ${bpHM(co)}, ${f1(lh)} órával előtte KI (kint min. ${c.t_out_min})`];
-      if (!on && t2 < 19.5) return ["on1", `levezetés közben ${f1(t2)} °C, túl hideg: BE`];
+      if (!on && t2 < 19.5 && (co - now) / H >= LAST_ON_H) return ["on1", `levezetés közben ${f1(t2)} °C, túl hideg: BE`];
       return ["none", `levezetés: kijelentkezésig KI marad (${bpHM(co)})`];
     }
     const left = (co - now) / H, i10 = Math.ceil(left), i7 = Math.max(1, Math.ceil(left - 3));

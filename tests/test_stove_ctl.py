@@ -512,3 +512,11 @@ def test_checkout_evening_and_after():
     ov = {"kind": "on", "at": co + timedelta(hours=1), "guest_key": None}
     assert g(now=co + timedelta(hours=1.5), override=ov) == "none"
     assert g(now=co + timedelta(hours=2), override=ov) == "off"
+
+
+def test_no_on_in_last_three_hours():
+    co = datetime(2026, 12, 13, 10, tzinfo=BUDAPEST)
+    off = {"kind": "off", "at": co - timedelta(hours=11)}
+    got = [decide(ctx(now=co - timedelta(hours=h), checkout=co, stage=0, t2=t, tr2=-0.3, last_action=off, check_gap_h=0.5))[0]
+           for h, t in ((3.5, 19.4), (2.9, 19.4), (2, 18.5), (0.5, 19.0))]
+    assert got == ["on1", "none", "none", "none"]

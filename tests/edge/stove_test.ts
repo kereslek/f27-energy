@@ -630,3 +630,14 @@ Deno.test("kijelentkezés után a kályha KI, aki bent marad, egy óráig fűthe
   assertEquals(k({ stage: 0, fresh: false, t2: 20.5, now: co + 3 * H }), "none");                                   // régi naptárnál sem fűt vissza
   assertEquals(k({ now: co + 12 * H, next_arrival: co + 20 * H, t2: 19 }), "none");                                 // másnapi vendég előfűtése marad
 });
+
+Deno.test("a kijelentkezés előtti utolsó 3 órában magától már nem kapcsol BE", () => {
+  const co = B("2026-12-13", 10), off = { kind: "off", at: co - 11 * H }, k = (h: number, t2: number) => a(ctx({ now: co - h * H, checkout: co, stage: 0, t2, tr2: -0.3, last_action: off, check_gap_h: 0.5 }));
+  assertEquals([k(3.5, 19.4), k(2.9, 19.4), k(2, 18.5), k(0.5, 19)], ["on1", "none", "none", "none"]);
+});
+
+Deno.test("levezetés alatt is előre, az előrejelzésből kapcsol vissza, nem a mért esésre vár", () => {
+  const co = B("2026-12-13", 10), fc = (x: number) => { const o = Array.from({ length: 12 }, (_, i) => x - 0.1 * i); return { off: o, one: o, two: o, three: o, now: o }; };
+  const k = (h: number, x: number) => a(ctx({ now: co - h * H, checkout: co, stage: 0, t2: 20.5, last_action: { kind: "off", at: co - 11 * H }, check_gap_h: 0.5, fc: fc(x) }));
+  assertEquals([k(6, 20.2), k(6, 20.4), k(4, 20), k(2.9, 19)], ["on1", "none", "on1", "none"]);
+});
