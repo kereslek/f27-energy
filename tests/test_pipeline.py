@@ -911,7 +911,7 @@ class TestHistory(unittest.TestCase):
         for p in ("1", "2", "3", "4", "12", "13", "X8", "X9"):
             t = (T0 - timedelta(hours=1)).isoformat()
             self.sb.db["tuya_log"][(p, t, "x")] = {"pink": p, "ts": t, "code": "x", "value": 1}
-        self.tuya.state["logs"]["devid014secret"] = [self.ev("add_ele", 700, T0 - timedelta(days=4.95))]
+        self.tuya.state["logs"]["devid014secret"] = [self.ev("add_ele", 700, T0 - timedelta(days=4.98))]
         C.HIST_PAGE_BUDGET = C.HIST_PAGES_PER_CALL              # egyetlen hívásra elég
         self.run_at(T0)
         self.assertIn("X7", {r["pink"] for r in self.sb.db["energy_daily"].values() if r.get("source") == "log"})
@@ -924,6 +924,15 @@ class TestHistory(unittest.TestCase):
         C.HIST_PAGE_BUDGET = 100
         self.run_at(T0)
         self.assertEqual({k[0] for k in self.sb.db["metrics_hourly"]}, {"X7", "1"})
+
+    def test_overfull_window_is_continued(self):
+        """Fél órában is 1000-nél több sor (a bojler fűtés közben): a kör nem ragad be, és egy kWh sem vész el."""
+        t = T0 - timedelta(hours=3)
+        self.tuya.state["logs"]["devid014secret"] = [self.ev("cur_voltage", 2300, t + timedelta(seconds=i / 2)) for i in range(3000)] \
+            + [self.ev("add_ele", 100, t + timedelta(minutes=2 * i)) for i in range(12)]
+        C.HIST_PAGE_BUDGET = 100
+        self.run_at(T0)
+        self.assertAlmostEqual(sum(m["kwh"] for (p, _), m in self.sb.db["metrics_hourly"].items() if p == "X7"), 1.2)
 
     def test_prune_keeps_door_events(self):
         fresh = (T0 - timedelta(days=390)).isoformat()                                 # 400 napon belül: marad

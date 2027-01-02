@@ -384,7 +384,7 @@ HIST_WINDOW_MS = 24 * 3600 * 1000          # kezdő ablak; eszközönként alkal
 HIST_WINDOW_MIN, HIST_WINDOW_MAX = 30 * 60 * 1000, 7 * 24 * 3600 * 1000
 HIST_PAGE_BUDGET = 100                     # lapok egy körben; ami kimarad, a következő kör pótolja
 HIST_DEVICE_CAP = 20                       # első menetben egy eszköz legfeljebb ennyi lap: a sűrű X8 nem viheti el a többiét
-HIST_WINDOW_METER_MS = 3 * 3600 * 1000     # a kismegszakítók kezdő ablaka (az X8 naponta több ezer sort naplóz)
+HIST_WINDOW_METER_MS = 3600 * 1000         # a kismegszakítók kezdő ablaka (az X7 fűtés közben és az X8 naponta több ezer sort naplóz)
 HIST_PAGES_PER_CALL = 10                   # egy ablak legfeljebb ennyi lap (1000 bejegyzés); több: felezés
 RAW_KEEP = timedelta(days=400)              # a nyers sorok (device_status, tuya_log) ennyi ideig maradnak
 
@@ -496,9 +496,16 @@ def history_rows(client, sb, devs: list[dict], now: datetime, cache: dict, stats
             if used >= cap:                              # a maradék a második menetben
                 break
             end = min(start + win, now_ms)
-            res = fetch_logs(client, d["tuya_device_id"], start, end, HIST_PAGES_PER_CALL, pause=LOG_PAUSE)
-            budget -= res["pages"]
-            used += res["pages"]
+            got, stop = [], end
+            while True:                                  # a napló csökkenő sorrendű: a túlcsorduló ablakot a legrégebbi
+                res = fetch_logs(client, d["tuya_device_id"], start, stop, HIST_PAGES_PER_CALL, pause=LOG_PAUSE)   # sortól folytatjuk
+                budget -= res["pages"]
+                used += res["pages"]
+                got.extend(res["logs"])
+                old = min((int(e["event_time"]) for e in res["logs"] if e.get("event_time") is not None), default=start)
+                if res["error"] or not res["truncated"] or old >= stop or budget < HIST_PAGES_PER_CALL:
+                    break
+                stop = old
             if res["error"]:
                 stats["hist_errors"] += 1
                 failed.add(pink)
@@ -506,15 +513,15 @@ def history_rows(client, sb, devs: list[dict], now: datetime, cache: dict, stats
                 if res["error"].startswith("40000309"):  # túl sűrű: most elég, a következő kör folytatja
                     budget = 0
                 break
-            if res["truncated"]:                         # túl sűrű ablak: kisebb ablakkal újra
-                if win > HIST_WINDOW_MIN:
-                    win = max(HIST_WINDOW_MIN, win // 2)
-                    continue
-                hc["pending"] = True
+            if res["truncated"]:                         # a keret az ablak közepén fogyott el: félkész ablakot nem
+                hc["pending"] = True                     # mentünk (rés maradna benne), a következő kör kisebbel újra
+                win = max(HIST_WINDOW_MIN, win // 2)
                 break
+            if len(got) >= 500:
+                win = max(HIST_WINDOW_MIN, win // 2)
             if res["pages"] <= 2 and end < now_ms:       # ritka: a következő ablak lehet nagyobb
                 win = min(HIST_WINDOW_MAX, win * 2)
-            for e in res["logs"]:
+            for e in got:
                 if e.get("code") in codes and e.get("event_time") is not None:
                     new.append({"pink": pink, "ts": datetime.fromtimestamp(int(e["event_time"]) / 1000, timezone.utc).isoformat(),
                                 "code": e["code"], "value": _num(e.get("value"))})
@@ -524,6 +531,7 @@ def history_rows(client, sb, devs: list[dict], now: datetime, cache: dict, stats
             hc["pending"] = True
         if not new:
             continue
+        new = list({(x["ts"], x["code"]): x for x in new}.values())      # az ablakok határán ugyanaz a sor kétszer jöhet
         sb.upsert("tuya_log", new, on_conflict="pink,ts,code")
         stats["hist_rows"] += len(new)
         # az érintett órák újraszámolása a tárolt sorokból (egy óra több körből is jöhet)
