@@ -1264,6 +1264,8 @@ body.wide #povov.pip,#povov.pip{width:clamp(236px,20vw,296px)}
   #povov.peek #povsw{left:14px;right:auto;bottom:14px}#povov.peek #povsw button{min-height:34px;line-height:34px}
 }
 @media (prefers-reduced-motion:reduce){#povcap b::before{animation:none}#povbox iframe{transition:none}}
+/* a robotablak nem takarhat nyitott párbeszédet (hőfok, jelenet, adatlap, időzítő, belépés) */
+body:has(:is(#htd,#rtd,#devsheet,#schedsheet,#logincard):not([hidden])) #povov:is(.peek,.pip){display:none}
 </style>
 </head>
 <body>

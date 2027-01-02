@@ -2430,7 +2430,12 @@
   function povNoGet() { try { return JSON.parse(sessionStorage.getItem(POV.DKEY) || '{}') || {}; } catch (e) { return {}; } }
   function povNoSet(o) { try { sessionStorage.setItem(POV.DKEY, JSON.stringify(o)); } catch (e) {} }
   function robKnown(p) { var r = st.latest[p]; return !!(r && r.status); }
-  function povRunning() { return ['R1', 'R2'].filter(function (p) { return devOf(p) && robOn(p); }); }
+  // 2027.01.02.: a kis ablak csak valódi, friss adatra nyílik: betöltés közben a demó-állapotban az R2 „takarít”, és emiatt
+  // megnyitáskor felvillant, majd „végzett”-re váltott; egy órákkal korábbi „takarít” sor sem számít (háttérből visszatérő lap)
+  var POV_FRESH = 10 * 60000, POV_END = 4 * 60000;
+  function povTs(p) { return Date.parse((st.latest[p] || {}).ts) || 0; }
+  function povOn(p) { return robOn(p) && (!sb || (st.live && Date.now() - povTs(p) < POV_FRESH)); }
+  function povRunning() { return ['R1', 'R2'].filter(function (p) { return devOf(p) && povOn(p); }); }
   function povPhone() { return !!(window.matchMedia && window.matchMedia('(max-width:899px)').matches); }
   var POV_DELAY = 900;                                    // ennyi ideig kell futnia a robotnak, mielőtt a kis ablak felugrik
   var POV_AUTO = !/[?&]pov=0/.test(location.search);       // ?pov=0: nem ugrik fel magától a kis ablak (tesztekhez és bemutatókhoz)
@@ -2507,7 +2512,7 @@
   function povText() {                                     // a kis ablak szövege, alaprajza és a két robot közti váltó
     var p = POV.p, box = $('povcap'); if (!p || !box) return;
     povClip(p);
-    var s = (st.latest[p] || {}).status || {}, lv = povLive(p), run = povRunning(), b = [], on = robOn(p);
+    var s = (st.latest[p] || {}).status || {}, lv = povLive(p), run = povRunning(), b = [], on = POV.mode === 'full' ? robOn(p) : povOn(p);
     if (on && lv.room) b.push(lv.room);
     if (s.area_m2 != null) b.push(fmt(+s.area_m2, 0) + ' m²'); if (s.minutes != null) b.push(Math.round(s.minutes) + ' perc');
     if (typeof s.battery === 'number') b.push('akku ' + s.battery + '%');
@@ -2560,7 +2565,7 @@
   }
   function povOpenSmall(p) {
     if (POV.p || !p) return;
-    POV.p = p; POV.mode = povPhone() ? 'peek' : 'pip'; POV.opener = null; POV.ready = false;
+    POV.p = p; POV.mode = povPhone() ? 'peek' : 'pip'; POV.opener = null; POV.ready = false; POV.seen = 0;
     povClip(p); povUi(); povSync();
     var ov = $('povov'); if (ov.animate && !povCalm()) ov.animate([{ opacity: 0, transform: 'translateY(18px) scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }
@@ -2657,8 +2662,11 @@
     if (ch) povNoSet(no);
     var run = povRunning(), ask = run.filter(function (p) { return !no[p]; });
     if (POV.p && POV.mode !== 'full') {
-      var fin = robKnown(POV.p) && !robOn(POV.p);
-      if (fin && !POV.done) POV.done = setTimeout(function () { POV.done = 0; if (POV.p && POV.mode !== 'full' && !robOn(POV.p)) povClose(true); }, 7000);      // még 7 mp-ig mutatja, hogy végzett
+      var fin = robKnown(POV.p) && !povOn(POV.p);
+      if (!fin) POV.seen = sb ? povTs(POV.p) : Date.now();
+      // rég véget ért (a lap közben a háttérben aludt): csendben eltűnik, nem „végzett”
+      if (fin && Date.now() - (POV.seen || 0) > POV_END) { povClose(true); return; }
+      if (fin && !POV.done) POV.done = setTimeout(function () { POV.done = 0; if (POV.p && POV.mode !== 'full' && !povOn(POV.p)) povClose(true); }, 7000);      // még 7 mp-ig mutatja, hogy végzett
       else if (!fin && POV.done) { clearTimeout(POV.done); POV.done = 0; }
       if ((POV.mode === 'peek') !== povPhone()) { POV.mode = povPhone() ? 'peek' : 'pip'; povUi(); } else povText();
     }
@@ -2732,14 +2740,14 @@
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && POV.p && POV.mode !== 'full') povClose(); });
   setInterval(function () { if (POV.p && POV.mode !== 'full' && !document.hidden) povText(); }, 2000);
   // a robotok állapota 20 mp-enként (két sor), amíg az oldal látszik: így egy percen belül feltűnik, ha valamelyik elindul vagy végez
-  function robPoll() {
+  function robStatePoll() {       // (ne legyen robPoll: lejjebb a parancsfigyelőt hívják így, és az 2027.01.02-ig felülírta ezt)
     if (!sb || !st.user || !st.live || document.hidden) return;
     sb.from('device_latest').select('pink,ts,online,status').in('pink', ['R1', 'R2']).then(function (r) {
       var ch = false; (r.data || []).forEach(function (x) { var o = st.latest[x.pink]; if (/^R[12]$/.test(x.pink) && x.status && (!o || o.ts !== x.ts)) { st.latest[x.pink] = x; ch = true; } });
       if (ch) render();
     }, function () {});
   }
-  setInterval(robPoll, 20000); document.addEventListener('visibilitychange', robPoll);
+  setInterval(robStatePoll, 20000); document.addEventListener('visibilitychange', function () { if (!document.hidden) povSync(); robStatePoll(); });
   window.__o2bpov = { st: POV, rl: RL, room: povRoom, zone: povZone, data: povData, sync: povSync, open: povOpen, close: povClose, small: povOpenSmall };
 
   // ---- új verzió: a telepítés version.txt-t ír; ha a nyitva hagyott oldal régebbi, szólunk (✕ / Esc zárja)
