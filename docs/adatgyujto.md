@@ -130,3 +130,16 @@ a `collect` Supabase-függvény (`supabase/functions/collect/index.ts`), amelyet
 ### Foglalási naptárak a Supabase-ben (2026.11.30)
 
 A `collect` függvény az Airbnb (`AIRBNB_ICAL_URL`) és a Booking (`BOOKING_ICAL_URL`) naptárexportját is olvassa, **30 percenként** (`BOOKINGS_EVERY_MIN`, legalább 15): ennyi időnként olvassa az Airbnb is a Booking naptárát, így a két oldal nem lát szokatlan terhelést. Kímélet: forrásonként egy kérés, 20 mp időkorlát, ETag (változatlan naptárnál nincs letöltés), 429/403 válasznál 6 óra, szerverhibánál 1 óra szünet; üres naptár nem töröl jövőbeli foglalást. Az azonosító és a fajta bitre egyezik az `f27/bookings.py`-éval (teszt: `tests/edge/bookings_test.ts`), és mivel a `seen_at` friss, az Actions-os gyűjtő a naptárt ilyenkor nem kéri le újra (55 perces szabály). Állapot: `edge_state` „bookings_sync” sora.
+
+## Mi meddig marad meg
+
+| Adat | Meddig |
+|---|---|
+| Nyers Tuya-napló (`tuya_log`), nyers eszközállapot (`device_status`) | 400 nap (ajtó, ablak, mozgás eseményei örökre) |
+| Kapcsolások, állapotváltozások (`state_changes`, éjjel készül) | örökre |
+| Órás és napi kWh, időjárás, mérőállások, számlák, kályhanapló, termosztát | örökre |
+| Az O2B ütemező futási naplója (`cron.job_run_details`) | 14 nap |
+
+Számlák és mérőállások (csak a tulaj látja): `bills`, `bill_lines`, `meter_points`, összevetés: `bill_check`. Új számla:
+`pdftotext -layout` > `tools/bills_parse.py` > `python -m f27.bills pack` > Actions > „Számlák és mérőállások betöltése”.
+Új mérőfotó: `config/meter_readings.json` vagy `sites/o2b/meter_readings.json`, utána ugyanez a betöltés.

@@ -1,0 +1,35 @@
+name: Számlák és mérőállások betöltése
+
+# Kézzel indítható (nincs ütemezés, CLAUDE.md 20. fejezet). A titkosított számlákat (data/bills.json.enc,
+# data/o2b/bills.json.enc) és a valós mérőállásokat a két Supabase-projekt csak a tulajnak látható tábláiba írja
+# (f27/bills.py, 044_keep_forever.sql). Új számla vagy mérőfotó után kell lefuttatni. A logba csak darabszám kerül.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - name: F27
+        env:
+          F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python -m f27.bills load
+      - name: O2B
+        env:
+          F27_SITE_CONFIG: sites/o2b/site.json
+          F27_DATA_PASSWORD: ${{ secrets.F27_DATA_PASSWORD }}
+          SUPABASE_URL: ${{ vars.O2B_SUPABASE_URL || secrets.O2B_SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.O2B_SUPABASE_SECRET_KEY }}
+        run: python -m f27.bills load

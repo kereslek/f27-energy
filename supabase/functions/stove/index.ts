@@ -39,7 +39,6 @@ const OVERRIDE_H = 4.0, STAGE3_H = 3.0;
 export const DAY_ON_PREF = 1.0, DAY_ON_FROM = 7, DAY_ON_TO = 23;
 const WINDOWS = ["7", "8", "9", "10"];
 export const ROOM_WINDOWS = ["8", "9", "10"];   // a konyhaablak (7) nem számít (a tulaj, 2026.12.26)
-const LOG_KEEP_DAYS = 400;                      // egy teljes fűtési szezon összevethető a következővel (a tulaj: „tanuljunk a vendégekből”)
 export const CHECK_GAP_H = 0.5;                 // félóránként fut
 const PAUSE_HOURS = [22, 23, 0], PAUSE_RESUME_H = 2.5, PAUSE_T3 = 29.0, PAUSE_MIN_C = 20.5, PAUSE_NO_BELOW = -5.0;
 const CHARGED_T3 = 31.0, FROST_C = 16.0;
@@ -1131,8 +1130,8 @@ export async function run(mode: string) {
     if (!prevErr || now - Date.parse(prevErr.ts) > 6 * H) await push(`${TAG} kályha-szabályzó: HIBA`, msg + (msg.includes("28841002") ? "\nA Tuya-előfizetés lejárt: hosszabbítás kell." : ""), true);
     await setState("stove_error", { ts: new Date(now).toISOString(), msg }).catch(() => {});
   }
+  // a napló örökre megmarad (a tulaj, 2027.01.02.), kb. 30 MB/év
   await rest("POST", "stove_log", [{ t: entry.t, done: !!entry.done, action: entry.action || "none", entry }], "return=minimal");
-  await rest("DELETE", `stove_log?t=lt.${new Date(now - LOG_KEEP_DAYS * 24 * H).toISOString()}`).catch(() => {});
   await setState("stove", state);
   return entry;
 }
