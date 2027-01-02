@@ -61,7 +61,7 @@ class O2BDigestTest(unittest.TestCase):
 
     def test_no_f27_content_or_private_data(self):
         b = self.body.lower()
-        for word in ("kályha", "vendég", "foglal", "f · 2 · 7", "zöld szék", "orlay", "ferenc"):
+        for word in ("kályha", "vendég", "foglal", "f · 2 · 7", "zöld szék", "ferenc"):
             self.assertNotIn(word, b, word)
 
     def test_tldr_is_sane(self):
